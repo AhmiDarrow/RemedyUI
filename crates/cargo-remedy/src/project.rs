@@ -134,6 +134,9 @@ pub struct Replaces {
     /// The display name of a per-machine MSI build of it (`msi_name`), which setup
     /// uninstalls with `msiexec` (Windows asks for administrator rights).
     pub msi_name: Option<String>,
+    /// The Start menu folder it put its shortcut in (`start_menu_folder`, Tauri's NSIS
+    /// `startMenuFolder`); setup removes the shortcut there, and the folder if that empties it.
+    pub start_menu_folder: Option<String>,
 }
 
 fn windows_replaces(t: &toml::Table) -> Result<Option<Replaces>, String> {
@@ -184,12 +187,18 @@ fn windows_replaces(t: &toml::Table) -> Result<Option<Replaces>, String> {
             },
         }
     };
+    let start_menu_folder = text("start_menu_folder")?;
+    // Windows drops trailing dots and spaces, so "..." or ".. " would not stay one folder down.
+    if start_menu_folder.as_ref().is_some_and(|f| !plain(f) || f.ends_with(['.', ' '])) {
+        return Err(bad("start_menu_folder must be the name of one Start menu folder, such as \"Notes\""));
+    }
     Ok(Some(Replaces {
         uninstall_key: key,
         files,
         registry,
         mutex: text("mutex")?,
         msi_name: text("msi_name")?,
+        start_menu_folder,
     }))
 }
 
@@ -568,7 +577,7 @@ pub(crate) mod tests {
     fn a_replaced_install_names_plain_files_and_software_keys() {
         let parse = |s: &str| windows_replaces(&toml::from_str(s).unwrap_or_default());
         let ok = parse(
-            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\", \"uninstall.exe\"]\nregistry = ['Software\\maker\\Notes']\nmutex = \"notes-running\"\nmsi_name = \"Notes\"",
+            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\", \"uninstall.exe\"]\nregistry = ['Software\\maker\\Notes']\nmutex = \"notes-running\"\nmsi_name = \"Notes\"\nstart_menu_folder = \"Maker Apps\"",
         );
         assert_eq!(
             ok,
@@ -578,6 +587,7 @@ pub(crate) mod tests {
                 registry: vec!["Software\\maker\\Notes".into()],
                 mutex: Some("notes-running".into()),
                 msi_name: Some("Notes".into()),
+                start_menu_folder: Some("Maker Apps".into()),
             }))
         );
         assert_eq!(parse("[windows]\nx = 1"), Ok(None));
@@ -588,6 +598,13 @@ pub(crate) mod tests {
             "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"*.json\"]",
             "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nregistry = ['Software']",
             "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nregistry = ['System\\x']",
+            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nstart_menu_folder = \"\"",
+            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nstart_menu_folder = \"..\"",
+            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nstart_menu_folder = \"...\"",
+            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nstart_menu_folder = \"Maker/Notes\"",
+            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nstart_menu_folder = 'Maker\\Notes'",
+            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nstart_menu_folder = \"*\"",
+            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nstart_menu_folder = 1",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
