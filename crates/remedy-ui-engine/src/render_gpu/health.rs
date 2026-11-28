@@ -104,7 +104,8 @@ fn note_slow(key: &str, ms: u64) {
     let mut lines: Vec<String> = old.lines().map(str::to_string).collect();
     lines.push(format!("{}\t{key}\t{ms} ms", unix_now()));
     let skip = lines.len().saturating_sub(SLOW_KEPT);
-    let _ = std::fs::write(&path, lines[skip..].join("\n") + "\n");
+    lines.drain(..skip);
+    let _ = std::fs::write(&path, lines.join("\n") + "\n");
 }
 
 struct Health {
