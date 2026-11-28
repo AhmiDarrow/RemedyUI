@@ -60,12 +60,20 @@ fn backends_are_tested_once_skipped_when_bad_and_demoted_when_they_hang() {
     // returns still demotes the backend at the next start.
     let dog = health::PresentWatchdog::new(&ctx);
     dog.set_threshold(Duration::from_millis(40));
+    // One present done first: a device's first present is given longer (it builds pipelines).
+    dog.watch(|| ());
     let seen_while_stuck = dog.watch(|| {
         std::thread::sleep(Duration::from_millis(400));
         health::verdict(&key)
     });
     assert_eq!(seen_while_stuck, Some(Verdict::Hung), "recorded from the watchdog's thread");
-    assert!(dog.hung());
+    // It returned: a slow frame, not a hang. The record goes and the device stays.
+    assert!(!dog.hung(), "the first slow present is kept");
+    assert_eq!(health::verdict(&key), None, "and its record withdrawn");
+    // A second one in the same run stands.
+    dog.watch(|| std::thread::sleep(Duration::from_millis(400)));
+    assert!(dog.hung(), "a second slow present is a hang");
+    assert_eq!(health::verdict(&key), Some(Verdict::Hung));
     health::forget(&key);
     // A quick present is no hang.
     let calm = health::PresentWatchdog::new(&ctx);
@@ -80,7 +88,9 @@ fn backends_are_tested_once_skipped_when_bad_and_demoted_when_they_hang() {
     assert!(!gc.is_lost(), "a normal present");
     gc.watchdog().set_threshold(Duration::from_nanos(1));
     let _ = gc.present_to_frame(&plan(), 64, 64, Color::WHITE);
-    assert!(gc.is_lost(), "a hung present lets the device go");
+    assert!(!gc.is_lost(), "one slow present keeps the device");
+    let _ = gc.present_to_frame(&plan(), 64, 64, Color::WHITE);
+    assert!(gc.is_lost(), "a second lets the device go");
     assert_eq!(health::verdict(&key), Some(Verdict::Hung));
     match gc.recover_device() {
         Ok(()) => assert_ne!(health::key(gc.renderer().context()), key, "recovered on another backend"),

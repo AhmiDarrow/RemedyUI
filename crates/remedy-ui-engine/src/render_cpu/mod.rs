@@ -167,32 +167,48 @@ pub struct CpuRenderer {
 }
 
 /// A [`RenderContext`] kept for reuse.
+/// The contexts a renderer reuses: one on worker threads, and one on the calling thread for
+/// frames with filters (vello's threaded drawing has none: it panics on a filter layer).
 #[derive(Default)]
-pub(crate) struct Reused(Option<RenderContext>);
+pub(crate) struct Reused {
+    threaded: Option<RenderContext>,
+    filtered: Option<RenderContext>,
+}
 
 impl std::fmt::Debug for Reused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(if self.0.is_some() { "Reused(context)" } else { "Reused(none)" })
+        write!(f, "Reused(threaded: {}, filtered: {})", self.threaded.is_some(), self.filtered.is_some())
     }
 }
 
 impl Reused {
     /// A context of `w` × `h`, reset, reusing the last one's memory (and its worker
-    /// threads: they are made once, with the first context).
-    pub(crate) fn take(&mut self, w: u16, h: u16) -> RenderContext {
-        match self.0.take() {
+    /// threads: they are made once, with the first context). `filters`: what it will draw
+    /// has filter layers, so it draws on the calling thread.
+    pub(crate) fn take(&mut self, w: u16, h: u16, filters: bool) -> RenderContext {
+        let slot = if filters { &mut self.filtered } else { &mut self.threaded };
+        match slot.take() {
             Some(mut c) => {
                 c.reset_and_resize(w, h);
                 c
             }
-            None => RenderContext::new_with(w, h, settings(threads())),
+            None => RenderContext::new_with(w, h, settings(if filters { 0 } else { threads() })),
         }
     }
 
-    /// Keeps `ctx` for the next [`take`](Self::take).
-    pub(crate) fn keep(&mut self, ctx: RenderContext) {
-        self.0 = Some(ctx);
+    /// Keeps `ctx` (taken with the same `filters`) for the next [`take`](Self::take).
+    pub(crate) fn keep(&mut self, ctx: RenderContext, filters: bool) {
+        *(if filters { &mut self.filtered } else { &mut self.threaded }) = Some(ctx);
     }
+}
+
+/// True when drawing `items` pushes a filter layer (a blur, a shadow, glass).
+pub(crate) fn has_filters(items: &[Item]) -> bool {
+    items.iter().any(|i| match i {
+        Item::PushFilter(f) => !matches!(f, crate::paint::Filter::ColorMatrix { .. }),
+        Item::Backdrop { .. } => true,
+        _ => false,
+    })
 }
 
 fn color(c: Color) -> AlphaColor<Srgb> {
@@ -553,7 +569,8 @@ impl CpuRenderer {
         background: Color,
     ) -> Result<Pixmap, RenderError> {
         let (w, h) = size16(width, height)?;
-        let mut ctx = self.ctx.take(w, h);
+        let filters = has_filters(list.items());
+        let mut ctx = self.ctx.take(w, h, filters);
         ctx.set_paint(color(background));
         ctx.fill_rect(&kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
         let area = Rect::new(0.0, 0.0, f32::from(w), f32::from(h));
@@ -562,7 +579,7 @@ impl CpuRenderer {
         let mut target = Pixmap::new(w, h);
         let mut resources = Resources::new();
         ctx.render(&mut target, &mut resources);
-        self.ctx.keep(ctx);
+        self.ctx.keep(ctx, filters);
         Ok(target)
     }
 }
