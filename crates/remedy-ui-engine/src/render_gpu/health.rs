@@ -543,6 +543,14 @@ impl PresentWatchdog {
 mod tests {
     use super::*;
 
+    /// Held by the tests that record verdicts: one fills the table, which would turn away or
+    /// let go of another test's verdict running at the same time.
+    static TABLE: Mutex<()> = Mutex::new(());
+
+    fn table() -> std::sync::MutexGuard<'static, ()> {
+        TABLE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn watch(hang: Duration) -> Watch {
         Watch {
             key: "first present test".into(),
@@ -563,6 +571,7 @@ mod tests {
     /// withdrawn and the device kept. A second one stands.
     #[test]
     fn a_slow_present_that_returns_is_forgiven_once() {
+        let _table = table();
         let key = "slow present test";
         let w = PresentWatchdog { inner: Arc::new(Watch { key: key.into(), ..watch(Duration::from_millis(100)) }) };
         w.inner.presented.store(true, Ordering::Release);
@@ -603,6 +612,7 @@ mod tests {
     /// The backends the ladder passes over are listed with why; a passed one is not.
     #[test]
     fn unusable_backends_are_named_with_why() {
+        let _table = table();
         record("unusable test hung", Verdict::Hung);
         record("unusable test wrong", Verdict::Failed("blur off".into()));
         record("unusable test fine", Verdict::Passed);
@@ -617,6 +627,7 @@ mod tests {
 
     #[test]
     fn verdicts_round_trip_through_the_file_and_bad_lines_are_ignored() {
+        let _table = table();
         for v in [Verdict::Passed, Verdict::Hung, Verdict::Failed("off by 200".into())] {
             assert_eq!(Verdict::parse(&v.word()), Some(v));
         }
