@@ -132,6 +132,10 @@ impl CpuCompositor {
             _ => vec![0u8; usize::from(w) * usize::from(h) * 4],
         };
         self.composited = 0;
+        // A frame with filter groups or glass composites on the calling thread (see `Reused`).
+        let filters = plan.ops.iter().any(|o| {
+            matches!(o, crate::compositor::CompositeOp::PushFilter { .. } | crate::compositor::CompositeOp::Backdrop { .. })
+        });
         if !rects.is_empty() {
             let mut resources = Resources::new();
             for r in rects {
@@ -144,10 +148,10 @@ impl CpuCompositor {
                 let (rw, rh) = (x1 - x0, y1 - y0);
                 self.composited += u64::from(rw) * u64::from(rh);
                 let area = Rect::new(f32::from(x0), f32::from(y0), f32::from(x1), f32::from(y1));
-                let ctx = self.record(plan, background, area, rw, rh);
+                let ctx = self.record(plan, background, area, rw, rh, filters);
                 let mut part = Pixmap::new(rw, rh);
                 ctx.render(&mut part, &mut resources);
-                self.ctx.keep(ctx);
+                self.ctx.keep(ctx, filters);
                 let src = part.data_as_u8_slice();
                 if (rw, rh) == (w, h) {
                     frame.copy_from_slice(src);
@@ -178,9 +182,17 @@ impl CpuCompositor {
     /// Records the composite of the part of the frame inside `area` (device pixels, `w` × `h`)
     /// into a (reused) render context. What lies outside it is left out: tiles that miss it,
     /// and whole clipped subtrees whose clip misses it.
-    fn record(&mut self, plan: &FramePlan, background: Color, area: Rect, w: u16, h: u16) -> RenderContext {
+    fn record(
+        &mut self,
+        plan: &FramePlan,
+        background: Color,
+        area: Rect,
+        w: u16,
+        h: u16,
+        filters: bool,
+    ) -> RenderContext {
         let shift = kurbo::Affine::translate((-f64::from(area.min.x), -f64::from(area.min.y)));
-        let mut ctx = self.ctx.take(w, h);
+        let mut ctx = self.ctx.take(w, h, filters);
         ctx.set_paint(color(background));
         ctx.fill_rect(&kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
         let mut rec = Recorder { ctx: &mut ctx, tiles: &self.tiles };
