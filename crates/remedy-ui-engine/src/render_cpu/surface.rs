@@ -158,7 +158,7 @@ impl Surface for RenderContext {
             return true;
         }
         // This context becomes the picture while the group draws, then is itself again.
-        let outer = std::mem::replace(self, RenderContext::new(w, h));
+        let outer = std::mem::replace(self, RenderContext::new_with(w, h, crate::render_cpu::settings(0)));
         draw(self);
         let picture = std::mem::replace(self, outer);
         let pix = crate::render_cpu::matrix::finish(picture, matrix);
