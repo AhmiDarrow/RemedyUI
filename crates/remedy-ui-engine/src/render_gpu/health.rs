@@ -398,8 +398,15 @@ struct Watch {
     /// When the watchdog's thread last looked (nanoseconds on the watchdog's clock).
     looked: AtomicU64,
     hung: AtomicBool,
+    /// True once a present has finished. Until then the limit is [`FIRST_PRESENT_FACTOR`]
+    /// times longer: the first present builds the device's pipelines and shaders, which on a
+    /// fresh install or a new driver takes seconds, and that is not a hang.
+    presented: AtomicBool,
     epoch: remedy_ui_core::time::Instant,
 }
+
+/// How many times the hang limit a device's first present may take ([`Watch::presented`]).
+pub const FIRST_PRESENT_FACTOR: u64 = 10;
 
 impl std::fmt::Debug for PresentWatchdog {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -422,12 +429,19 @@ impl Watch {
         if self.forgive_stall(started, now) {
             return false;
         }
-        if now.saturating_sub(started) > self.hang.load(Ordering::Relaxed) {
+        if now.saturating_sub(started) > self.limit() {
             self.hung.store(true, Ordering::Release);
             record(&self.key, Verdict::Hung);
             return true;
         }
         false
+    }
+
+    /// How long the present running may take: the hang limit, or [`FIRST_PRESENT_FACTOR`]
+    /// times it until a present has finished.
+    fn limit(&self) -> u64 {
+        let hang = self.hang.load(Ordering::Relaxed);
+        if self.presented.load(Ordering::Acquire) { hang } else { hang.saturating_mul(FIRST_PRESENT_FACTOR) }
     }
 
     /// True when the watchdog's thread has not looked for [`WATCH_STALL`]: the computer slept
@@ -463,6 +477,7 @@ impl PresentWatchdog {
             hang: AtomicU64::new(u64::try_from(hang.as_nanos()).unwrap_or(u64::MAX)),
             looked: AtomicU64::new(1),
             hung: AtomicBool::new(false),
+            presented: AtomicBool::new(false),
             epoch: remedy_ui_core::time::Instant::now(),
         });
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -489,6 +504,7 @@ impl PresentWatchdog {
         // A present that ran past the threshold but returned before the thread looked.
         self.inner.check();
         self.inner.started.store(0, Ordering::Release);
+        self.inner.presented.store(true, Ordering::Release);
         out
     }
 
@@ -508,6 +524,41 @@ impl PresentWatchdog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn watch(hang: Duration) -> Watch {
+        Watch {
+            key: "first present test".into(),
+            started: AtomicU64::new(0),
+            hang: AtomicU64::new(u64::try_from(hang.as_nanos()).unwrap_or(u64::MAX)),
+            looked: AtomicU64::new(u64::MAX / 2),
+            hung: AtomicBool::new(false),
+            presented: AtomicBool::new(false),
+            // A clock that has run a second, so "300 ms ago" is a time on it.
+            epoch: remedy_ui_core::time::Instant::now()
+                .checked_sub(Duration::from_secs(1))
+                .unwrap_or_else(remedy_ui_core::time::Instant::now),
+        }
+    }
+
+    /// A first present that builds pipelines for a while is not a hang; the same time on a
+    /// later present is.
+    #[test]
+    fn the_first_present_gets_longer_than_the_rest() {
+        let w = watch(Duration::from_millis(100));
+        assert_eq!(w.limit(), 100_000_000 * FIRST_PRESENT_FACTOR);
+        w.presented.store(true, Ordering::Release);
+        assert_eq!(w.limit(), 100_000_000);
+        // Started 300 ms ago: past the limit only once a present has finished.
+        let fresh = watch(Duration::from_millis(100));
+        let past = |w: &Watch| w.now().saturating_sub(300_000_000).max(1);
+        fresh.looked.store(fresh.now(), Ordering::Release);
+        fresh.started.store(past(&fresh), Ordering::Release);
+        assert!(!fresh.check(), "a first present is given its longer limit");
+        fresh.presented.store(true, Ordering::Release);
+        fresh.looked.store(fresh.now(), Ordering::Release);
+        assert!(fresh.check(), "a later present that long is a hang");
+        forget("first present test");
+    }
 
     /// The backends the ladder passes over are listed with why; a passed one is not.
     #[test]
@@ -584,6 +635,7 @@ mod tests {
             hang: AtomicU64::new(1),
             looked: AtomicU64::new(1),
             hung: AtomicBool::new(false),
+            presented: AtomicBool::new(false),
             epoch: remedy_ui_core::time::Instant::now(),
         };
         std::thread::sleep(WATCH_STALL + Duration::from_millis(50));
