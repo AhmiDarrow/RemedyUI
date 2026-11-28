@@ -67,36 +67,31 @@ fn backends_are_tested_once_skipped_when_bad_and_demoted_when_they_hang() {
         health::verdict(&key)
     });
     assert_eq!(seen_while_stuck, Some(Verdict::Hung), "recorded from the watchdog's thread");
-    // It returned: a slow frame, not a hang. The record goes and the device stays.
-    assert!(!dog.hung(), "the first slow present is kept");
+    // It returned: a slow frame, not a hang. The record goes, the device stays, and the frame
+    // is written down with how long it took.
+    assert!(!dog.hung(), "a slow present that returned is kept");
     assert_eq!(health::verdict(&key), None, "and its record withdrawn");
-    // A second one in the same run stands.
-    dog.watch(|| std::thread::sleep(Duration::from_millis(400)));
-    assert!(dog.hung(), "a second slow present is a hang");
-    assert_eq!(health::verdict(&key), Some(Verdict::Hung));
-    health::forget(&key);
+    let slow = std::fs::read_to_string(dir.join(health::SLOW_FILE)).unwrap_or_default();
+    assert!(slow.contains(&key) && slow.contains(" ms"), "{slow}");
     // A quick present is no hang.
     let calm = health::PresentWatchdog::new(&ctx);
     calm.watch(|| ());
     std::thread::sleep(Duration::from_millis(20));
     assert!(!calm.hung());
 
-    // A compositor whose present hangs lets its device go, as a loss: its owner recovers down
-    // the ladder, past the hung backend.
+    // A compositor whose presents are slow keeps its device: they returned.
     let mut gc = GpuCompositor::new(GpuRenderer::new(ctx.clone(), None), LadderOptions::default());
     assert!(gc.present_to_frame(&plan(), 64, 64, Color::WHITE).is_ok());
     assert!(!gc.is_lost(), "a normal present");
     gc.watchdog().set_threshold(Duration::from_nanos(1));
-    let _ = gc.present_to_frame(&plan(), 64, 64, Color::WHITE);
-    assert!(!gc.is_lost(), "one slow present keeps the device");
-    let _ = gc.present_to_frame(&plan(), 64, 64, Color::WHITE);
-    assert!(gc.is_lost(), "a second lets the device go");
-    assert_eq!(health::verdict(&key), Some(Verdict::Hung));
-    match gc.recover_device() {
-        Ok(()) => assert_ne!(health::key(gc.renderer().context()), key, "recovered on another backend"),
-        Err(e) => eprintln!("nothing else to recover to here ({e}): the runner draws on the CPU"),
+    for _ in 0..2 {
+        let _ = gc.present_to_frame(&plan(), 64, 64, Color::WHITE);
+        assert!(!gc.is_lost(), "a slow present keeps the device");
     }
-    // The next start reads the hang back and skips the backend.
+    assert_eq!(health::verdict(&key), None);
+    // A hang recorded (one that never returned, in an earlier run) is read back at the next
+    // start, and the ladder skips the backend.
+    health::record(&key, Verdict::Hung);
     let file = std::fs::read_to_string(dir.join("gpu-health.txt")).unwrap_or_default();
     assert!(file.contains(&format!("{key}\thung")), "{file}");
     health::forget(&key);
