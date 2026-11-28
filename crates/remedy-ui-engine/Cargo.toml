@@ -43,6 +43,10 @@ vello_gpu = { version = "=0.4.0", default-features = false, features = ["std", "
 wasmi = { version = "=2.0.3", default-features = false, features = ["std", "validate", "deterministic", "auto-dispatch"], optional = true }
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "wgsl"], optional = true }
 
+# The CPU renderer draws on every core where the platform has threads (not a browser page).
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+vello_cpu = { package = "remedy-vello-cpu", path = "../../vendor/vello_cpu", version = "=0.4.0", default-features = false, features = ["std", "u8_pipeline", "multithreading"], optional = true }
+
 [dev-dependencies]
 log = { version = "=0.4.35" }
 png = { version = "=0.18.1" }
