@@ -8,6 +8,11 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A slow frame never turns the graphics card off.** 1.2.0 still counted a second slow present in a run as a hang, and apps that load a long first view (a chat with its history) hit that seconds after start, then drew on the software adapter. A present that returns is now always a slow frame: its record is withdrawn, the device stays, and the frame is written to `render_gpu::health::SLOW_FILE` (`gpu-slow.txt` in the health folder) with how long it took. Only a present that never returns is recorded as a hang.
+- **Windows never draw on a software adapter.** WARP or llvmpipe run the GPU code path on every core (nine busy cores for an idle window on Windows); app windows now skip that rung and fall back to the CPU renderer, which redraws only what changed. `LadderOptions::default` keeps the software rung for code that wants a device anyway.
+
 ## [1.2.0] - 2026-11-28
 
 ### Added
