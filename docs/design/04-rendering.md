@@ -191,7 +191,8 @@ WebGL2 in a browser.
 
 The CPU renderer draws the same display lists and layer trees:
 
-- `vello_cpu` (single-threaded) handles shapes, paths, gradients, clips, groups and filters
+- `vello_cpu` handles shapes, paths, gradients, clips, groups and filters, on every core but
+  one (at most 8; `render_cpu::set_threads` chooses), single-threaded in a browser page,
   through the shared `Painter`; RemedyUI handles glyph coverage (LCD included), images and YUV
   conversion.
 - Presenting is a pixel blit through the bridge (softbuffer on desktops, a canvas in a

@@ -177,14 +177,15 @@ impl std::fmt::Debug for Reused {
 }
 
 impl Reused {
-    /// A context of `w` × `h`, reset, reusing the last one's memory.
+    /// A context of `w` × `h`, reset, reusing the last one's memory (and its worker
+    /// threads: they are made once, with the first context).
     pub(crate) fn take(&mut self, w: u16, h: u16) -> RenderContext {
         match self.0.take() {
             Some(mut c) => {
                 c.reset_and_resize(w, h);
                 c
             }
-            None => RenderContext::new(w, h),
+            None => RenderContext::new_with(w, h, settings(threads())),
         }
     }
 
@@ -216,6 +217,36 @@ fn krect(r: Rect) -> kurbo::Rect {
 
 fn kpoint(p: Point) -> kurbo::Point {
     kurbo::Point::new(f64::from(p.x), f64::from(p.y))
+}
+
+/// Worker threads for CPU drawing ([`threads`]); `u16::MAX` until [`set_threads`] is called.
+static THREADS: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(u16::MAX);
+
+/// How many worker threads each window's CPU drawing uses: every core but one (at most 8),
+/// or what [`set_threads`] chose. 0 draws on the calling thread alone. Without threads on
+/// the platform (a browser page) it is always 0.
+pub fn threads() -> u16 {
+    if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+        return 0;
+    }
+    match THREADS.load(std::sync::atomic::Ordering::Relaxed) {
+        u16::MAX => std::thread::available_parallelism()
+            .map_or(0, |n| u16::try_from(n.get().saturating_sub(1)).unwrap_or(u16::MAX))
+            .min(8),
+        n => n,
+    }
+}
+
+/// Sets how many worker threads CPU drawing uses from now on (contexts made after this):
+/// 0 for the calling thread alone. Apps that must stay on one core, and tests that time
+/// a single thread, set it.
+pub fn set_threads(n: u16) {
+    THREADS.store(n.min(u16::MAX - 1), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Render settings with `threads` workers and the best SIMD level this CPU has.
+pub(crate) fn settings(threads: u16) -> vello_cpu::RenderSettings {
+    vello_cpu::RenderSettings { num_threads: threads, ..vello_cpu::RenderSettings::default() }
 }
 
 /// A rounded rectangle as a path, corners fitted to the size (`top_start` is top-left).
