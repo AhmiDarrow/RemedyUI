@@ -345,7 +345,7 @@ begin
 @DELETE_FILES@  // Only if nothing else is left in it.
   RemoveDir(OldDir);
   DeleteFile(ExpandConstant('{userprograms}') + '\@NAME@.lnk');
-  DeleteFile(ExpandConstant('{userdesktop}') + '\@NAME@.lnk');
+@DELETE_FOLDER_SHORTCUT@  DeleteFile(ExpandConstant('{userdesktop}') + '\@NAME@.lnk');
   RegDeleteKeyIncludingSubkeys(HKCU, OldUninstallKey);
 @DELETE_KEYS@end;
 "#;
@@ -355,6 +355,16 @@ begin
     let files: String = others.iter().map(|f| format!("  DeleteFile(OldDir + '\\{f}');\n")).collect();
     let keys: String =
         r.registry.iter().map(|k| format!("  RegDeleteKeyIncludingSubkeys(HKCU, '{k}');\n")).collect();
+    // RemoveDir leaves a folder that still holds anything.
+    let folder: String = r
+        .start_menu_folder
+        .iter()
+        .map(|f| {
+            format!(
+                "  DeleteFile(ExpandConstant('{{userprograms}}') + '\\{f}\\@NAME@.lnk');\n  RemoveDir(ExpandConstant('{{userprograms}}') + '\\{f}');\n"
+            )
+        })
+        .collect();
     CODE.replace("@KEY@", &r.uninstall_key)
         .replace("@MSI_WANTED@", if r.msi_name.is_some() { "True" } else { "False" })
         .replace("@MSI@", r.msi_name.as_deref().unwrap_or(""))
@@ -363,6 +373,7 @@ begin
         .replace("@PROGRAM@", program)
         .replace("@DELETE_FILES@", &files)
         .replace("@DELETE_KEYS@", &keys)
+        .replace("@DELETE_FOLDER_SHORTCUT@", &folder)
         .replace("@NAME@", &p.name.replace('\'', "''"))
 }
 
@@ -718,6 +729,7 @@ mod tests {
             registry: vec![r"Software\maker\Notes".into()],
             mutex: Some("notes-running".into()),
             msi_name: Some("Notes".into()),
+            start_menu_folder: Some("Maker Apps".into()),
         });
         let iss =
             inno_script(&p, Path::new("C:/x/notes.exe"), Path::new("C:/x/app.ico"), Path::new("C:/out"), "n");
@@ -731,10 +743,18 @@ mod tests {
             "'/x ' + OldMsi + ' /passive /norestart'",
             r"DeleteFile(ExpandConstant('{userprograms}') + '\Notes.lnk');",
             r"RegDeleteKeyIncludingSubkeys(HKCU, 'Software\maker\Notes');",
+            r"DeleteFile(ExpandConstant('{userprograms}') + '\Maker Apps\Notes.lnk');",
+            r"RemoveDir(ExpandConstant('{userprograms}') + '\Maker Apps');",
             r#"Name: "{autodesktop}\Notes"; Filename: "{app}\notes.exe"; Check: HadOldDesktopIcon"#,
         ] {
             assert!(iss.contains(want), "{want}\n{iss}");
         }
         assert!(!iss.contains("DelTree") && !iss.contains("{userappdata}"), "never the data: {iss}");
+        if let Some(r) = &mut p.windows_replaces {
+            r.start_menu_folder = None;
+        }
+        let iss =
+            inno_script(&p, Path::new("C:/x/notes.exe"), Path::new("C:/x/app.ico"), Path::new("C:/out"), "n");
+        assert!(!iss.contains("Maker Apps") && !iss.contains("@DELETE"), "only when named: {iss}");
     }
 }
