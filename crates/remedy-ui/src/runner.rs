@@ -3392,7 +3392,7 @@ impl Runner {
     /// CPU choose their renderer again.
     #[cfg(feature = "gpu")]
     fn gpu_resolved(&mut self, host: &mut dyn Host) {
-        let ladder = remedy_ui_engine::render_gpu::LadderOptions::default();
+        let ladder = window_ladder();
         match remedy_ui_engine::render_gpu::GpuContext::shared(&ladder) {
             Err(remedy_ui_engine::render_gpu::GpuError::Pending) => return,
             Ok(ctx) => {
@@ -3782,7 +3782,7 @@ fn gpu_device<'a>(
 ) -> Option<&'a remedy_ui_engine::render_gpu::GpuCompositor> {
     if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
         if slot.is_none() {
-            let ladder = remedy_ui_engine::render_gpu::LadderOptions::default();
+            let ladder = window_ladder();
             match remedy_ui_engine::render_gpu::GpuContext::shared(&ladder) {
                 Ok(ctx) => {
                     *waiting = false;
@@ -3815,6 +3815,17 @@ fn gpu_device<'a>(
     }
 }
 
+/// The backend ladder for windows: hardware rungs only. A software adapter (WARP, llvmpipe)
+/// runs the GPU code path on every core and costs far more than the CPU renderer, which is
+/// the fall back below the hardware rungs.
+#[cfg(feature = "gpu")]
+fn window_ladder() -> remedy_ui_engine::render_gpu::LadderOptions {
+    use remedy_ui_engine::render_gpu::{LadderOptions, Rung};
+    let ladder = LadderOptions::default();
+    let rungs = ladder.rungs.iter().copied().filter(|r| *r != Rung::Software).collect();
+    ladder.rungs(rungs)
+}
+
 /// Why windows are not drawn on the GPU ([`App::graphics_problem`]).
 static GRAPHICS_PROBLEM: Mutex<Option<String>> = Mutex::new(None);
 
@@ -3838,7 +3849,7 @@ fn note_graphics_problem(e: &remedy_ui_engine::render_gpu::GpuError) {
 
 #[cfg(feature = "gpu")]
 fn new_gpu() -> Option<remedy_ui_engine::render_gpu::GpuCompositor> {
-    let ladder = remedy_ui_engine::render_gpu::LadderOptions::default();
+    let ladder = window_ladder();
     // The process's shared device: GPU content the app embeds renders on the same one.
     let ctx = match remedy_ui_engine::render_gpu::GpuContext::shared(&ladder) {
         Ok(ctx) => ctx,
