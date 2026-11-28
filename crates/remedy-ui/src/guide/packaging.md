@@ -103,10 +103,13 @@ relaunch_after_update = true
 # named here from its folder (the program first), its Start menu and desktop shortcuts (a
 # desktop shortcut comes back for the new install), its uninstall entry and these HKCU keys.
 # Files are plain names and keys sit under Software\; the app's data is never touched.
+# If it put its shortcut in a Start menu folder (Tauri's NSIS `startMenuFolder`), name that
+# one folder: setup removes "<name>.lnk" in it, then the folder only if that left it empty.
 [windows.replaces]
 uninstall_key = "Notes"
 files = ["notes.exe", "uninstall.exe"]
 registry = ['Software\Maker\Notes']
+start_menu_folder = "Maker"
 
 [linux]
 # Optional: files and folders installed beside the program (in `bin/`).

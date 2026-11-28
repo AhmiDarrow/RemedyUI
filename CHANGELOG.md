@@ -10,6 +10,7 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Fixed
 
+- **`[windows.replaces]` can remove a shortcut from a Start menu folder.** An earlier installer that used one (Tauri's NSIS `startMenuFolder`) left a broken shortcut behind. Name the folder as `start_menu_folder`: setup removes the app's shortcut in it, and the folder only if that leaves it empty.
 - **A slow frame never turns the graphics card off.** 1.2.0 still counted a second slow present in a run as a hang, and apps that load a long first view (a chat with its history) hit that seconds after start, then drew on the software adapter. A present that returns is now always a slow frame: its record is withdrawn, the device stays, and the frame is written to `render_gpu::health::SLOW_FILE` (`gpu-slow.txt` in the health folder) with how long it took. Only a present that never returns is recorded as a hang.
 - **Windows never draw on a software adapter.** WARP or llvmpipe run the GPU code path on every core (nine busy cores for an idle window on Windows); app windows now skip that rung and fall back to the CPU renderer, which redraws only what changed. `LadderOptions::default` keeps the software rung for code that wants a device anyway.
 
