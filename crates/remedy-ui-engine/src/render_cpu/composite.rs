@@ -268,7 +268,7 @@ impl CompositeTarget for Recorder<'_> {
         if w == 0 || h == 0 {
             return true;
         }
-        let outer = std::mem::replace(&mut *self.ctx, RenderContext::new(w, h));
+        let outer = std::mem::replace(&mut *self.ctx, RenderContext::new_with(w, h, crate::render_cpu::settings(0)));
         draw(self);
         let picture = std::mem::replace(&mut *self.ctx, outer);
         let pix = crate::render_cpu::matrix::finish(picture, matrix);
