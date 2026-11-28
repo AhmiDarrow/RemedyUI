@@ -8,8 +8,22 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-28
+
+### Added
+
+- `App::graphics_problem`: why windows are not drawn on the GPU when they are not (the device error, and the backends this machine's record passes over, with why), also logged as a warning. A silent fall back to the CPU left people with a slow window and nothing to say why.
+- `render_gpu::health::unusable`: the backends the ladder passes over here, each with its reason.
+- `render_cpu::threads` and `render_cpu::set_threads`: how many worker threads CPU drawing uses.
+
+### Changed
+
+- **The CPU renderer draws on every core but one** (at most 8; `render_cpu::set_threads` chooses), single-threaded in a browser page. A full frame at 2560x1440 took about 90 ms on one core. Frames with filter layers (blur, shadow, glass) draw on the calling thread, as vello's threaded drawing has no filters.
+
 ### Fixed
 
+- **A slow frame no longer turns the graphics card off for a day.** The watchdog times the whole present, raster and pipeline builds included, so one long frame on a working card recorded it as hung. A present that returns is a slow frame: the first in a run withdraws the record and keeps the device; a second still counts as a hang, and a present that never returns is still recorded at once.
+- **A device's first present is given ten times the hang limit** (`render_gpu::health::FIRST_PRESENT_FACTOR`): it builds the pipelines and shaders, which on a fresh install or a new driver takes seconds.
 - **Swiping an Android app away from recents ends it, and its foreground work with it.** The activity's destroy waited for the app's event loop, which does not end for a destroy the app did not ask for, so with foreground work running (a call holding the microphone) the process lived on with its threads and the microphone open. The activity now ends the process unless the app itself asked it to finish, and the foreground service ends its work and the process in `onTaskRemoved`.
 
 ## [1.1.2] - 2026-11-26
