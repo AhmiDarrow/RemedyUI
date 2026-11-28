@@ -1386,6 +1386,13 @@ impl App {
         self.0.borrow().adapter.clone()
     }
 
+    /// Why windows are not drawn on the GPU, when they are not: the device could not be made
+    /// (and which backends this machine's record passes over, with why) or a window's GPU
+    /// failed while drawing. `None` while the GPU draws, or before it was tried.
+    pub fn graphics_problem(&self) -> Option<String> {
+        GRAPHICS_PROBLEM.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
     /// Keeps the app running when its last window closes (tray apps).
     pub fn keep_running(&self, on: bool) {
         self.0.borrow_mut().keep_running = on;
@@ -3392,8 +3399,11 @@ impl Runner {
                 let renderer = remedy_ui_engine::render_gpu::GpuRenderer::new(ctx, None);
                 self.gpu = Some(Some(remedy_ui_engine::render_gpu::GpuCompositor::new(renderer, ladder)));
             }
-            // It could not be made: the CPU renderer from now on.
-            Err(_) => self.gpu = Some(None),
+            // It could not be made: the CPU renderer from now on, and why.
+            Err(e) => {
+                note_graphics_problem(&e);
+                self.gpu = Some(None);
+            }
         }
         self.gpu_waiting = false;
         for w in self.wins.values_mut().filter(|w| w.awaiting_gpu) {
@@ -3686,8 +3696,9 @@ impl Runner {
                                     c.record_raster(px, started.elapsed());
                                 }
                             }
-                            Err(_) => {
+                            Err(e) => {
                                 // The GPU failed this window: fall back to the CPU renderer.
+                                note_graphics_problem(&e);
                                 w.present = Some(Present::Cpu(Box::new(CpuCompositor::new())));
                                 self.app.0.borrow_mut().renderers.insert(key, RendererKind::Cpu);
                                 w.ui.set_gpu_rendering(false);
@@ -3804,11 +3815,38 @@ fn gpu_device<'a>(
     }
 }
 
+/// Why windows are not drawn on the GPU ([`App::graphics_problem`]).
+static GRAPHICS_PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+
+/// Records (and logs) why the GPU is not drawing: the error, and the backends this
+/// machine's record passes over. A silent fall back to the CPU left people with a slow
+/// window and nothing to say why.
+#[cfg(feature = "gpu")]
+fn note_graphics_problem(e: &remedy_ui_engine::render_gpu::GpuError) {
+    if matches!(e, remedy_ui_engine::render_gpu::GpuError::Pending) {
+        return;
+    }
+    let mut why = format!("{e:?}");
+    let skipped = remedy_ui_engine::render_gpu::health::unusable();
+    if !skipped.is_empty() {
+        why.push_str("; passed over here: ");
+        why.push_str(&skipped.join("; "));
+    }
+    remedy_ui_core::trace::tracing::warn!("windows draw on the CPU: {why}");
+    *GRAPHICS_PROBLEM.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(why);
+}
+
 #[cfg(feature = "gpu")]
 fn new_gpu() -> Option<remedy_ui_engine::render_gpu::GpuCompositor> {
     let ladder = remedy_ui_engine::render_gpu::LadderOptions::default();
     // The process's shared device: GPU content the app embeds renders on the same one.
-    let ctx = remedy_ui_engine::render_gpu::GpuContext::shared(&ladder).ok()?;
+    let ctx = match remedy_ui_engine::render_gpu::GpuContext::shared(&ladder) {
+        Ok(ctx) => ctx,
+        Err(e) => {
+            note_graphics_problem(&e);
+            return None;
+        }
+    };
     Some(remedy_ui_engine::render_gpu::GpuCompositor::new(
         remedy_ui_engine::render_gpu::GpuRenderer::new(ctx, None),
         ladder,

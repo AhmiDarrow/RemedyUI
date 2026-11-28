@@ -155,6 +155,21 @@ pub fn remember_in(dir: impl Into<PathBuf>) {
     });
 }
 
+/// The backends the ladder passes over here, each with why ("NVIDIA … Dx12 …: a present
+/// hung on it here"), for an app that says why it is not drawing on the GPU.
+pub fn unusable() -> Vec<String> {
+    with(|h| {
+        let mut out: Vec<String> = h
+            .verdicts
+            .iter()
+            .filter(|(_, v)| !v.usable())
+            .map(|(k, v)| format!("{k}: {}", v.reason()))
+            .collect();
+        out.sort();
+        out
+    })
+}
+
 /// What is known of the backend `key`, if anything.
 pub fn verdict(key: &str) -> Option<Verdict> {
     with(|h| h.verdicts.get(key).cloned())
@@ -493,6 +508,21 @@ impl PresentWatchdog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The backends the ladder passes over are listed with why; a passed one is not.
+    #[test]
+    fn unusable_backends_are_named_with_why() {
+        record("unusable test hung", Verdict::Hung);
+        record("unusable test wrong", Verdict::Failed("blur off".into()));
+        record("unusable test fine", Verdict::Passed);
+        let list = unusable();
+        assert!(list.iter().any(|l| l == "unusable test hung: a present hung on it here"), "{list:?}");
+        assert!(list.iter().any(|l| l.starts_with("unusable test wrong: it drew its self-test wrong")));
+        assert!(!list.iter().any(|l| l.starts_with("unusable test fine")));
+        for k in ["unusable test hung", "unusable test wrong", "unusable test fine"] {
+            forget(k);
+        }
+    }
 
     #[test]
     fn verdicts_round_trip_through_the_file_and_bad_lines_are_ignored() {
