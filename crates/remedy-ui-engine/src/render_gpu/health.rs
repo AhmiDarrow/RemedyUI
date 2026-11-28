@@ -12,8 +12,11 @@
 //!   a rung when it fails: a driver that draws garbage is never shown to anyone.
 //! - **The present watchdog** ([`PresentWatchdog`]) watches each present from a thread of its
 //!   own. A present running past [`PRESENT_HANG`] is recorded as a hang at once (so a hang that
-//!   never returns still demotes the backend at the next start) and the device is treated as
-//!   lost: the compositor's owner rebuilds it from the ladder, which skips the hung rung.
+//!   never returns still demotes the backend at the next start). A present that does return is
+//!   a slow frame (a big raster, pipelines built for a first effect), not a driver that stopped
+//!   answering: the first in a run withdraws the record and the device stays. A second stands:
+//!   the device is treated as lost and the compositor's owner rebuilds it from the ladder,
+//!   which skips the hung rung.
 //!   Time the watchdog's own thread did not run (the computer slept, or every core was busy)
 //!   is not counted against the present.
 
@@ -402,6 +405,8 @@ struct Watch {
     /// times longer: the first present builds the device's pipelines and shaders, which on a
     /// fresh install or a new driver takes seconds, and that is not a hang.
     presented: AtomicBool,
+    /// True once a present ran past the limit and returned ([`PresentWatchdog::watch`]).
+    slow: AtomicBool,
     epoch: remedy_ui_core::time::Instant,
 }
 
@@ -478,6 +483,7 @@ impl PresentWatchdog {
             looked: AtomicU64::new(1),
             hung: AtomicBool::new(false),
             presented: AtomicBool::new(false),
+            slow: AtomicBool::new(false),
             epoch: remedy_ui_core::time::Instant::now(),
         });
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -500,10 +506,22 @@ impl PresentWatchdog {
     /// Runs `present`, watched.
     pub fn watch<T>(&self, present: impl FnOnce() -> T) -> T {
         self.inner.started.store(self.inner.now(), Ordering::Release);
+        let started = self.inner.started.load(Ordering::Acquire);
         let out = present();
         // A present that ran past the threshold but returned before the thread looked.
         self.inner.check();
         self.inner.started.store(0, Ordering::Release);
+        if self.inner.hung.load(Ordering::Acquire) {
+            let ms = self.inner.now().saturating_sub(started) / 1_000_000;
+            if self.inner.slow.swap(true, Ordering::AcqRel) {
+                remedy_ui_core::trace::tracing::warn!("a present took {ms} ms again: {} counts as hung", self.inner.key);
+            } else {
+                // It returned: a slow frame, not a hang. The record goes; the device stays.
+                remedy_ui_core::trace::tracing::warn!("a present took {ms} ms on {}: kept, a slow frame", self.inner.key);
+                forget(&self.inner.key);
+                self.inner.hung.store(false, Ordering::Release);
+            }
+        }
         self.inner.presented.store(true, Ordering::Release);
         out
     }
@@ -533,11 +551,33 @@ mod tests {
             looked: AtomicU64::new(u64::MAX / 2),
             hung: AtomicBool::new(false),
             presented: AtomicBool::new(false),
+            slow: AtomicBool::new(false),
             // A clock that has run a second, so "300 ms ago" is a time on it.
             epoch: remedy_ui_core::time::Instant::now()
                 .checked_sub(Duration::from_secs(1))
                 .unwrap_or_else(remedy_ui_core::time::Instant::now),
         }
+    }
+
+    /// A present that runs past the limit and returns is forgiven once a run: the record is
+    /// withdrawn and the device kept. A second one stands.
+    #[test]
+    fn a_slow_present_that_returns_is_forgiven_once() {
+        let key = "slow present test";
+        let w = PresentWatchdog { inner: Arc::new(Watch { key: key.into(), ..watch(Duration::from_millis(100)) }) };
+        w.inner.presented.store(true, Ordering::Release);
+        let slow = || {
+            w.inner.looked.store(w.inner.now(), Ordering::Release);
+            let at = w.inner.now().saturating_sub(300_000_000).max(1);
+            w.inner.started.store(at, Ordering::Release);
+        };
+        w.watch(slow);
+        assert!(!w.hung(), "the first slow present is kept");
+        assert_eq!(verdict(key), None, "and its record withdrawn");
+        w.watch(slow);
+        assert!(w.hung(), "a second one is a hang");
+        assert_eq!(verdict(key), Some(Verdict::Hung));
+        forget(key);
     }
 
     /// A first present that builds pipelines for a while is not a hang; the same time on a
@@ -636,6 +676,7 @@ mod tests {
             looked: AtomicU64::new(1),
             hung: AtomicBool::new(false),
             presented: AtomicBool::new(false),
+            slow: AtomicBool::new(false),
             epoch: remedy_ui_core::time::Instant::now(),
         };
         std::thread::sleep(WATCH_STALL + Duration::from_millis(50));
