@@ -60,6 +60,8 @@ fn backends_are_tested_once_skipped_when_bad_and_demoted_when_they_hang() {
     // returns still demotes the backend at the next start.
     let dog = health::PresentWatchdog::new(&ctx);
     dog.set_threshold(Duration::from_millis(40));
+    // One present done first: a device's first present is given longer (it builds pipelines).
+    dog.watch(|| ());
     let seen_while_stuck = dog.watch(|| {
         std::thread::sleep(Duration::from_millis(400));
         health::verdict(&key)
