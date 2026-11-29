@@ -2,8 +2,8 @@
 
 This directory builds a decoder library for H.264, AAC, and MP3 from FFmpeg
 9.1. The same C calls work from a native program and an Emscripten worker. The
-shim is a foundation for a Rust playback adapter. It does not change the
-default playback backends.
+browser player can use the shim as its elementary decoder through an opt-in
+worker. The default playback backends remain available.
 
 ## Build
 
@@ -22,6 +22,7 @@ sh build.sh wasm /path/to/ffmpeg-9.1 /path/to/wasm-out
 python3 smoke.py --native /path/to/native-out/libremedy_avcodec.so
 python3 smoke.py --packets /path/to/packets.json
 node smoke-wasm.mjs /path/to/wasm-out/remedy_avcodec.mjs /path/to/packets.json
+node smoke-worker.mjs /path/to/wasm-out/remedy-portable-codec-worker.mjs /path/to/packets.json
 ```
 
 The smoke test needs FFprobe to enumerate access units from the repository's
@@ -31,6 +32,23 @@ launch a process. Native mode produces a platform shared library. Wasm mode
 produces an ES module factory plus its SIMD-enabled `.wasm` file, which belong
 together in the worker's assets. It uses a single Wasm thread and has no
 shared-memory requirement.
+
+## Browser playback
+
+Enable the playback crate's `portable-libav` feature and select
+`WebBackend::Portable` in the Rust player's options. For a manual web package,
+serve all three generated worker assets from the same directory and origin.
+Set the worker URL before the app initializes:
+
+```js
+globalThis.__remedyPortableCodecWorker =
+    new URL('./remedy-portable-codec-worker.mjs', import.meta.url).href;
+```
+
+The portable browser backend accepts HLS URLs. It uses the Rust HLS reader to
+fetch and demux streams, decodes in its own worker, and sends decoded pictures
+and PCM to the Rust player. WebAudio provides sound output. The decoder works
+on plain HTTP and uses the browser's Wasm SIMD support.
 
 ## Adapter contract
 
@@ -48,6 +66,7 @@ through copying functions. A new receive or flush invalidates the previous
 frame. The caller owns the buffer and can transfer it when copying finishes.
 
 This first ABI bounds packet size, output dimensions, and audio sample counts.
-Other pixel or audio layouts return `RU_AV_UNSUPPORTED`. The eventual adapter
-still needs source I/O, worker lifecycle and backpressure, and audio
-scheduling. Keep the platform's audio device as the playback clock.
+Other pixel or audio layouts return `RU_AV_UNSUPPORTED`. The browser adapter
+keeps the audio device as its playback clock. It waits for the decoded audio
+format before opening the audio sink, and reports later audio format changes
+as errors.
