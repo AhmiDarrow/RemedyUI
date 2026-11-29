@@ -52,3 +52,17 @@ remedy lab run native-label raw -- -CanvasElf $elf -CanvasCase $case
 ```
 
 The fixture samples twelve pixels per frame. Ten positions exchange foreground and background when the words swap. The host oracle compares the layout dimensions, positioned mask origins and every grayscale coverage byte against a full desktop paragraph. Run it from the engine checkout with `cargo test -p remedy-ui-text --test label`.
+
+## Run the retained tree
+
+Build with `--features retained` and link with the RemedyOS native CRT. The example creates two slider nodes in a RemedyUI `Tree`. The painted controls subscribe to node-scoped signals. Arrow keys adjust the focused slider, Tab moves focus and a click hit-tests and focuses the targeted slider. Escape closes the window and disposes both node scopes.
+
+The application supplies a reactive runtime for each thread through its own FS block. A worker evaluates a memo on a guarded alternate stack, checks its original TLS marker and joins before the main thread presents the controls. Guarded stack segments use private SHM mappings with an unmapped page below the stack. A thread can reuse its segments during the lifetime of its runtime.
+
+Use a RemedyOS build that supports the native `tls`, `thread` and `tjoin` wires, including 0.1.466. Set `$elf` to the linked ELF and `$case` to the absolute path of `examples/remedyos-canvas/retained-case.json`, then run from the OS checkout:
+
+```powershell
+remedy lab run retained466 raw -- -CanvasElf $elf -CanvasCase $case
+```
+
+The fixture checks 60 pixels across five scanouts, including the focus indicator and each slider's thumb, track and fill. The final client record reports `retained=1|cleanup=2|tls=preserved|worker=joined` once both controls have released their signals and effects.
