@@ -2201,7 +2201,10 @@ impl PageView {
         let size_of = move |p: usize| sizes.get(p).copied().unwrap_or(Size::ZERO);
         let fcx =
             FrameCx { viewer: self.0.viewer, source: &source, sizes: &size_of, level, tile, settled, budget };
-        let draws = st.tiles.frame(&fcx, &visible);
+        let (draws, sharpening) = st.tiles.frame(&fcx, &visible);
+        if sharpening {
+            cx.request_next_frame();
+        }
         let mut by_page: HashMap<usize, Vec<Draw>> = HashMap::new();
         for d in draws {
             by_page.entry(d.page).or_default().push(d);
