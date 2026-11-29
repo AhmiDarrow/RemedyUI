@@ -1,10 +1,12 @@
 //! Signals, memos, effects and scopes: the public handles over the runtime.
 
-use std::any::Any;
-use std::borrow::Cow;
-use std::marker::PhantomData;
-use std::panic::Location;
-use std::rc::Rc;
+use alloc::borrow::Cow;
+use alloc::boxed::Box;
+use alloc::rc::Rc;
+use alloc::vec::Vec;
+use core::any::Any;
+use core::marker::PhantomData;
+use core::panic::Location;
 
 use crate::reactive::debug::NodeKey;
 use crate::reactive::error::ReactiveError;
@@ -73,8 +75,8 @@ impl<T> PartialEq for Signal<T> {
 }
 impl<T> Eq for Signal<T> {}
 
-impl<T> std::fmt::Debug for Signal<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<T> core::fmt::Debug for Signal<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Signal({}:{:?})", self.rt, self.id)
     }
 }
@@ -83,7 +85,7 @@ impl<T: 'static> Signal<T> {
     /// A new signal holding `value`, owned by the current scope.
     #[track_caller]
     pub fn new(value: T) -> Self {
-        let cell = Rc::new(std::cell::RefCell::new(Box::new(value) as Box<dyn Any>));
+        let cell = Rc::new(core::cell::RefCell::new(Box::new(value) as Box<dyn Any>));
         let (rt, id) = create(Kind::Signal(cell));
         Signal { rt, id, _t: PhantomData }
     }
@@ -226,7 +228,7 @@ impl<T: 'static> Signal<T> {
         T: Default,
     {
         let mut out = None;
-        self.update(|v| out = Some(std::mem::take(v)));
+        self.update(|v| out = Some(core::mem::take(v)));
         out.unwrap_or_default()
     }
 
@@ -260,8 +262,8 @@ impl<T> Clone for Memo<T> {
 }
 impl<T> Copy for Memo<T> {}
 
-impl<T> std::fmt::Debug for Memo<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<T> core::fmt::Debug for Memo<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Memo({}:{:?})", self.rt, self.id)
     }
 }
@@ -283,7 +285,7 @@ impl<T: PartialEq + 'static> Memo<T> {
         let compute = Rc::new(move |prev: Option<&dyn Any>| {
             Box::new(f(prev.and_then(|p| p.downcast_ref::<T>()))) as Box<dyn Any>
         });
-        let kind = Kind::Memo { value: Rc::new(std::cell::RefCell::new(None)), compute, equal: equal::<T> };
+        let kind = Kind::Memo { value: Rc::new(core::cell::RefCell::new(None)), compute, equal: equal::<T> };
         let (rt, id) = create(kind);
         Memo { rt, id, _t: PhantomData }
     }
@@ -369,7 +371,7 @@ impl Effect {
     /// A new effect running `f`.
     #[track_caller]
     pub fn new(f: impl FnMut() + 'static) -> Self {
-        let kind = Kind::Effect(Rc::new(std::cell::RefCell::new(Box::new(f))));
+        let kind = Kind::Effect(Rc::new(core::cell::RefCell::new(Box::new(f))));
         let (rt, id) = create(kind);
         let _ = on_rt(rt, |r| {
             r.schedule_new_effect(id);
@@ -382,7 +384,7 @@ impl Effect {
     /// runs now: a binding that belongs to an element, made while another effect runs.
     #[track_caller]
     pub fn new_in(owner: crate::reactive::Owner, f: impl FnMut() + 'static) -> Self {
-        let kind = Kind::Effect(Rc::new(std::cell::RefCell::new(Box::new(f))));
+        let kind = Kind::Effect(Rc::new(core::cell::RefCell::new(Box::new(f))));
         let (rt, id) = create_in(kind, Some(owner.id()), None);
         let _ = on_rt(rt, |r| {
             r.schedule_new_effect(id);
@@ -502,8 +504,8 @@ pub struct Source {
     pub key: NodeKey,
 }
 
-impl std::fmt::Display for Source {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for Source {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let k = match self.kind {
             SourceKind::Signal => "signal",
             SourceKind::Memo => "memo",
