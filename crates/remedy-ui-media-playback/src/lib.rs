@@ -147,6 +147,9 @@ pub fn platform_host_with(backend: WebBackend) -> Result<Arc<dyn MediaHost>, Med
     os::platform_host(backend)
 }
 
+#[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
+pub use os::portable_native_host;
+
 /// Which of a browser's ways to play media a page uses ([`PlayerOptions::web_backend`]).
 /// Elsewhere there is one way, and this makes no difference.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -167,6 +170,9 @@ pub enum WebBackend {
     /// as it is. Its sound and clock are the element's; each frame it shows is drawn into the
     /// engine (uploaded from the element on the GPU, through a 2D canvas on the CPU renderer).
     MediaSource,
+    /// The packaged libavcodec worker decodes H.264/AAC/MP3 HLS on the web.
+    #[cfg(feature = "portable-libav")]
+    Portable,
 }
 
 /// For leak tests: the platform objects alive (Media Foundation starts, D3D11 devices,

@@ -41,6 +41,8 @@ const WEBGL_WORKER_MANIFEST: &str = include_str!("../web/webgl-worker/Cargo.toml
 const WEBGL_WORKER_LIB: &str = include_str!("../web/webgl-worker/lib.rs");
 const WEBGL_WORKER_ENTRY: &str = "remedy-webgl-worker.js";
 const WEBGL_WORKER_MODULE: &str = "remedy-webgl-worker-wasm";
+const PORTABLE_CODEC_ASSETS: [&str; 3] =
+    ["remedy-portable-codec-worker.mjs", "remedy_avcodec.mjs", "remedy_avcodec.wasm"];
 
 /// What to build, from the command line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -49,22 +51,39 @@ pub struct Options {
     pub example: Option<String>,
     /// A debug build (quicker to make, larger and slower) instead of a release.
     pub dev: bool,
+    /// Optional app Cargo features to enable in the web build.
+    pub features: Option<String>,
     /// Build and include the dedicated renderer for WebGL.
     pub webgl_worker: bool,
+    /// Directory containing the prebuilt portable decoder worker and its Wasm module.
+    pub portable_codecs: Option<PathBuf>,
     /// Where the page goes, instead of `target/remedy/web/<name>`: a new or empty folder, or
     /// an earlier page, which is replaced whole.
     pub out: Option<PathBuf>,
 }
 
 impl Options {
-    /// The options in `args` (`--example <name>`, `--dev`, `--out <dir>`).
-    pub fn parse(args: &[String]) -> Options {
-        Options {
+    /// Reads the web packaging options.
+    pub fn parse(args: &[String]) -> Result<Options, String> {
+        let features = crate::flag_value(args, "--features")
+            .filter(|value| !value.is_empty() && !value.starts_with("--"));
+        if features.is_none() && args.iter().any(|arg| arg == "--features") {
+            return Err("--features requires a Cargo feature list".into());
+        }
+        let portable_codecs = crate::flag_value(args, "--portable-codecs")
+            .filter(|value| !value.is_empty() && !value.starts_with("--"))
+            .map(PathBuf::from);
+        if portable_codecs.is_none() && args.iter().any(|arg| arg == "--portable-codecs") {
+            return Err("--portable-codecs requires the directory of the built decoder assets".into());
+        }
+        Ok(Options {
             example: crate::flag_value(args, "--example"),
             dev: args.iter().any(|a| a == "--dev"),
+            features,
             webgl_worker: args.iter().any(|a| a == "--webgl-worker"),
+            portable_codecs,
             out: crate::flag_value(args, "--out").map(PathBuf::from),
-        }
+        })
     }
 }
 
@@ -83,8 +102,9 @@ pub fn package(
     )?;
 
     // 1. The module.
-    if opts.webgl_worker && !p.uses_remedy_ui {
-        return Err("--webgl-worker requires an app that depends on remedy-ui".into());
+    let portable_codecs = opts.portable_codecs.as_deref().map(read_portable_codecs).transpose()?;
+    if (opts.webgl_worker || portable_codecs.is_some()) && !p.uses_remedy_ui {
+        return Err("--webgl-worker and --portable-codecs require an app that depends on remedy-ui".into());
     }
     let mut build = Command::new(cargo());
     build.current_dir(&p.root).args(["build", "--target", TARGET]);
@@ -93,9 +113,15 @@ pub fn package(
         Some(e) => build.args(["--example", e]),
         None => build.args(["--bin", &p.bin]),
     };
+    if let Some(features) = &opts.features {
+        build.args(["--features", features]);
+    }
     if p.uses_remedy_ui {
         let features = if opts.webgl_worker { "remedy-ui/webgl-worker" } else { "remedy-ui/web" };
         build.args(["--features", features]);
+        if portable_codecs.is_some() {
+            build.args(["--features", "remedy-ui/portable-libav"]);
+        }
     }
     status(&mut build)?;
     let dir = p.target_dir.join(TARGET).join(if opts.dev { "debug" } else { PROFILE });
@@ -160,10 +186,22 @@ pub fn package(
         later.extend([WEBGL_WORKER_ENTRY.into(), format!("{WEBGL_WORKER_MODULE}.js"), module]);
     }
 
+    let has_portable_codecs = portable_codecs.is_some();
+    if let Some(assets) = portable_codecs {
+        for (name, bytes) in assets {
+            let path = out.join(name);
+            if path.exists() {
+                return Err(format!("portable codec asset conflicts with {}", path.display()));
+            }
+            std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            later.push(name.to_owned());
+        }
+    }
+
     // 4. The page around it.
     let icons = icons(p, notes)?;
-    let mut files: Vec<String> = vec!["app.js".into(), "app_bg.wasm".into()];
-    for (file, data) in page_files(p, &icons, opts.webgl_worker) {
+    let mut files = initial_web_files(&out)?;
+    for (file, data) in page_files(p, &icons, opts.webgl_worker, has_portable_codecs) {
         std::fs::write(out.join(&file), data).map_err(|e| format!("{}: {e}", out.join(&file).display()))?;
         files.push(file);
     }
@@ -184,6 +222,51 @@ pub fn package(
         out.display()
     ));
     Ok(vec![out, zip_path])
+}
+
+/// The page's module and the JavaScript modules that wasm-bindgen imports from it.
+fn initial_web_files(out: &Path) -> Result<Vec<String>, String> {
+    let mut snippets = Vec::new();
+    let dir = out.join("snippets");
+    if dir.exists() {
+        let mut pending = vec![dir];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+                let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+                let path = entry.path();
+                let kind = entry.file_type().map_err(|e| format!("{}: {e}", path.display()))?;
+                if kind.is_dir() {
+                    pending.push(path);
+                } else if kind.is_file() {
+                    let relative = path
+                        .strip_prefix(out)
+                        .ok()
+                        .and_then(Path::to_str)
+                        .ok_or_else(|| format!("invalid wasm-bindgen snippet path {}", path.display()))?;
+                    snippets.push(relative.replace('\\', "/"));
+                }
+            }
+        }
+    }
+    snippets.sort_unstable();
+    let mut files = vec!["app.js".into(), "app_bg.wasm".into()];
+    files.extend(snippets);
+    Ok(files)
+}
+
+fn read_portable_codecs(path: &Path) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    PORTABLE_CODEC_ASSETS
+        .iter()
+        .map(|&name| {
+            let file = path.join(name);
+            let bytes =
+                std::fs::read(&file).map_err(|e| format!("portable codecs {}: {e}", file.display()))?;
+            if bytes.is_empty() || (name.ends_with(".wasm") && !bytes.starts_with(b"\0asm\x01\0\0\0")) {
+                return Err(format!("invalid portable codec asset {}", file.display()));
+            }
+            Ok((name, bytes))
+        })
+        .collect()
 }
 
 fn bindgen(wasm: &Path, out: &Path, name: &str) -> Result<(), String> {
@@ -466,7 +549,12 @@ fn json(s: &str) -> String {
 }
 
 /// `index.html`, `manifest.webmanifest` and the icons, with their names.
-pub fn page_files(p: &Project, icons: &Icons, webgl_worker: bool) -> Vec<(String, Vec<u8>)> {
+pub fn page_files(
+    p: &Project,
+    icons: &Icons,
+    webgl_worker: bool,
+    portable_codecs: bool,
+) -> Vec<(String, Vec<u8>)> {
     let (links, list, mut files) = match icons {
         Icons::Svg(svg) => (
             r#"<link rel="icon" href="icon.svg" type="image/svg+xml">"#.to_owned(),
@@ -489,6 +577,11 @@ pub fn page_files(p: &Project, icons: &Icons, webgl_worker: bool) -> Vec<(String
         .replace("@ICON_LINKS@", &links)
         .replace("@WEBGL_WORKER@", if webgl_worker {
             "  globalThis.__remedyWebGlWorker = new URL('./remedy-webgl-worker.js', import.meta.url).href;\n"
+        } else {
+            ""
+        })
+        .replace("@PORTABLE_CODECS@", if portable_codecs {
+            "  globalThis.__remedyPortableCodecWorker = new URL('./remedy-portable-codec-worker.mjs', import.meta.url).href;\n"
         } else {
             ""
         })
@@ -558,9 +651,36 @@ mod tests {
     }
 
     #[test]
+    fn generated_snippets_are_cached_and_archived() -> Result<(), String> {
+        let out = std::env::temp_dir().join(format!("remedy-web-snippets-{}", std::process::id()));
+        let io_error = |e: std::io::Error| e.to_string();
+        let names = ["app.js", "app_bg.wasm", "snippets/app/inline0.js", "snippets/lib/nested/mod.js"];
+        for name in names {
+            let path = out.join(name);
+            let parent = path.parent().ok_or("missing test directory")?;
+            std::fs::create_dir_all(parent).map_err(io_error)?;
+            std::fs::write(path, name).map_err(io_error)?;
+        }
+        let files = initial_web_files(&out)?;
+        assert_eq!(files, names);
+        let contents: Vec<_> = names.iter().map(|name| name.as_bytes().to_vec()).collect();
+        let worker = service_worker("snippets-test", &files, &[], &contents);
+        let zip_path = out.join("web.zip");
+        write_zip(&zip_path, &out, &files)?;
+        let zip_file = std::fs::File::open(zip_path).map_err(io_error)?;
+        let mut zip = zip::ZipArchive::new(zip_file).map_err(|e| e.to_string())?;
+        for name in &names[2..] {
+            assert!(worker.contains(&format!("./{name}")));
+            assert!(zip.by_name(name).is_ok());
+        }
+        drop(zip);
+        std::fs::remove_dir_all(out).map_err(io_error)
+    }
+
+    #[test]
     fn the_page_carries_the_app_with_names_escaped() {
         let p = project();
-        let files = page_files(&p, &Icons::Png { small: b"s".to_vec(), large: b"l".to_vec() }, false);
+        let files = page_files(&p, &Icons::Png { small: b"s".to_vec(), large: b"l".to_vec() }, false, false);
         let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png"]);
         let file =
@@ -572,6 +692,7 @@ mod tests {
         assert!(index.contains("<title>Notes &lt;&amp;&gt; &quot;Plus&quot;</title>"), "{index}");
         assert!(index.contains(r#"<div id="remedy"></div>"#) && index.contains("icon-192.png"), "{index}");
         assert!(!index.contains("__remedyWebGlWorker"), "{index}");
+        assert!(!index.contains("__remedyPortableCodecWorker"), "{index}");
         assert!(!index.contains('@'), "every placeholder filled: {index}");
         let manifest: serde_json::Value = serde_json::from_slice(&file(&files, 1)).unwrap_or_default();
         assert_eq!(at(&manifest, "/name"), "Notes <&> \"Plus\"");
@@ -579,13 +700,14 @@ mod tests {
         assert_eq!(at(&manifest, "/theme_color"), p.web_theme.as_str());
         assert_eq!(at(&manifest, "/icons/1/sizes"), "512x512");
 
-        let svg = page_files(&p, &Icons::Svg(b"<svg/>".to_vec()), false);
+        let svg = page_files(&p, &Icons::Svg(b"<svg/>".to_vec()), false, false);
         assert_eq!(svg.get(2).map(|(n, _)| n.as_str()), Some("icon.svg"));
         let manifest: serde_json::Value = serde_json::from_slice(&file(&svg, 1)).unwrap_or_default();
         assert_eq!(at(&manifest, "/icons/0/type"), "image/svg+xml");
 
-        let worker_page = page_files(&p, &Icons::Svg(b"<svg/>".to_vec()), true);
+        let worker_page = page_files(&p, &Icons::Svg(b"<svg/>".to_vec()), true, true);
         let index = String::from_utf8_lossy(&file(&worker_page, 0)).to_string();
+        assert!(index.contains("globalThis.__remedyPortableCodecWorker = new URL('./remedy-portable-codec-worker.mjs', import.meta.url).href;"));
         assert!(
             index.contains(
                 "globalThis.__remedyWebGlWorker = new URL('./remedy-webgl-worker.js', import.meta.url).href;"
@@ -647,15 +769,30 @@ mod tests {
     }
 
     #[test]
-    fn options_and_lock_versions_read_back() {
-        let args: Vec<String> = ["--target", "web", "--example", "web-demo", "--dev", "--webgl-worker"]
-            .map(String::from)
-            .to_vec();
-        let o = Options::parse(&args);
+    fn options_and_lock_versions_read_back() -> Result<(), String> {
+        let args: Vec<String> = [
+            "--target",
+            "web",
+            "--example",
+            "web-demo",
+            "--dev",
+            "--webgl-worker",
+            "--portable-codecs",
+            "codec",
+            "--features",
+            "portable-codecs",
+        ]
+        .map(String::from)
+        .to_vec();
+        let o = Options::parse(&args)?;
         assert_eq!(o.example.as_deref(), Some("web-demo"));
         assert!(o.dev && o.webgl_worker && o.out.is_none());
+        assert_eq!(o.portable_codecs, Some(PathBuf::from("codec")));
+        assert_eq!(o.features.as_deref(), Some("portable-codecs"));
+        assert!(Options::parse(&["--portable-codecs".into(), "--dev".into()]).is_err());
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         assert!(locked_version(&root, "toml").is_some(), "the workspace lock is found from a member");
         assert_eq!(locked_version(&root, "no-such-package-anywhere"), None);
+        Ok(())
     }
 }

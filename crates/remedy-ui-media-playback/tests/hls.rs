@@ -15,6 +15,58 @@ use std::time::Duration;
 
 use remedy_ui_media_playback::*;
 
+#[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
+#[path = "hls/ffi.rs"]
+#[allow(unsafe_code)]
+mod ffi;
+
+#[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
+#[test]
+#[ignore = "requires a native build of the decoder shim and platform HTTP and audio backends"]
+fn portable_host_decodes_hls_and_restarts_after_seek() {
+    let host = ffi::portable_test_host();
+    let (url, _) = serve_dir("aac", None);
+    let mut decoder = host
+        .open(&MediaSource::url(&url))
+        .unwrap_or_else(|error| unreachable!("open HLS through the portable host: {error}"));
+    let format = decoder.info().audio.unwrap_or_else(|| unreachable!("audio known when the decoder opens"));
+    let mut pictures = 0;
+    let mut audio = 0;
+    while let Some(sample) = decoder.read().unwrap_or_else(|error| unreachable!("decoding: {error}")) {
+        match sample {
+            Sample::Video { picture, .. } => {
+                assert_eq!(picture.format, PixelFormat::I420);
+                assert!(!picture.data.is_empty());
+                pictures += 1;
+            }
+            Sample::Audio { samples, .. } => {
+                assert!(!samples.is_empty());
+                assert_eq!(samples.len() % usize::from(format.channels), 0);
+                audio += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((pictures, audio), (75, 142));
+    decoder.seek(Duration::ZERO).unwrap_or_else(|error| unreachable!("seeking: {error}"));
+    let sample = decoder.read().unwrap_or_else(|error| unreachable!("decoding after seek: {error}"));
+    assert!(sample.is_some_and(|sample| sample.at() < Duration::from_millis(100)));
+    drop(decoder);
+
+    let theme = remedy_ui_widgets::themes::ThemeChoice::default().resolve(None, false);
+    let ui = remedy_ui_engine::view::Ui::new(
+        theme.clone(),
+        remedy_ui_widgets::themes::sheet(&theme),
+        remedy_ui_text::FontCollection::new(),
+    );
+    let player = Player::open(&ui, host, MediaSource::url(url), PlayerOptions::default());
+    player.set_volume(0.0);
+    wait_for("the portable player to open", || player.state() == PlaybackState::Paused);
+    assert_eq!(player.info().and_then(|info| info.audio), Some(format));
+    player.play();
+    wait_for("the portable player to finish", || player.state() == PlaybackState::Ended);
+}
+
 /// The files served, by path; the playlist can be changed while it is served.
 type Files = Arc<Mutex<HashMap<String, Vec<u8>>>>;
 

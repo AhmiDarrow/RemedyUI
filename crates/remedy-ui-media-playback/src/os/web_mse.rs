@@ -205,8 +205,7 @@ fn place_element(video: &JsValue, at: Option<remedy_ui_engine::paint::PagePlacem
         return;
     };
     // shortcut: the first window's canvas; a page with several windows shows it in that one.
-    let Ok(canvas) = call(&doc, "querySelector", &["[data-remedy-window] canvas".into()])
-    else {
+    let Ok(canvas) = call(&doc, "querySelector", &["[data-remedy-window] canvas".into()]) else {
         return;
     };
     let surface = get(&canvas, "parentElement");

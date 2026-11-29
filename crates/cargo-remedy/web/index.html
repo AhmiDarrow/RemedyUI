@@ -21,7 +21,7 @@
 <noscript>@NAME@ needs JavaScript and WebAssembly.</noscript>
 <script type="module">
   import init from './app.js';
-@WEBGL_WORKER@  init().catch((e) => {
+@WEBGL_WORKER@@PORTABLE_CODECS@  init().catch((e) => {
     document.body.textContent = @NAME_JS@ + ' could not start: ' + e;
   });
   if ('serviceWorker' in navigator) {

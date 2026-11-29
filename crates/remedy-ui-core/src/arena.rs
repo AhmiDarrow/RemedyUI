@@ -6,8 +6,9 @@
 //!
 //! The arena has no fixed size. It grows as objects are added and reuses freed slots.
 
-use std::fmt;
-use std::marker::PhantomData;
+use alloc::vec::Vec;
+use core::fmt;
+use core::marker::PhantomData;
 
 /// A generational id for a value of type `T` in an [`Arena<T>`].
 ///
@@ -58,21 +59,21 @@ impl<T> PartialEq for Id<T> {
 
 impl<T> Eq for Id<T> {}
 
-impl<T> std::hash::Hash for Id<T> {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+impl<T> core::hash::Hash for Id<T> {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
         self.index.hash(state);
         self.generation.hash(state);
     }
 }
 
 impl<T> PartialOrd for Id<T> {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl<T> Ord for Id<T> {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
         (self.index, self.generation).cmp(&(other.index, other.generation))
     }
 }
@@ -118,7 +119,7 @@ impl fmt::Display for ArenaFull {
     }
 }
 
-impl std::error::Error for ArenaFull {}
+impl core::error::Error for ArenaFull {}
 
 impl<T> Arena<T> {
     /// An empty arena.
@@ -156,7 +157,7 @@ impl<T> Arena<T> {
         Ok(Id::from_parts(index, 0))
     }
 
-    /// The value for `id`, or `None` if it was removed (or `id` is from another arena).
+    /// The live value matching this index and generation, or `None` if there is no match.
     pub fn get(&self, id: Id<T>) -> Option<&T> {
         match self.slots.get(id.index as usize)? {
             Slot::Occupied { generation, value } if *generation == id.generation => Some(value),
@@ -188,7 +189,7 @@ impl<T> Arena<T> {
                 let next_generation = generation.checked_add(1);
                 let freed =
                     Slot::Free { generation: next_generation.unwrap_or(u32::MAX), next_free: self.free_head };
-                let Slot::Occupied { value, .. } = std::mem::replace(slot, freed) else {
+                let Slot::Occupied { value, .. } = core::mem::replace(slot, freed) else {
                     return None;
                 };
                 if next_generation.is_some() {
@@ -233,8 +234,9 @@ mod tests {
         assert_eq!(a.remove(x), Some("x"));
         let y = a.insert("y")?;
         assert_eq!(x.index(), y.index(), "slot is reused");
-        assert_ne!(x, y);
+        assert_eq!(y.generation(), x.generation() + 1);
         assert_eq!(a.get(x), None);
+        assert_eq!(a.get_mut(x), None);
         assert_eq!(a.get(y), Some(&"y"));
         assert_eq!(a.remove(x), None);
         assert_eq!(a.len(), 1);
