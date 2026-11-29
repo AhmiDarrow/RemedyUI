@@ -62,6 +62,21 @@ pub extern "C" fn rui_shell_create() -> *mut Renderer {
     Renderer::new().map_or(ptr::null_mut(), |r| Box::into_raw(Box::new(r)))
 }
 
+/// Copies a TrueType or OpenType font for use by every label and edit measurement.
+/// Returns null for invalid input.
+///
+/// # Safety
+/// The input must be initialized and readable for its declared length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rui_shell_create_with_font(data: *const u8, len: usize) -> *mut Renderer {
+    if data.is_null() || len == 0 || len > 8 * 1024 * 1024 {
+        return ptr::null_mut();
+    }
+    let bytes = unsafe { slice::from_raw_parts(data, len) }.to_vec();
+    remedy_ui_text::label::LabelFont::from_owned(bytes)
+        .map_or(ptr::null_mut(), |font| Box::into_raw(Box::new(Renderer::with_font(font))))
+}
+
 /// Renders an opaque XRGB8888 frame, leaving row padding intact.
 ///
 /// # Safety
@@ -193,6 +208,17 @@ mod tests {
             assert_eq!(rest, empty);
         }
     }
+    #[test]
+    fn external_launcher_art_leaves_icon_area_clear() {
+        let ctx = Handle::new();
+        let mut frame = vec![0; STRIDE * 80];
+        let bar = bar(1);
+        assert_eq!(ctx.draw(bar, &[item(1, 0, b"")], &mut frame, STRIDE), 1);
+        assert_eq!(frame[26 * STRIDE + 53], bar.accent);
+        assert_eq!(ctx.draw(bar, &[item(1, 4, b"")], &mut frame, STRIDE), 1);
+        assert_eq!(frame[26 * STRIDE + 53], frame[11 * STRIDE + 57]);
+    }
+
     #[test]
     fn drawer_clips_and_accepts_external_artwork_and_34_records() {
         let renderer = Handle::new();
