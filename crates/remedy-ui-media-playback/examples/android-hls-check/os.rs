@@ -5,6 +5,85 @@ use std::time::Duration;
 
 use remedy_ui_media_playback::{MediaSource, Sample, platform_host};
 
+#[cfg(feature = "portable-libav")]
+fn check_portable(url: &str, library: &std::path::Path) -> Result<(), String> {
+    use remedy_ui_media_playback::{PixelFormat, PlaybackState, Player, PlayerOptions, portable_native_host};
+
+    // This diagnostic loads the tested, matching shim supplied to the script.
+    let host = unsafe { portable_native_host(library) }.map_err(|error| error.to_string())?;
+    let mut decoder = host.open(&MediaSource::url(url)).map_err(|error| error.to_string())?;
+    let format = decoder.info().audio.ok_or("portable decoder did not report audio")?;
+    if (format.sample_rate, format.channels) != (48_000, 2) {
+        return Err(format!("unexpected portable audio format: {format:?}"));
+    }
+    let (mut pictures, mut audio) = (0, 0);
+    while let Some(sample) = decoder.read().map_err(|error| error.to_string())? {
+        match sample {
+            Sample::Video { picture, .. } => {
+                if picture.format != PixelFormat::I420
+                    || (picture.width, picture.height) != (176, 100)
+                    || picture.data.is_empty()
+                {
+                    return Err("the portable decoder returned an invalid I420 picture".into());
+                }
+                pictures += 1;
+            }
+            Sample::Audio { samples, .. } => {
+                if samples.is_empty() || samples.len() % usize::from(format.channels) != 0 {
+                    return Err("the portable decoder returned invalid PCM".into());
+                }
+                audio += 1;
+            }
+            _ => {}
+        }
+    }
+    if (pictures, audio) != (75, 142) {
+        return Err(format!("expected 75 pictures and 142 audio blocks, got {pictures}/{audio}"));
+    }
+    decoder.seek(Duration::ZERO).map_err(|error| error.to_string())?;
+    if !decoder
+        .read()
+        .map_err(|error| error.to_string())?
+        .is_some_and(|sample| sample.at() < Duration::from_millis(100))
+    {
+        return Err("the portable decoder did not restart after seeking".into());
+    }
+    drop(decoder);
+
+    let theme = remedy_ui_widgets::themes::ThemeChoice::default().resolve(None, false);
+    let ui = remedy_ui_engine::view::Ui::new(
+        theme.clone(),
+        remedy_ui_widgets::themes::sheet(&theme),
+        remedy_ui_text::FontCollection::new(),
+    );
+    let player = Player::open(&ui, host, MediaSource::url(url), PlayerOptions::default());
+    player.set_volume(0.0);
+    let wait_for = |state| {
+        let start = std::time::Instant::now();
+        while player.state() != state {
+            let _ = remedy_ui_core::reactive::run_posted();
+            if let Some(error) = player.error() {
+                return Err(format!("portable player failed: {error}"));
+            }
+            if start.elapsed() >= Duration::from_secs(20) {
+                return Err(format!("portable player did not reach {state:?}: {:?}", player.state()));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    };
+    wait_for(PlaybackState::Paused)?;
+    if player.info().and_then(|info| info.audio) != Some(format) {
+        return Err("portable player reported a different PCM format".into());
+    }
+    player.play();
+    wait_for(PlaybackState::Ended)?;
+    player.seek(Duration::ZERO);
+    wait_for(PlaybackState::Paused)?;
+    player.play();
+    wait_for(PlaybackState::Ended)
+}
+
 /// Plays `url` to the end: the pictures and the sound's length, or what went wrong.
 fn play(url: &str) -> Result<(usize, Duration), String> {
     let host = platform_host().map_err(|e| format!("no platform host: {e}"))?;
@@ -31,6 +110,22 @@ fn play(url: &str) -> Result<(usize, Duration), String> {
 /// for 4 s (past the 2.5 s allowed, so it is fetched again). How many failed.
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_HlsCheck_run(_env: *mut c_void, _class: *mut c_void, port: i32) -> i32 {
+    #[cfg(feature = "portable-libav")]
+    if let Some(library) = std::env::var_os("REMEDY_TEST_PORTABLE_LIBAV") {
+        let url = format!("https://127.0.0.1:{port}/plain/aac/index.m3u8");
+        return match check_portable(&url, std::path::Path::new(&library)) {
+            Ok(()) => {
+                eprintln!(
+                    "hls-https-check: portable: 75 I420 pictures, 142 PCM blocks, player replay after seek ok"
+                );
+                0
+            }
+            Err(error) => {
+                eprintln!("hls-https-check: portable: FAILED {error}");
+                1
+            }
+        };
+    }
     let mut failed = 0;
     for name in ["plain", "slow", "stall"] {
         let url = format!("https://127.0.0.1:{port}/{name}/aac/index.m3u8");
