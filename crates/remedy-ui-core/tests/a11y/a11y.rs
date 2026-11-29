@@ -157,10 +157,7 @@ fn local_bounds_follow_ancestor_updates_and_window_scale() {
     let focused = consumer.state().focus().unwrap();
     assert_eq!(focused.label().as_deref(), Some("Open"));
     assert!(focused.data().supports_action(accesskit::Action::Click));
-    assert_eq!(
-        focused.bounding_box(),
-        Some(accesskit::Rect { x0: 18.0, y0: 33.0, x1: 42.0, y1: 63.0 })
-    );
+    assert_eq!(focused.bounding_box(), Some(accesskit::Rect { x0: 18.0, y0: 33.0, x1: 42.0, y1: 63.0 }));
 }
 
 #[test]

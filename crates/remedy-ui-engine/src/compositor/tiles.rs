@@ -174,9 +174,7 @@ impl TileGrid {
 fn tile_rect(edge: f32, scale: f32, (col, row): Cell, extent: Rect) -> Rect {
     let min = Point::new(col as f32 * edge, row as f32 * edge);
     let snap = |v: f32| (v * scale).ceil() / scale;
-    Rect::new(
-        min.x, min.y, (min.x + edge).min(snap(extent.max.x)), (min.y + edge).min(snap(extent.max.y)),
-    )
+    Rect::new(min.x, min.y, (min.x + edge).min(snap(extent.max.x)), (min.y + edge).min(snap(extent.max.y)))
 }
 
 /// A layer's grids: the one at its current raster scale, and grids of earlier scales whose
