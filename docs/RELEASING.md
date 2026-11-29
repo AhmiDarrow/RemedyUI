@@ -18,7 +18,10 @@ locally, from the repository root:
 
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings`, for the host and for
-  the Linux, macOS, Android and wasm32 targets
+  the Linux, macOS and Android targets
+- `cargo clippy --workspace --exclude cargo-remedy --exclude xtask --all-targets --all-features
+  --target wasm32-unknown-unknown -- -D warnings` for the browser. The CLI and repository tools
+  run on the build host.
 - `cargo test --workspace`
 - `cargo doc --workspace --all-features --no-deps` with `RUSTDOCFLAGS="-D warnings"`
 - `cargo xtask check` (the layer graph, the unsafe-code boundary, publishing metadata, the docs

@@ -242,7 +242,10 @@ const MISSING: &str = "(no such file)";
 
 /// The error of a fetch of `url` the server answered with HTTP `status`: one that says the
 /// file does not exist (404, 410) is told apart, so an open fails promptly.
-#[cfg_attr(not(any(windows, target_os = "android", target_arch = "wasm32")), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, target_os = "android", target_os = "macos", target_arch = "wasm32")),
+    allow(dead_code)
+)]
 pub(crate) fn answered(url: &str, status: u32) -> MediaError {
     match status {
         404 | 410 => missing(url, &format!("the server answered {status}")),
@@ -289,9 +292,12 @@ pub(crate) fn file_path(url: &str) -> Option<String> {
 /// The file at `path` ([`file_path`]) whole, for a [`Fetch`]: one over [`max_fetch`] is refused
 /// as an answer from a server is, so a playlist on disk cannot have a whole disk image read.
 pub(crate) fn read_file(path: &str) -> Result<Vec<u8>, MediaError> {
+    read_file_with_limit(path, max_fetch())
+}
+
+pub(crate) fn read_file_with_limit(path: &str, limit: usize) -> Result<Vec<u8>, MediaError> {
     use std::io::Read;
     let failed = |e: std::io::Error| MediaError::NotFound(format!("{path}: {e}"));
-    let limit = max_fetch();
     let mut out = Vec::new();
     // One byte past the limit, so a file over it is told from one that just fits.
     std::fs::File::open(path)

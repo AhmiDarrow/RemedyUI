@@ -495,21 +495,47 @@ pub fn damage_rects(damage: &[Rect], width: u32, height: u32) -> Vec<PixelRect> 
 /// The pixels of `rect` from a premultiplied RGBA8 frame `stride` pixels wide, as the
 /// straight (not premultiplied) RGBA a canvas's `ImageData` holds.
 pub fn straight_rgba(frame: &[u8], stride: u32, rect: PixelRect) -> Vec<u8> {
+    let mut out = Vec::new();
+    straight_rgba_into(frame, stride, rect, &mut out);
+    out
+}
+
+/// Writes the rectangle into a reusable buffer, replacing its prior contents.
+pub(crate) fn straight_rgba_into(frame: &[u8], stride: u32, rect: PixelRect, out: &mut Vec<u8>) {
     let (x, y, w, h) = rect;
-    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+    out.clear();
+    out.reserve(w as usize * h as usize * 4);
     for row in y..y + h {
         let start = (row as usize * stride as usize + x as usize) * 4;
         let Some(line) = frame.get(start..start + w as usize * 4) else { break };
-        for &[r, g, b, a] in line.as_chunks::<4>().0 {
-            if a == 255 || a == 0 {
-                out.extend_from_slice(&[r, g, b, a]);
-            } else {
-                let un = |c: u8| ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8;
-                out.extend_from_slice(&[un(r), un(g), un(b), a]);
+        let offset = out.len();
+        out.extend_from_slice(line);
+        let Some(copied) = out.get_mut(offset..) else { continue };
+        let (pairs, tail) = copied.as_chunks_mut::<8>();
+        const ALPHAS: u64 = 0xff00_0000_ff00_0000;
+        for pair in pairs {
+            // Opaque pairs are the common case on a dashboard. A video hole's
+            // transparent pairs also copy unchanged.
+            let alphas = u64::from_le_bytes(*pair) & ALPHAS;
+            if alphas != ALPHAS && alphas != 0 {
+                for pixel in pair.as_chunks_mut::<4>().0 {
+                    unpremultiply(pixel);
+                }
             }
         }
+        for pixel in tail.as_chunks_mut::<4>().0 {
+            unpremultiply(pixel);
+        }
     }
-    out
+}
+
+fn unpremultiply([r, g, b, a]: &mut [u8; 4]) {
+    if *a != 255 && *a != 0 {
+        let a = u32::from(*a);
+        for channel in [r, g, b] {
+            *channel = ((u32::from(*channel) * 255 + a / 2) / a).min(255) as u8;
+        }
+    }
 }
 
 /// What the page says about the user's preferences, read from its media queries and
@@ -922,6 +948,18 @@ mod tests {
         let frame = [10, 20, 30, 255, 64, 32, 0, 128];
         assert_eq!(straight_rgba(&frame, 2, (0, 0, 2, 1)), vec![10, 20, 30, 255, 128, 64, 0, 128]);
         assert_eq!(straight_rgba(&frame, 2, (1, 0, 1, 1)), vec![128, 64, 0, 128]);
+    }
+
+    #[test]
+    fn straight_pixels_replace_a_reused_buffer() {
+        let frame = [1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 0, 0, 0, 0, 0, 64, 32, 0, 128];
+        let mut buffer = Vec::with_capacity(32);
+        let storage = buffer.as_ptr();
+        straight_rgba_into(&frame, 5, (0, 0, 5, 1), &mut buffer);
+        assert_eq!(buffer, [1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 0, 0, 0, 0, 0, 128, 64, 0, 128]);
+        straight_rgba_into(&frame, 5, (4, 0, 1, 1), &mut buffer);
+        assert_eq!(buffer, [128, 64, 0, 128]);
+        assert_eq!(buffer.as_ptr(), storage);
     }
 
     #[test]
