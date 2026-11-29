@@ -1,6 +1,6 @@
 //! Worker-owned WebGL compositing of premultiplied tiles sent by the UI.
 
-use super::{GpuCompositor, GpuContext, GpuError, GpuRenderer, LadderOptions, Tile, TextureId};
+use super::{GpuCompositor, GpuContext, GpuError, GpuRenderer, LadderOptions, TextureId, Tile};
 use crate::compositor::worker_transport::{TileUpload, WorkerFrame};
 
 /// WebGL compositor and canvas, both confined to their dedicated worker.
@@ -69,7 +69,9 @@ impl WorkerWebGl {
         let current = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture)
             | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
-            other => return Err(GpuError::Surface(format!("WebGL worker could not acquire a frame: {other:?}"))),
+            other => {
+                return Err(GpuError::Surface(format!("WebGL worker could not acquire a frame: {other:?}")));
+            }
         };
         let mut encoder = context.device.create_command_encoder(&Default::default());
         self.blitter.copy(
