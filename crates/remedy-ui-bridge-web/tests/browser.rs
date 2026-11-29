@@ -805,6 +805,67 @@ async fn an_app_runs_in_the_page() {
     assert!(until(30, || !remedy_ui::web::is_running()).await);
 }
 
+#[wasm_bindgen_test]
+async fn mirror_rearrangement_keeps_keyboard_focus_in_its_window() {
+    let state = Rc::new(RefCell::new(None));
+    let presses = Rc::new(Cell::new(0));
+    let (view, keys) = (state.clone(), presses.clone());
+    remedy_ui::run(AppConfig::new("Keep browser focus").cpu_only(), move |app| {
+        let (view, keys, app) = (view.clone(), keys.clone(), app.clone());
+        app.clone().open(WindowSpec::new("Keep browser focus"), move |ui, _| {
+            let extra = remedy_ui::reactive::Signal::new(false);
+            *view.borrow_mut() = Some((app.clone(), extra));
+            let row = w::column(ui).child(w::button(ui, "Retained button", || {}));
+            let (u, parent) = (ui.clone(), row.clone());
+            let row = row.bind(move || {
+                if extra.get() {
+                    remedy_ui::reactive::untrack(|| {
+                        let _ = parent.clone().child(w::button(&u, "Added button", || {}));
+                    });
+                }
+            });
+            let keys = keys.clone();
+            let _ = ui.root().child(row).on_key(move |event| {
+                if event.pressed && event.is_shortcut_key("i") {
+                    keys.set(keys.get() + 1);
+                    return true;
+                }
+                false
+            });
+        });
+    })
+    .must("the app starts in the page");
+
+    let selector = "[data-remedy-a11y] [aria-label='Retained button']";
+    assert!(until(30, || query(selector).is_some()).await);
+    let button = query(selector).must("the mirrored button");
+    // Establish DOM focus without dispatching a second ARIA update as a result of focusing.
+    // The engine can still report the same logical focus after the next mirror update.
+    let ignore_focus = Closure::<dyn FnMut(web_sys::Event)>::new(|e: web_sys::Event| e.stop_propagation());
+    let callback = ignore_focus.as_ref().unchecked_ref();
+    button.add_event_listener_with_callback("focusin", callback).must("attach the test listener");
+    button.set_tab_index(-1);
+    button.focus().must("the button takes focus");
+    button.remove_event_listener_with_callback("focusin", callback).must("remove the test listener");
+    assert_eq!(document().active_element().and_then(|e| e.get_attribute("aria-label")).as_deref(), Some("Retained button"));
+
+    let (app, extra) = state.borrow().clone().must("the running app");
+    extra.set(true);
+    assert!(until(30, || query("[data-remedy-a11y] [aria-label='Added button']").is_some()).await);
+    let surface = query("[data-remedy-window] [data-raw-handle]")
+        .must("the window's canvas")
+        .parent_element()
+        .must("the window surface");
+    let active = document().active_element().must("the window retained focus");
+    assert!(surface.contains(Some(&active)), "focus escaped to {}", active.tag_name());
+    let target: web_sys::EventTarget = active.into();
+    key(&target, "keydown", "i", "KeyI", false);
+    assert!(until(30, || presses.get() == 1).await, "the next key reaches the app");
+
+    app.quit();
+    assert!(until(30, || !remedy_ui::web::is_running()).await);
+}
+
 #[wasm_bindgen(inline_js = r#"
 export function storageGet(key) { return window.localStorage.getItem(key); }
 export function storageRemove(key) { window.localStorage.removeItem(key); }
