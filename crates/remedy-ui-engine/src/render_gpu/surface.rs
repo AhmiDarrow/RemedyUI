@@ -576,7 +576,9 @@ impl GpuCompositor {
         let Some(Swap::Wgpu(swapchain)) = surface.surface.as_ref() else { return Ok(Presented::Retry) };
         // Waiting for the swapchain to hand out an image is part of presenting.
         let acquire = remedy_ui_core::phase!("present").entered();
-        let frame = match remedy_ui_core::phase!("wgpu_surface_acquire").in_scope(|| swapchain.get_current_texture()) {
+        let frame = match remedy_ui_core::phase!("wgpu_surface_acquire")
+            .in_scope(|| swapchain.get_current_texture())
+        {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
                 return Ok(Presented::Occluded);

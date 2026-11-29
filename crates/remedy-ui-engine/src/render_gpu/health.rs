@@ -530,7 +530,10 @@ impl PresentWatchdog {
         if self.inner.hung.swap(false, Ordering::AcqRel) {
             // It returned: a slow frame, not a hang. The record goes; the device stays.
             let ms = self.inner.now().saturating_sub(started) / 1_000_000;
-            remedy_ui_core::trace::tracing::warn!("a present took {ms} ms on {}: a slow frame", self.inner.key);
+            remedy_ui_core::trace::tracing::warn!(
+                "a present took {ms} ms on {}: a slow frame",
+                self.inner.key
+            );
             forget(&self.inner.key);
             note_slow(&self.inner.key, ms);
         }
@@ -585,7 +588,9 @@ mod tests {
     fn a_slow_present_that_returns_is_never_a_hang() {
         let _table = table();
         let key = "slow present test";
-        let w = PresentWatchdog { inner: Arc::new(Watch { key: key.into(), ..watch(Duration::from_millis(100)) }) };
+        let w = PresentWatchdog {
+            inner: Arc::new(Watch { key: key.into(), ..watch(Duration::from_millis(100)) }),
+        };
         w.inner.presented.store(true, Ordering::Release);
         let slow = || {
             w.inner.looked.store(w.inner.now(), Ordering::Release);

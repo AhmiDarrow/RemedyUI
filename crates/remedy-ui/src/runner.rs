@@ -2512,9 +2512,11 @@ pub struct Runner {
     #[cfg(feature = "gpu")]
     gpu_waiting: bool,
     #[cfg(all(feature = "gpu", windows))]
-    gpu_startup: Option<std::sync::mpsc::Receiver<
-        Result<remedy_ui_engine::render_gpu::GpuCompositor, remedy_ui_engine::render_gpu::GpuError>,
-    >>,
+    gpu_startup: Option<
+        std::sync::mpsc::Receiver<
+            Result<remedy_ui_engine::render_gpu::GpuCompositor, remedy_ui_engine::render_gpu::GpuError>,
+        >,
+    >,
 }
 
 impl std::fmt::Debug for Runner {
@@ -3663,7 +3665,9 @@ impl Runner {
             match w.present.as_mut() {
                 Some(Present::Cpu(cpu)) => {
                     let started = remedy_ui_core::time::Instant::now();
-                    if changed && let Ok((frame, damage)) = cpu.present_frame_with_damage(&plan, pw, ph, background) {
+                    if changed
+                        && let Ok((frame, damage)) = cpu.present_frame_with_damage(&plan, pw, ph, background)
+                    {
                         let pixels = Pixels { width: pw, height: ph, data: &frame.pixels };
                         let present = remedy_ui_core::phase!("present").entered();
                         let _ = host.present_pixels(w.host, pixels, damage);
@@ -3835,9 +3839,11 @@ fn action(a: remedy_ui_core::host::accesskit::Action) -> Option<remedy_ui_engine
 fn gpu_device<'a>(
     slot: &'a mut Option<Option<remedy_ui_engine::render_gpu::GpuCompositor>>,
     waiting: &mut bool,
-    #[cfg(windows)] startup: &mut Option<std::sync::mpsc::Receiver<
-        Result<remedy_ui_engine::render_gpu::GpuCompositor, remedy_ui_engine::render_gpu::GpuError>,
-    >>,
+    #[cfg(windows)] startup: &mut Option<
+        std::sync::mpsc::Receiver<
+            Result<remedy_ui_engine::render_gpu::GpuCompositor, remedy_ui_engine::render_gpu::GpuError>,
+        >,
+    >,
     #[cfg(windows)] first_frame: (&remedy_ui_engine::compositor::FramePlan, (u32, u32), Color),
     host: &mut dyn Host,
     window: WindowId,
@@ -3880,23 +3886,24 @@ fn gpu_device<'a>(
                 let wake = host.waker();
                 let (plan, size, background) = first_frame;
                 let plan = plan.clone();
-                let started = std::thread::Builder::new().name("remedy-gpu-startup".into()).spawn(move || {
-                    use remedy_ui_engine::render_gpu::{GpuCompositor, GpuContext, GpuRenderer};
-                    let result = remedy_ui_core::phase!("gpu_startup").in_scope(|| {
-                        let ladder = window_ladder();
-                        let ctx = GpuContext::shared(&ladder)?;
-                        let mut gpu = GpuCompositor::new(GpuRenderer::new(ctx, None), ladder);
-                        // The native Vulkan swapchain requires queue access on the presenting
-                        // thread. DX12 supports startup submissions from this worker.
-                        if gpu.adapter().api == "Dx12" {
-                            remedy_ui_core::phase!("gpu_warm_frame")
-                                .in_scope(|| gpu.warm_frame(&plan, size, background))?;
-                        }
-                        Ok(gpu)
+                let started =
+                    std::thread::Builder::new().name("remedy-gpu-startup".into()).spawn(move || {
+                        use remedy_ui_engine::render_gpu::{GpuCompositor, GpuContext, GpuRenderer};
+                        let result = remedy_ui_core::phase!("gpu_startup").in_scope(|| {
+                            let ladder = window_ladder();
+                            let ctx = GpuContext::shared(&ladder)?;
+                            let mut gpu = GpuCompositor::new(GpuRenderer::new(ctx, None), ladder);
+                            // The native Vulkan swapchain requires queue access on the presenting
+                            // thread. DX12 supports startup submissions from this worker.
+                            if gpu.adapter().api == "Dx12" {
+                                remedy_ui_core::phase!("gpu_warm_frame")
+                                    .in_scope(|| gpu.warm_frame(&plan, size, background))?;
+                            }
+                            Ok(gpu)
+                        });
+                        let _ = send.send(result);
+                        wake();
                     });
-                    let _ = send.send(result);
-                    wake();
-                });
                 if started.is_ok() {
                     *startup = Some(receive);
                     *waiting = true;
