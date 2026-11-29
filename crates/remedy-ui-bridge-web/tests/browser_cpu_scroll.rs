@@ -23,7 +23,7 @@ export function mount(id) {
 export function frame() {
   return new Promise(resolve => requestAnimationFrame(resolve));
 }
-export async function sampleScroll(id) {
+export async function sampleScroll(id, warmup, samples) {
   const canvas = document.querySelector(`#${id} canvas:not([data-raw-handle])`);
   if (!canvas) throw Error('CPU canvas missing');
   const rect = canvas.getBoundingClientRect();
@@ -56,8 +56,8 @@ export async function sampleScroll(id) {
   try {
     let last = await frame();
     before = samplePixels();
-    for (let i = 0; i < 144; i++) {
-      measuring = i >= 16;
+    for (let i = 0; i < warmup + samples; i++) {
+      measuring = i >= warmup;
       const direction = (Math.floor(i / 32) % 2) ? -1 : 1;
       const event = new WheelEvent('wheel', {
         bubbles: true, cancelable: true, clientX: rect.left + 100, clientY: rect.top + 100,
@@ -87,7 +87,7 @@ extern "C" {
     fn mount(id: &str) -> js_sys::Function;
     fn frame() -> js_sys::Promise;
     #[wasm_bindgen(js_name = sampleScroll)]
-    fn sample_scroll(id: &str) -> js_sys::Promise;
+    fn sample_scroll(id: &str, warmup: u32, samples: u32) -> js_sys::Promise;
 }
 
 #[wasm_bindgen_test]
@@ -125,7 +125,9 @@ async fn sample_large_cpu_scroll() {
         let _ = JsFuture::from(frame()).await;
     }
     assert!(drew, "the CPU renderer drew the scene");
-    let result = JsFuture::from(sample_scroll(id)).await;
+    // The debug suite checks pixels and reuse. Use the longer release run for timing.
+    let (warmup, samples) = if cfg!(debug_assertions) { (4, 12) } else { (16, 128) };
+    let result = JsFuture::from(sample_scroll(id, warmup, samples)).await;
     if let Some(app) = state.borrow_mut().take() {
         app.quit();
     }
