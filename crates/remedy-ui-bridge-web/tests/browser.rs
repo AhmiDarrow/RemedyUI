@@ -1323,10 +1323,19 @@ async fn corners_draw_one_by_one_and_the_app_hears_the_page_go_at_once() {
     // The page going: the app hears it inside the browser's `pagehide`, before it returns,
     // while a keepalive request could still go out.
     // Into the back-forward cache it is frozen; closed for good it is closing.
+    let previous = left.borrow().len();
     hide_page_as(true);
-    assert_eq!(left.borrow().last(), Some(&remedy_ui::Leaving::Frozen), "told at once, frozen");
+    assert_eq!(
+        left.borrow().get(previous..).must("new leaving events"),
+        &[remedy_ui::Leaving::Frozen],
+        "told exactly once before returning, frozen"
+    );
     hide_page_as(false);
-    assert_eq!(left.borrow().last(), Some(&remedy_ui::Leaving::Closing), "told at once, closing");
+    assert_eq!(
+        left.borrow().get(previous..).must("new leaving events"),
+        &[remedy_ui::Leaving::Frozen, remedy_ui::Leaving::Closing],
+        "told exactly once before returning, closing"
+    );
     let app = held.borrow_mut().take().must("the app");
     app.quit();
     assert!(until(30, || !remedy_ui::web::is_running()).await);
