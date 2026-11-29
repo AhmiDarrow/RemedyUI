@@ -14,7 +14,7 @@ categories.workspace = true
 [features]
 default = []
 automation = ["base", "dep:remedy-ui-core", "dep:remedy-ui-engine", "dep:serde", "dep:serde_json", "nav", "remedy-ui-engine/view"]
-base = ["dep:remedy-ui-core", "dep:remedy-ui-engine", "remedy-ui-engine/paint", "remedy-ui-engine/view"]
+base = ["slider", "dep:remedy-ui-core", "dep:remedy-ui-engine", "remedy-ui-engine/paint", "remedy-ui-engine/view"]
 board = ["base", "data", "dep:remedy-ui-core", "dep:remedy-ui-engine", "dep:remedy-ui-platform", "dep:serde", "dep:serde_json", "forms", "remedy-ui-engine/script", "remedy-ui-engine/view", "remedy-ui-platform/services-i18n"]
 customize = ["base", "dep:remedy-ui-core", "dep:remedy-ui-engine", "dep:remedy-ui-media", "dep:remedy-ui-platform", "dep:remedy-ui-text", "dep:serde_json", "doc-code", "forms", "nav", "remedy-ui-engine/view", "remedy-ui-media/media-image", "remedy-ui-platform/services-i18n", "rui", "themes"]
 data = ["base", "dep:remedy-ui-core", "dep:remedy-ui-engine", "remedy-ui-engine/view"]
@@ -33,11 +33,13 @@ rui-runtime = ["base", "remedy-ui-core/default", "remedy-ui-engine/view"]
 spell = ["base", "dep:encoding_rs", "dep:icu_locale_core", "dep:icu_normalizer", "dep:icu_segmenter", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:remedy-ui-core", "dep:remedy-ui-engine", "dep:spellbook", "dep:windows", "remedy-ui-engine/view"]
 spell-complex-scripts = []
 stage = ["dep:remedy-ui-core", "dep:remedy-ui-engine", "dep:remedy-ui-text", "remedy-ui-engine/paint", "remedy-ui-engine/view", "viz"]
+slider = ["dep:libm"]
 themes = ["dep:remedy-ui-core", "dep:serde_json"]
 update = ["base", "dep:base64", "dep:minisign-verify", "dep:remedy-ui-core", "dep:remedy-ui-engine", "dep:remedy-ui-platform", "dep:rustls", "dep:semver", "dep:serde_json", "dep:sha2", "dep:ureq", "dep:windows-sys", "remedy-ui-engine/view", "remedy-ui-platform/services-net"]
 viz = ["dep:remedy-ui-core", "dep:remedy-ui-engine", "remedy-ui-engine/paint", "remedy-ui-engine/view"]
 
 [dependencies]
+libm = { version = "=0.2.16", optional = true }
 base64 = { version = "=0.23.1", optional = true }
 encoding_rs = { version = "=0.8.35", default-features = false, features = ["alloc"], optional = true }
 icu_locale_core = { version = "=2.4.0", default-features = false, optional = true }

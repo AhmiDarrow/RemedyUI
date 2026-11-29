@@ -294,6 +294,13 @@ name = "remedy-ui-platform"
 version = "1.4.0"
 
 [[package]]
+name = "remedy-ui-widgets"
+version = "1.4.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "remedy-vello-cpu"
 version = "0.4.1"
 dependencies = [
@@ -315,6 +322,7 @@ dependencies = [
  "dlmalloc",
  "remedy-ui-engine",
  "remedy-ui-platform",
+ "remedy-ui-widgets",
  "spin",
 ]
 
