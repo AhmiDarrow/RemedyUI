@@ -1372,13 +1372,13 @@ impl Ui {
         let moved = i.frame.bounds_stale;
         i.frame.bounds_stale = resticky && !moved;
         // Elements watching their size hear about changes once the frame is done.
-        let mut resized: Vec<(ResizeHandler, Size)> = Vec::new();
+        let mut resized: Vec<(ElementId, ResizeHandler, Size)> = Vec::new();
         for (id, d) in i.els.iter_mut() {
             if let (Some(cb), Some(r)) = (&d.on_resize, rects.get(id))
                 && d.last_size != Some(r.size())
             {
                 d.last_size = Some(r.size());
-                resized.push((cb.clone(), r.size()));
+                resized.push((*id, cb.clone(), r.size()));
             }
         }
 
@@ -1569,8 +1569,18 @@ impl Ui {
         }
         self.arm_wakes(now);
         self.wake_parked();
-        for (cb, size) in resized {
-            cb(size);
+        for (id, callback, size) in resized {
+            // Earlier callbacks may have removed the element or replaced its handler.
+            let attached = self
+                .0
+                .borrow()
+                .els
+                .get(&id)
+                .and_then(|element| element.on_resize.as_ref())
+                .is_some_and(|current| Rc::ptr_eq(current, &callback));
+            if attached {
+                callback(size);
+            }
         }
         for (cb, now) in seen {
             cb(now);
