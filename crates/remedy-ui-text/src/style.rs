@@ -78,7 +78,7 @@ impl Default for TextStyle {
             color: Color::BLACK,
             letter_spacing: 0.0,
             transform: TextTransform::None,
-            line_height: LineHeight::Relative(1.33),
+            line_height: LineHeight::Relative(crate::shape::DEFAULT_LINE_HEIGHT),
             underline: false,
             strikethrough: false,
             features: Vec::new(),
