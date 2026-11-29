@@ -254,17 +254,30 @@ impl Engine {
 
     /// The watch for work given `budget`: that much more of the helper's processor time, and
     /// in any case `time_slack` times as long on the clock (a helper that blocks rather than works).
-    /// Without a way to read its processor time, the budget is on the clock.
-    fn limits(killer: &Killer, budget: Option<Duration>, memory: Option<u64>) -> Limits {
+    /// Without a way to read its processor time, the budget is on the clock. Requests may
+    /// allow extra wall time for system delays, measured from the cold helper launch.
+    fn limits(
+        killer: &Killer,
+        budget: Option<Duration>,
+        wall_grace: Duration,
+        memory: Option<u64>,
+    ) -> Limits {
         let Some(b) = budget else { return Limits { memory, ..Limits::default() } };
-        match killer.cpu_time() {
-            Some(used) => Limits {
-                cpu: Some((used.saturating_add(b), b / 8)),
-                deadline: Instant::now().checked_add(b.saturating_mul(slack())),
-                memory,
-            },
-            None => Limits { cpu: None, deadline: Instant::now().checked_add(b), memory },
-        }
+        Self::timed_limits(killer.cpu_time(), Instant::now(), b, slack, wall_grace, memory)
+    }
+
+    fn timed_limits(
+        used: Option<Duration>,
+        now: Instant,
+        budget: Duration,
+        clock_slack: impl FnOnce() -> u32,
+        wall_grace: Duration,
+        memory: Option<u64>,
+    ) -> Limits {
+        let cpu = used.map(|time| (time.saturating_add(budget), budget / 8));
+        let wall = if cpu.is_some() { budget.saturating_mul(clock_slack()) } else { budget };
+        let deadline = now.checked_add(wall).map(|base| base.checked_add(wall_grace).unwrap_or(base));
+        Limits { cpu, deadline, memory }
     }
 
     fn spawn(&self) -> Result<Helper, Startup> {
@@ -273,8 +286,9 @@ impl Engine {
         // Until the machine is timed, starting up is not limited: nothing hostile has been
         // read yet, and `helper_main` runs before the app does anything.
         let budget = self.costs.get().map(|c| c.spawn.saturating_mul(slack()));
-        let armed = watchdog::arm(Self::limits(&child.killer(), budget, None), child.killer())
-            .ok_or_else(|| Startup::Failed("the watchdog thread could not start".into()))?;
+        let armed =
+            watchdog::arm(Self::limits(&child.killer(), budget, Duration::ZERO, None), child.killer())
+                .ok_or_else(|| Startup::Failed("the watchdog thread could not start".into()))?;
         let reply = child.recv();
         let fired = armed.disarm();
         match reply.ok().and_then(|p| Reply::decode(&p)) {
@@ -391,8 +405,10 @@ impl Engine {
             })?;
         }
         let budget = self.budget(units);
+        let wall_grace = self.spawn_cost.get().copied().unwrap_or_default();
         let killer = h.child.killer();
-        let armed = watchdog::arm(Self::limits(&killer, budget, (!LIMITS_MEMORY).then_some(limit)), killer)
+        let limits = Self::limits(&killer, budget, wall_grace, (!LIMITS_MEMORY).then_some(limit));
+        let armed = watchdog::arm(limits, killer)
             .ok_or_else(|| DecodeError::Stopped("the watchdog thread could not start".into()))?;
         let got = h.child.send(&request.encode(), regions).and_then(|()| h.child.recv());
         let fired = armed.disarm();
@@ -511,7 +527,7 @@ impl Router for Route {
 
 #[cfg(test)]
 mod tests {
-    use super::{Costs, Duration};
+    use super::{Costs, Duration, Engine, Instant};
 
     #[test]
     fn a_region_the_app_could_not_hold_is_refused() {
@@ -526,6 +542,26 @@ mod tests {
             let costs = Costs { spawn, request_overhead: Duration::from_millis(2), per_unit: 0.000_125 };
             assert_eq!(costs.request_budget(0, 4), Duration::from_millis(8));
             assert_eq!(costs.request_budget(24, 4), Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn startup_grace_extends_only_the_request_wall_deadline() {
+        let now = Instant::now();
+        let budget = Duration::from_millis(300);
+        let launch = Duration::from_secs(8);
+        let memory = Some(4096);
+        for (used, wall) in [(Some(Duration::from_millis(900)), Duration::from_secs(6)), (None, budget)] {
+            let limits = Engine::timed_limits(used, now, budget, || 20, launch, memory);
+            let base = Engine::timed_limits(used, now, budget, || 20, Duration::ZERO, memory);
+            let cpu = used.map(|_| (Duration::from_millis(1200), Duration::from_micros(37_500)));
+            assert_eq!(limits.cpu, cpu);
+            assert_eq!(limits.cpu, base.cpu);
+            assert_eq!(limits.memory, base.memory);
+            assert_eq!(base.deadline, now.checked_add(wall));
+            assert_eq!(limits.deadline, now.checked_add(wall + launch));
+            let overflow = Engine::timed_limits(used, now, budget, || 20, Duration::MAX, memory);
+            assert_eq!(overflow.deadline, base.deadline);
         }
     }
 }
