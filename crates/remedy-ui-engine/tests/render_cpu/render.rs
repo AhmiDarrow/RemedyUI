@@ -42,6 +42,31 @@ fn aligned_rect_paints_exact_pixels() {
 }
 
 #[test]
+fn direct_raster_matches_the_display_list_for_rounded_corners() {
+    use remedy_ui_engine::raster::{Pixmap, RenderContext, Resources, kurbo, peniko, rounded_path};
+    let mut list = DisplayList::new();
+    list.fill_rounded(
+        Rect::new(0.0, 0.0, 32.0, 24.0),
+        CornerRadii::all(8.0),
+        Brush::Solid(Color::rgb8(18, 52, 86)),
+    );
+    let frame = render(&list, 32, 24, 1.0);
+
+    let rect = kurbo::Rect::new(0.0, 0.0, 32.0, 24.0);
+    let mut raster = RenderContext::new(32, 24);
+    raster.set_paint(peniko::Color::from_rgb8(255, 255, 255));
+    raster.fill_rect(&rect);
+    raster.set_paint(peniko::Color::from_rgb8(18, 52, 86));
+    raster.fill_path(&rounded_path(rect, kurbo::RoundedRectRadii::from_single_radius(8.0)));
+    let mut pixmap = Pixmap::new(32, 24);
+    raster.flush();
+    raster.render(&mut pixmap, &mut Resources::new());
+    assert_eq!(pixmap.data_as_u8_slice(), frame.pixels.as_slice());
+    assert_eq!(px(&frame, 0, 0), WHITE);
+    assert_eq!(px(&frame, 16, 12), [18, 52, 86, 255]);
+}
+
+#[test]
 fn scale_maps_logical_to_device_pixels() {
     let mut list = DisplayList::new();
     list.fill_rect(Rect::new(1.0, 1.0, 2.0, 2.0), Brush::Solid(Color::rgb8(255, 0, 0)));
