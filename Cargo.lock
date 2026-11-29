@@ -4053,6 +4053,7 @@ dependencies = [
  "remedy-ui-core",
  "serde",
  "serde_json",
+ "spin",
  "stacker",
  "taffy",
  "tracing",
