@@ -500,12 +500,14 @@ pub fn straight_rgba(frame: &[u8], stride: u32, rect: PixelRect) -> Vec<u8> {
     for row in y..y + h {
         let start = (row as usize * stride as usize + x as usize) * 4;
         let Some(line) = frame.get(start..start + w as usize * 4) else { break };
-        for &[r, g, b, a] in line.as_chunks::<4>().0 {
-            if a == 255 || a == 0 {
-                out.extend_from_slice(&[r, g, b, a]);
-            } else {
-                let un = |c: u8| ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8;
-                out.extend_from_slice(&[un(r), un(g), un(b), a]);
+        // Bulk-copy the row, then adjust only the pixels that need unpremultiplication.
+        let start = out.len();
+        out.extend_from_slice(line);
+        for [r, g, b, a] in out[start..].as_chunks_mut::<4>().0 {
+            if *a != 255 && *a != 0 {
+                let alpha = u32::from(*a);
+                let un = |c: u8| ((u32::from(c) * 255 + alpha / 2) / alpha).min(255) as u8;
+                (*r, *g, *b) = (un(*r), un(*g), un(*b));
             }
         }
     }
