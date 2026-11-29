@@ -22,10 +22,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: x86_64-unknown-none
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets
+      - name: Freestanding arena
+        run: cargo build --locked -p remedy-ui-core --lib --target x86_64-unknown-none
+      - name: Freestanding reactive runtime
+        run: cargo build --locked -p remedy-ui-core --lib --features embedded-reactive --target x86_64-unknown-none
+      - name: Freestanding retained tree
+        run: cargo build --locked -p remedy-ui-core --lib --features embedded-tree --target x86_64-unknown-none
       - name: Test
         run: cargo test --workspace
       - name: Docs
