@@ -12,9 +12,11 @@ crate-type = ["staticlib"]
 
 [features]
 label = ["dep:remedy-ui-text"]
+retained = ["slider", "dep:remedy-ui-core"]
 slider = ["dep:remedy-ui-widgets"]
 
 [dependencies]
+remedy-ui-core = { path = "../../crates/remedy-ui-core", features = ["embedded-tree"], optional = true }
 remedy-ui-text = { path = "../../crates/remedy-ui-text", optional = true }
 remedy-ui-widgets = { path = "../../crates/remedy-ui-widgets", optional = true, default-features = false, features = ["slider"] }
 remedyos-runtime = { path = "../../ports/remedyos-runtime" }

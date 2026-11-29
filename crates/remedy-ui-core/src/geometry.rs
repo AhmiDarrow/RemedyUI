@@ -1,9 +1,12 @@
 //! Geometry in logical pixels (dp).
 //!
-//! All values are `f32`. Layout works in logical pixels; [`crate::units::Scale`] converts them
+//! All values are `f32`. Layout works in logical pixels; `Scale` converts them
 //! to device pixels and snaps edges to the device grid after layout.
 
-use std::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
+#[cfg(target_os = "none")]
+use core_maths::CoreFloat;
+
+use core::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
 
 /// A position.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
