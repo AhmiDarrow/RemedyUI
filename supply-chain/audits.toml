@@ -18,3 +18,9 @@ who = "OpenAI Codex (RemedyUI review)"
 criteria = "safe-to-deploy"
 delta = "1.11.0 -> 1.12.0"
 notes = "Reviewed the published source diff and manifest. Collection teardown now constructs a raw slice pointer from the same initialized prefix before dropping it. Exclusive character ranges exclude the surrogate interval even when the endpoint is exactly U+E000. The existing slice window producer moved unchanged, and the new array iterator converts its fixed-length windows with checked slice conversion. Runtime dependencies and build behavior are unchanged."
+
+[[audits.thread_local]]
+who = "OpenAI Codex (RemedyUI review)"
+criteria = "safe-to-deploy"
+delta = "1.1.9 -> 1.1.10"
+notes = "Reviewed the published library and manifest diff. Reentrant initialization keeps the already-published slot and increments its count only once. Readers acquire the presence flag before creating a reference; exclusive iteration retains the existing initialized-slot accounting. Bucket pointer arrays use direct AtomicPtr initialization, and losing allocations are freed with their original lengths. The read-only thread ID lookup does not register a destructor or change ID ownership. The concurrent size hint saturates when a publication gets ahead of its count. There is no new runtime dependency or build script."
