@@ -174,6 +174,9 @@ impl FramePlan {
         if !kept || self.damage.area() >= full.size().area() * 0.6 {
             return vec![full];
         }
+        if self.damage.is_empty() {
+            return Vec::new();
+        }
         let glass: Vec<Rect> = self
             .ops
             .iter()

@@ -443,6 +443,10 @@ impl GpuCompositor {
         let Some(target) = frame.as_ref() else { return Err(GpuError::BadSize) };
         let rects = damage_rects(plan, w, h, reuse);
         self.composited = 0;
+        if rects.is_empty() {
+            self.measure(tiles);
+            return Ok(rects);
+        }
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let ctx = self.renderer.context().clone();
         let (vello, resources) = match with {
