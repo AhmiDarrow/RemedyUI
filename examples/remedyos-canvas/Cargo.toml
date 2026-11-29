@@ -10,7 +10,11 @@ publish = false
 path = "main.rs"
 crate-type = ["staticlib"]
 
+[features]
+slider = ["dep:remedy-ui-widgets"]
+
 [dependencies]
+remedy-ui-widgets = { path = "../../crates/remedy-ui-widgets", optional = true, default-features = false, features = ["slider"] }
 dlmalloc = { version = "=0.2.14", default-features = false }
 spin = { version = "=0.9.9", default-features = false, features = ["mutex", "spin_mutex"] }
 remedy-ui-engine = { path = "../../crates/remedy-ui-engine", default-features = false, features = ["raster"] }
