@@ -48,12 +48,22 @@ if [ "$mode" = wasm ]; then
         '-sEXPORTED_RUNTIME_METHODS=["HEAPU8","HEAPF32"]' \
         -o "$output_dir/remedy_avcodec.mjs"
 else
+    set --
     case "$(uname -s)" in
         Darwin) library=libremedy_avcodec.dylib; shared=-dynamiclib ;;
-        MINGW*|MSYS*|CYGWIN*) library=remedy_avcodec.dll; shared=-shared ;;
+        MINGW*|MSYS*|CYGWIN*)
+            library=remedy_avcodec.dll
+            shared=-shared
+            set -- -lbcrypt
+            # POSIX-threaded MinGW may use winpthreads. Link the archive when
+            # available so the shim does not need a compiler DLL at runtime.
+            if [ "$("${CC:-cc}" -print-file-name=libwinpthread.a)" != libwinpthread.a ]; then
+                set -- "$@" -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
+            fi
+            ;;
         *) library=libremedy_avcodec.so; shared=-shared ;;
     esac
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -O3 -fPIC -I. -I"$source_dir" \
         "$shim_dir/remedy_avcodec.c" libavcodec/libavcodec.a libavutil/libavutil.a \
-        "$shared" -lm -o "$output_dir/$library"
+        "$shared" -lm "$@" -o "$output_dir/$library"
 fi
