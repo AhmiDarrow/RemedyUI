@@ -132,11 +132,20 @@ impl CpuCompositor {
             let key = (req.layer, req.key);
             if let Some(pixmap) = self.tiles.get_mut(&key).and_then(Arc::get_mut) {
                 self.renderer.render_pixmap_into(
-                    &req.content, req.width, req.height, req.raster_transform(), Color::TRANSPARENT, pixmap,
+                    &req.content,
+                    req.width,
+                    req.height,
+                    req.raster_transform(),
+                    Color::TRANSPARENT,
+                    pixmap,
                 )?;
             } else {
                 let pixmap = self.renderer.render_pixmap(
-                    &req.content, req.width, req.height, req.raster_transform(), Color::TRANSPARENT,
+                    &req.content,
+                    req.width,
+                    req.height,
+                    req.raster_transform(),
+                    Color::TRANSPARENT,
                 )?;
                 self.tiles.insert(key, Arc::new(pixmap));
             }
@@ -322,7 +331,8 @@ impl CompositeTarget for Recorder<'_> {
         if w == 0 || h == 0 {
             return true;
         }
-        let outer = std::mem::replace(&mut *self.ctx, RenderContext::new_with(w, h, crate::render_cpu::settings(0)));
+        let outer =
+            std::mem::replace(&mut *self.ctx, RenderContext::new_with(w, h, crate::render_cpu::settings(0)));
         draw(self);
         let picture = std::mem::replace(&mut *self.ctx, outer);
         let pix = crate::render_cpu::matrix::finish(picture, matrix);

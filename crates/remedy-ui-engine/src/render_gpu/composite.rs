@@ -33,7 +33,7 @@ const ATLAS_HEIGHT: u32 = 2048;
 fn dx12_cpu_tiles(renderer: &GpuRenderer) -> Option<(crate::render_cpu::CpuRenderer, vello_cpu::Pixmap)> {
     (renderer.context().adapter.get_info().backend == wgpu::Backend::Dx12
         && std::env::var("REMEDY_DX12_TILE_RASTER").as_deref() != Ok("gpu"))
-        .then(|| (crate::render_cpu::CpuRenderer::new(), vello_cpu::Pixmap::new(0, 0)))
+    .then(|| (crate::render_cpu::CpuRenderer::new(), vello_cpu::Pixmap::new(0, 0)))
 }
 
 /// Runs [`FramePlan`]s on the GPU. Keep one per window.
@@ -467,7 +467,14 @@ impl GpuCompositor {
             let pictures = Pictures { ctx: &ctx, vello, resources, matrix: &self.renderer.matrix, format };
             let (scene, bindings) = compose(tiles, plan, area, (rw, rh), background, pictures);
             crate::render_gpu::renderer::submit_scene_with(
-                &ctx, vello, resources, &scene, &view, &bindings, options, |_| {},
+                &ctx,
+                vello,
+                resources,
+                &scene,
+                &view,
+                &bindings,
+                options,
+                |_| {},
             )?;
         }
         self.measure(tiles);
@@ -561,7 +568,13 @@ impl GpuCompositor {
                     pixels,
                 )
                 .map_err(|e| GpuError::Render(e.to_string()))?;
-                crate::render_gpu::images::upload(&self.renderer.context().queue, &tile.texture, 0, 0, pixels);
+                crate::render_gpu::images::upload(
+                    &self.renderer.context().queue,
+                    &tile.texture,
+                    0,
+                    0,
+                    pixels,
+                );
                 continue;
             }
             // Filters blur on a grid that starts at the corner of what is drawn: a tile with

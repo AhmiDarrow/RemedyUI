@@ -254,18 +254,16 @@ fn fill(ui: &Ui, root: &El, source: &str, open: &OpenLink) {
             // Items with links, styling, or child blocks use the full layout.
             if matches!(events.peek(), Some(Event::End(TagEnd::Item))) {
                 events.next();
-                let body = ui
-                    .el("label")
-                    .text(RichText::plain(text.as_ref()))
-                    .selectable(true)
-                    .data_text()
-                    .layout(|l| {
-                        // The marker gets its own width and the text wraps in the rest.
-                        // Avoid measuring the paragraph at intrinsic widths first.
-                        l.grow = 1.0;
-                        l.basis = Length::Px(0.0);
-                        l.min_width = Length::Px(0.0);
-                    });
+                let body =
+                    ui.el("label").text(RichText::plain(text.as_ref())).selectable(true).data_text().layout(
+                        |l| {
+                            // The marker gets its own width and the text wraps in the rest.
+                            // Avoid measuring the paragraph at intrinsic widths first.
+                            l.grow = 1.0;
+                            l.basis = Length::Px(0.0);
+                            l.min_width = Length::Px(0.0);
+                        },
+                    );
                 b.list_item(body);
             } else {
                 b.event(event);
@@ -397,8 +395,10 @@ impl Builder<'_> {
             };
             el.on_link(move |id: u64| {
                 if let Some(dest) = usize::try_from(id).ok().and_then(|i| links.get(i)) {
-                    let here =
-                        dest.strip_prefix('#').zip(root.as_ref()).is_some_and(|(a, r)| scroll_to_heading(r, a));
+                    let here = dest
+                        .strip_prefix('#')
+                        .zip(root.as_ref())
+                        .is_some_and(|(a, r)| scroll_to_heading(r, a));
                     if !here {
                         open(dest);
                     }
@@ -505,12 +505,7 @@ impl Builder<'_> {
                 if self.opens_flat(1) {
                     return;
                 }
-                let list = self
-                    .ui
-                    .el("md_list")
-                    .column()
-                    .fill_width()
-                    .semantics(Semantics::new(Role::List));
+                let list = self.ui.el("md_list").column().fill_width().semantics(Semantics::new(Role::List));
                 self.add(list.clone());
                 self.stack.push(Open::List(list, start));
             }
