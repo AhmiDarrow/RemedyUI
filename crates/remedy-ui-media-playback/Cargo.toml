@@ -15,6 +15,7 @@ categories.workspace = true
 remedy-ui-core = { path = "../remedy-ui-core", version = "1.3.1" }
 remedy-ui-media = { path = "../remedy-ui-media", version = "1.3.1", features = ["media-video"] }
 remedy-ui-engine = { path = "../remedy-ui-engine", version = "1.3.1", features = ["paint", "view"] }
+remedy-ui-text = { path = "../remedy-ui-text", version = "1.3.1" }
 remedy-ui-widgets = { path = "../remedy-ui-widgets", version = "1.3.1", features = ["base"] }
 remedy-ui-platform = { path = "../remedy-ui-platform", version = "1.3.1", optional = true }
 
@@ -107,7 +108,6 @@ remedy-ui-engine = { path = "../remedy-ui-engine", version = "1.3.1", features =
 remedy-ui-widgets = { path = "../remedy-ui-widgets", version = "1.3.1", features = ["devtools", "themes"] }
 remedy-ui-fonts = { path = "../remedy-ui-fonts", version = "1.3.1", features = ["remedy-sans-ui", "remedy-sans", "ahmi-pixel"] }
 remedy-ui-media = { path = "../remedy-ui-media", version = "1.3.1", features = ["media-image", "media-image-svg", "media-image-svg-raster-images", "media-image-svg-text", "media-image-svgz"] }
-remedy-ui-text = { path = "../remedy-ui-text", version = "1.3.1" }
 
 # The browser tests (tests/web.rs, tests/web_gpu.rs, tests/web_cursor.rs): a player in a page through the facade's
 # web bridge, drawn by the CPU renderer and by the GPU renderer.
