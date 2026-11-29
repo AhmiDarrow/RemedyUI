@@ -147,14 +147,15 @@ fn local_bounds_follow_ancestor_updates_and_window_scale() {
     t.set_children(2, &[3]);
     t.set_focus(3);
     t.connect();
-    let mut consumer = accesskit_consumer::Tree::new(t.take_update().unwrap(), true);
+    let Some(initial) = t.take_update() else { unreachable!("initial tree update") };
+    let mut consumer = accesskit_consumer::Tree::new(initial, true);
 
     t.set(2, container(10.0));
-    let update = t.take_update().unwrap();
+    let Some(update) = t.take_update() else { unreachable!("bounds update") };
     assert_eq!(update.nodes.len(), 1);
-    assert_eq!(update.nodes[0].0, NodeId(2));
+    assert_eq!(update.nodes.first().map(|(id, _)| *id), Some(NodeId(2)));
     consumer.update_and_process_changes(update, &mut SilentConsumer);
-    let focused = consumer.state().focus().unwrap();
+    let Some(focused) = consumer.state().focus() else { unreachable!("focused button") };
     assert_eq!(focused.label().as_deref(), Some("Open"));
     assert!(focused.data().supports_action(accesskit::Action::Click));
     assert_eq!(focused.bounding_box(), Some(accesskit::Rect { x0: 18.0, y0: 33.0, x1: 42.0, y1: 63.0 }));
