@@ -756,8 +756,10 @@ name = "remedy-ui-core"
 version = "1.4.0"
 dependencies = [
  "accesskit",
+ "core_maths",
  "cpu-time",
  "raw-window-handle",
+ "spin 0.9.9",
  "stacker",
  "taffy",
  "tracing",
@@ -823,6 +825,7 @@ name = "remedyos-canvas"
 version = "0.1.0"
 dependencies = [
  "dlmalloc",
+ "remedy-ui-core",
  "remedy-ui-engine",
  "remedy-ui-platform",
  "remedy-ui-text",

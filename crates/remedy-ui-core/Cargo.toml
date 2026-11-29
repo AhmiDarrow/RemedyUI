@@ -13,10 +13,12 @@ categories.workspace = true
 
 [features]
 default = []
+embedded-reactive = ["dep:spin"]
+embedded-tree = ["embedded-reactive", "dep:core_maths", "dep:tracing"]
 geometry-serde = ["dep:serde", "serde/derive"]
 reactive-persist = ["dep:serde", "dep:serde_json", "dep:wasm-bindgen", "dep:web-sys"]
 
-[dependencies]
+[target.'cfg(not(target_os = "none"))'.dependencies]
 accesskit = { version = "=0.25.2" }
 raw-window-handle = { version = "=0.6.2" }
 serde = { version = "=1.0.229", optional = true }
@@ -25,7 +27,14 @@ stacker = { version = "=0.1.25" }
 taffy = { version = "=0.15.1", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size"] }
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 
+[target.'cfg(target_os = "none")'.dependencies]
+spin = { version = "=0.9.9", default-features = false, features = ["mutex", "spin_mutex", "once"], optional = true }
+core_maths = { version = "=0.1.1", optional = true }
+serde = { version = "=1.0.229", default-features = false, optional = true }
+tracing = { version = "=0.1.44", default-features = false, optional = true }
+
 [dev-dependencies]
+spin = { version = "=0.9.9", default-features = false, features = ["once"] }
 accesskit_consumer = { version = "=0.39.2" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154" }
@@ -36,7 +45,7 @@ wasm-bindgen = { version = "=0.2.130", optional = true }
 web-sys = { version = "=0.3.107", features = ["DomException", "Storage", "Window"], optional = true }
 web-time = { version = "=1.1.0" }
 
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+[target.'cfg(all(not(target_os = "none"), not(all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies]
 cpu-time = { version = "=1.0.0" }
 
 [[test]]

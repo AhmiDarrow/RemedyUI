@@ -1,7 +1,8 @@
 //! Dirty flags: which phases an element needs this frame.
 
-use std::fmt;
-use std::ops::{BitOr, BitOrAssign};
+use alloc::vec::Vec;
+use core::fmt;
+use core::ops::{BitOr, BitOrAssign};
 
 /// A set of phases an element must redo. See `docs/design/02-state-and-elements.md`.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
