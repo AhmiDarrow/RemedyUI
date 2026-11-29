@@ -110,12 +110,22 @@ fn fifty_thousand_rows_build_only_what_shows() {
     t.ui.set_scroll_offset(b.id(), Vec2::new(0.0, 25_000.0 * h));
     frame(&t.ui);
     let names = shown_names(&t);
-    let want = files(50_000).get(25_000).map(|f| f.name.clone()).unwrap_or_default();
-    assert!(names.contains(&want), "row 25000 not built after scrolling to it");
+    let source = files(50_000);
+    let visible = (b.bounds().map_or(600.0, |r| r.height()) / h).floor() as usize;
+    for (i, row) in source.iter().enumerate().skip(25_000).take(visible) {
+        assert!(names.contains(&row.name), "visible row {i} not built after the forward jump");
+    }
     assert!(find(&t.table, "table_row").len() < 120);
     // The content is as tall as every row.
     let content = b.child_elements().first().and_then(El::bounds).unwrap_or_default();
     assert!((content.height() - 50_000.0 * h).abs() < 1.0, "content height {}", content.height());
+
+    t.ui.set_scroll_offset(b.id(), Vec2::ZERO);
+    frame(&t.ui);
+    let names = shown_names(&t);
+    for (i, row) in source.iter().enumerate().take(visible) {
+        assert!(names.contains(&row.name), "visible row {i} not built after the backward jump");
+    }
 }
 
 #[test]
