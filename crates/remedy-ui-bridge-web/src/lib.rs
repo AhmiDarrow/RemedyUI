@@ -70,6 +70,8 @@ mod share;
 mod os;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod web;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub mod render_worker;
 
 /// Where the app's first window shows in the page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
