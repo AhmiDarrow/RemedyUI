@@ -323,6 +323,54 @@ fn renderer(seen: &Seen) -> Option<RendererKind> {
 }
 
 #[wasm_bindgen_test]
+async fn keyboard_focus_draws_only_the_canvas_outline() {
+    let seen = Rc::new(RefCell::new(None));
+    let built = seen.clone();
+    remedy_ui::run(AppConfig::new("Focus outline").cpu_only(), move |app| {
+        let built = built.clone();
+        let a = app.clone();
+        app.open(WindowSpec::new("Focus outline"), move |ui, _| {
+            let button = w::button(ui, "Focus me", || {});
+            *built.borrow_mut() = Some((a.clone(), button.clone()));
+            let _ = ui.root().child(button);
+        });
+    })
+    .must("the app starts in the page");
+
+    let selector = "[data-remedy-a11y] [role=button][aria-label='Focus me']";
+    assert!(until(120, || query(selector).is_some()).await, "the button is mirrored");
+    let surface = query("[data-remedy-window] > [tabindex='0']").must("the focusable surface");
+    surface.focus().must("the surface can take focus");
+    let target: web_sys::EventTarget = surface.into();
+    key(&target, "keydown", "Tab", "Tab", false);
+    key(&target, "keyup", "Tab", "Tab", false);
+    let mirrored = query(selector).must("the mirrored button");
+    assert!(
+        until(30, || document().active_element().as_ref() == Some(mirrored.as_ref())).await,
+        "the keyboard moved DOM focus to the mirror"
+    );
+    let style = web_sys::window()
+        .must("a window")
+        .get_computed_style(&mirrored)
+        .must("reading the focused element's style")
+        .must("a computed style");
+    assert_eq!(style.get_property_value("outline-style").must("the outline style"), "none");
+
+    let (app, button) = seen.borrow_mut().take().must("the app and its button");
+    let states = button.states();
+    assert!(
+        states.contains(remedy_ui::style::States::FOCUS_VISIBLE),
+        "keyboard focus still reaches the widget"
+    );
+    assert!(
+        button.style_in(states).must("the button's resolved style").shows_focus_ring(),
+        "the canvas still draws its focus ring"
+    );
+    app.quit();
+    assert!(until(30, || !remedy_ui::web::is_running()).await, "quitting ends the app");
+}
+
+#[wasm_bindgen_test]
 async fn an_app_runs_in_the_page() {
     let theme_bg = AppConfig::new("x").theme.colors.bg.to_rgba8();
     let seen = Rc::new(Seen::default());
