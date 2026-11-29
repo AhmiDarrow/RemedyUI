@@ -200,7 +200,7 @@ pub fn package(
 
     // 4. The page around it.
     let icons = icons(p, notes)?;
-    let mut files: Vec<String> = vec!["app.js".into(), "app_bg.wasm".into()];
+    let mut files = initial_web_files(&out)?;
     for (file, data) in page_files(p, &icons, opts.webgl_worker, has_portable_codecs) {
         std::fs::write(out.join(&file), data).map_err(|e| format!("{}: {e}", out.join(&file).display()))?;
         files.push(file);
@@ -222,6 +222,36 @@ pub fn package(
         out.display()
     ));
     Ok(vec![out, zip_path])
+}
+
+/// The page's module and the JavaScript modules that wasm-bindgen imports from it.
+fn initial_web_files(out: &Path) -> Result<Vec<String>, String> {
+    let mut snippets = Vec::new();
+    let dir = out.join("snippets");
+    if dir.exists() {
+        let mut pending = vec![dir];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+                let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+                let path = entry.path();
+                let kind = entry.file_type().map_err(|e| format!("{}: {e}", path.display()))?;
+                if kind.is_dir() {
+                    pending.push(path);
+                } else if kind.is_file() {
+                    let relative = path
+                        .strip_prefix(out)
+                        .ok()
+                        .and_then(Path::to_str)
+                        .ok_or_else(|| format!("invalid wasm-bindgen snippet path {}", path.display()))?;
+                    snippets.push(relative.replace('\\', "/"));
+                }
+            }
+        }
+    }
+    snippets.sort_unstable();
+    let mut files = vec!["app.js".into(), "app_bg.wasm".into()];
+    files.extend(snippets);
+    Ok(files)
 }
 
 fn read_portable_codecs(path: &Path) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
@@ -618,6 +648,33 @@ mod tests {
         p.name = "Notes <&> \"Plus\"".into();
         p.web_short_name = Some("Notes".into());
         p
+    }
+
+    #[test]
+    fn generated_snippets_are_cached_and_archived() -> Result<(), String> {
+        let out = std::env::temp_dir().join(format!("remedy-web-snippets-{}", std::process::id()));
+        let io_error = |e: std::io::Error| e.to_string();
+        let names = ["app.js", "app_bg.wasm", "snippets/app/inline0.js", "snippets/lib/nested/mod.js"];
+        for name in names {
+            let path = out.join(name);
+            let parent = path.parent().ok_or("missing test directory")?;
+            std::fs::create_dir_all(parent).map_err(io_error)?;
+            std::fs::write(path, name).map_err(io_error)?;
+        }
+        let files = initial_web_files(&out)?;
+        assert_eq!(files, names);
+        let contents: Vec<_> = names.iter().map(|name| name.as_bytes().to_vec()).collect();
+        let worker = service_worker("snippets-test", &files, &[], &contents);
+        let zip_path = out.join("web.zip");
+        write_zip(&zip_path, &out, &files)?;
+        let zip_file = std::fs::File::open(zip_path).map_err(io_error)?;
+        let mut zip = zip::ZipArchive::new(zip_file).map_err(|e| e.to_string())?;
+        for name in &names[2..] {
+            assert!(worker.contains(&format!("./{name}")));
+            assert!(zip.by_name(name).is_ok());
+        }
+        drop(zip);
+        std::fs::remove_dir_all(out).map_err(io_error)
     }
 
     #[test]
