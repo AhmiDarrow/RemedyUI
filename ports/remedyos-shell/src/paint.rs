@@ -1,3 +1,5 @@
+#[path = "primitive.rs"]
+mod primitive;
 use super::{
     RuiShellBar,
     v2::{CARET, COLOR, EDIT, RuiShellItemV2, RuiShellStop, WRAP},
@@ -145,11 +147,22 @@ fn caption(
 }
 
 fn caption_at(scene: &mut RenderContext, c: &Caption, x: f64, y: f64, clip: kurbo::Rect, color: u32) {
+    caption_tinted(scene, c, x, y, clip, rgb(color));
+}
+
+fn caption_tinted(
+    scene: &mut RenderContext,
+    c: &Caption,
+    x: f64,
+    y: f64,
+    clip: kurbo::Rect,
+    color: peniko::Color,
+) {
     if clip.is_zero_area() {
         return;
     }
     scene.push_clip_rect(&clip);
-    scene.set_tint(Some(Tint { color: rgb(color), mode: TintMode::AlphaMask }));
+    scene.set_tint(Some(Tint { color, mode: TintMode::AlphaMask }));
     for g in &c.glyphs {
         let (gx, gy) = (x + f64::from(g.x), y + f64::from(g.y));
         let ink = kurbo::Rect::new(gx, gy, gx + f64::from(g.image.width()), gy + f64::from(g.image.height()));
@@ -330,6 +343,20 @@ impl Renderer {
         Some(stops)
     }
 
+    fn surface(&mut self, size: (u16, u16)) -> (&mut Frame, &mut Captions) {
+        if self.frame.as_ref().is_some_and(|f| f.size != size) {
+            self.frame.take();
+        }
+        let f = self.frame.get_or_insert_with(|| Frame {
+            size,
+            scene: RenderContext::new(size.0, size.1),
+            pixels: Pixmap::new(size.0, size.1),
+            resources: Resources::new(),
+        });
+        f.scene.reset();
+        (f, &mut self.captions)
+    }
+
     pub(crate) fn paint<'a>(
         &mut self,
         bar: RuiShellBar,
@@ -338,22 +365,12 @@ impl Renderer {
         stride: usize,
     ) -> bool {
         let size = (bar.width as u16, bar.height as u16);
-        if self.frame.as_ref().is_none_or(|f| f.size != size) {
-            self.frame.take();
-            self.frame = Some(Frame {
-                size,
-                scene: RenderContext::new(size.0, size.1),
-                pixels: Pixmap::new(size.0, size.1),
-                resources: Resources::new(),
-            });
-        }
-        let Some(f) = self.frame.as_mut() else { return false };
-        f.scene.reset();
+        let (f, captions) = self.surface(size);
         let viewport = kurbo::Rect::new(0., 0., f64::from(bar.width), f64::from(bar.height));
         solid(&mut f.scene, viewport, bar.border);
         solid(&mut f.scene, viewport.inflate(-1., -1.), bar.panel);
         for (item, text) in items {
-            control(&mut f.scene, &mut self.captions, bar, &item, &text);
+            control(&mut f.scene, captions, bar, &item, &text);
         }
         f.scene.flush();
         f.scene.render(&mut f.pixels, &mut f.resources);
