@@ -17,8 +17,7 @@ slider = ["dep:remedy-ui-widgets"]
 [dependencies]
 remedy-ui-text = { path = "../../crates/remedy-ui-text", optional = true }
 remedy-ui-widgets = { path = "../../crates/remedy-ui-widgets", optional = true, default-features = false, features = ["slider"] }
-dlmalloc = { version = "=0.2.14", default-features = false }
-spin = { version = "=0.9.9", default-features = false, features = ["mutex", "spin_mutex"] }
+remedyos-runtime = { path = "../../ports/remedyos-runtime" }
 remedy-ui-engine = { path = "../../crates/remedy-ui-engine", default-features = false, features = ["raster"] }
 remedy-ui-platform = { path = "../../crates/remedy-ui-platform", default-features = false }
 

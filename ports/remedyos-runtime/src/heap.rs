@@ -78,8 +78,11 @@ unsafe impl GlobalAlloc for Heap {
 #[global_allocator]
 static HEAP: Heap = Heap(Mutex::new(Dlmalloc::new_with_allocator(Pages)));
 
-/// Called after the last allocation is dropped and before the CRT exits.
-pub(super) unsafe fn finish() {
+/// Releases the process heap before the CRT exits.
+///
+/// # Safety
+/// Every live allocation must have been dropped and no thread may be using the heap.
+pub unsafe fn finish() {
     let old = core::mem::replace(&mut *HEAP.0.lock(), Dlmalloc::new_with_allocator(Pages));
     unsafe { old.destroy() };
 }

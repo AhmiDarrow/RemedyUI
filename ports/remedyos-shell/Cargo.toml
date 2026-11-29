@@ -1,0 +1,23 @@
+[package]
+name = "remedyui-shell"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+remedy-ui-engine = { path = "../../crates/remedy-ui-engine", default-features = false, features = ["raster"] }
+remedy-ui-text = { path = "../../crates/remedy-ui-text", default-features = false }
+remedy-ui-platform = { path = "../../crates/remedy-ui-platform", default-features = false }
+
+[target.'cfg(target_os = "none")'.dependencies]
+remedyos-runtime = { path = "../remedyos-runtime" }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+overflow-checks = true

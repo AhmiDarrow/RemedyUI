@@ -822,11 +822,18 @@ dependencies = [
 name = "remedyos-canvas"
 version = "0.1.0"
 dependencies = [
- "dlmalloc",
  "remedy-ui-engine",
  "remedy-ui-platform",
  "remedy-ui-text",
  "remedy-ui-widgets",
+ "remedyos-runtime",
+]
+
+[[package]]
+name = "remedyos-runtime"
+version = "0.1.0"
+dependencies = [
+ "dlmalloc",
  "spin 0.9.9",
 ]
 
