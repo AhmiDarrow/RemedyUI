@@ -116,7 +116,22 @@ pub(crate) fn process_threads() -> Vec<(String, String)> {
 }
 
 #[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
-pub(crate) mod portable_libav;
+mod portable_libav;
+
+/// Creates a platform media host that uses the RemedyUI portable codec library for HLS.
+/// Other media sources, networking, and audio output still use the platform host.
+/// Pass this host to [`crate::Player::open`] or [`crate::Player::empty`].
+///
+/// # Safety
+///
+/// `library` must be the absolute path to a trusted native build of the matching
+/// `portable-libav` shim. Loading a native library can run arbitrary code.
+#[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
+pub unsafe fn portable_native_host(library: &std::path::Path) -> Result<Arc<dyn MediaHost>, MediaError> {
+    // SAFETY: the caller promises a trusted shim with our ABI.
+    let lib = unsafe { portable_libav::Library::load(library)? };
+    native_host(NativeHlsCodec::Portable(lib))
+}
 
 #[cfg(any(windows, all(unix, not(target_os = "ios"))))]
 #[derive(Default)]
