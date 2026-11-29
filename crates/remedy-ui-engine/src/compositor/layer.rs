@@ -18,6 +18,7 @@ pub struct Backdrop {
 
 /// A layer's identity, stable across commits (usually the element id that owns it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "web-worker-transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct LayerId(pub u64);
 
 /// A scroll container following another's offset.
