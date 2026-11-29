@@ -503,7 +503,8 @@ pub fn straight_rgba(frame: &[u8], stride: u32, rect: PixelRect) -> Vec<u8> {
         // Bulk-copy the row, then adjust only the pixels that need unpremultiplication.
         let start = out.len();
         out.extend_from_slice(line);
-        for [r, g, b, a] in out[start..].as_chunks_mut::<4>().0 {
+        let Some(copied) = out.get_mut(start..) else { break };
+        for [r, g, b, a] in copied.as_chunks_mut::<4>().0 {
             if *a != 255 && *a != 0 {
                 let alpha = u32::from(*a);
                 let un = |c: u8| ((u32::from(c) * 255 + alpha / 2) / alpha).min(255) as u8;
