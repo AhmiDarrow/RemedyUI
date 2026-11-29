@@ -39,13 +39,15 @@ pub struct RuiShellItem {
 const _: () = assert!(mem::size_of::<RuiShellBar>() == 36 && mem::size_of::<RuiShellItem>() == 96);
 
 impl RuiShellBar {
-    fn valid(&self, version: u32) -> bool {
+    fn logical_valid(&self, version: u32) -> bool {
         self.version == version
             && (1..=5).contains(&self.kind)
             && (1..=8192).contains(&self.width)
-            && (1..=1024).contains(&self.height)
-            && self.width * self.height <= 2_097_152
+            && (1..=4096).contains(&self.height)
             && self.count <= 256
+    }
+    fn valid(&self, version: u32) -> bool {
+        self.logical_valid(version) && self.height <= 1024 && self.width * self.height <= 2_097_152
     }
     fn output_len(&self, version: u32, words: usize, stride: usize) -> Option<usize> {
         if !self.valid(version) || stride < self.width as usize {
