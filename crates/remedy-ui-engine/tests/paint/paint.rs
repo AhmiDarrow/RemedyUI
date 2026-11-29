@@ -15,6 +15,23 @@ fn affine_transforms_compose_in_order() {
 }
 
 #[test]
+fn bounds_cache_follows_mutations_and_does_not_affect_equality() {
+    let mut list = DisplayList::new();
+    assert_eq!(list.bounds(), None);
+    let a = Rect::new(0.0, 0.0, 10.0, 10.0);
+    list.fill_rect(a, Brush::Solid(Color::WHITE));
+    let mut clone = list.clone();
+    assert_eq!(list.bounds(), Some(a));
+    assert_eq!(list, clone);
+    let b = Rect::new(30.0, 30.0, 40.0, 40.0);
+    clone.fill_rect(b, Brush::Solid(Color::WHITE));
+    list.extend(&clone);
+    assert_eq!(list.bounds(), Some(a.union(b)));
+    list.clear();
+    assert_eq!(list.bounds(), None);
+}
+
+#[test]
 fn bounds_follow_transforms_and_clips() {
     let mut l = DisplayList::new();
     assert_eq!(l.bounds(), None);

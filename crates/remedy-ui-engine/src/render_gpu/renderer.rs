@@ -265,11 +265,12 @@ impl GpuRenderer {
     /// Draws several display lists onto `target` in one render, the way a compositor rasters
     /// a frame's small tiles together: each job's list is drawn through its transform, moved
     /// to its slot's corner (`[x, y, width, height]` in target pixels) and clipped to the
-    /// slot. One render instead of one per tile: each render has a fixed cost.
+    /// slot. `copy_tiles` records the copies out of the atlas after the draw, before submitting.
     pub(crate) fn draw_many(
         &mut self,
         jobs: &[(&DisplayList, Affine, [u32; 4])],
         target: &wgpu::Texture,
+        copy_tiles: impl FnOnce(&mut wgpu::CommandEncoder),
     ) -> Result<(), GpuError> {
         let (w, h) = size16(target.width(), target.height())?;
         let gone: Vec<TextureId> = self
@@ -322,7 +323,17 @@ impl GpuRenderer {
             self.images.unbind(&ids);
         }
         self.images.unbind(&pictures);
-        self.submit(&scene, Color::TRANSPARENT, target, &bindings)
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        submit_scene_with(
+            &self.ctx,
+            &mut self.vello,
+            &mut self.resources,
+            &scene,
+            &view,
+            &bindings,
+            clear_options(Color::TRANSPARENT),
+            copy_tiles,
+        )
     }
 
     /// Draws `list` through `base` onto `target`, cleared to `background` first.
@@ -503,16 +514,21 @@ pub(crate) fn submit_scene(
     view: &wgpu::TextureView,
     bindings: &vello_gpu::TextureBindings,
 ) -> Result<(), GpuError> {
+    submit_scene_with(ctx, vello, resources, scene, view, bindings, clear_options(background), |_| {})
+}
+
+fn clear_options(background: Color) -> vello_gpu::RenderOptions<'static> {
     let clear = vello_gpu::ClearSettings::Viewport {
         color: vello_gpu::color::AlphaColor::new([background.r, background.g, background.b, background.a]),
     };
     let mut options = vello_gpu::RenderOptions::default();
     options.target_init = vello_gpu::TargetInit::Clear(clear);
-    submit_scene_with(ctx, vello, resources, scene, view, bindings, options)
+    options
 }
 
 /// Records and submits `scene` into `view` with `vello`, as `options` say (what is cleared
 /// first, where in the target the scene goes).
+#[allow(clippy::too_many_arguments, reason = "render targets and optional work in the same submission")]
 pub(crate) fn submit_scene_with(
     ctx: &GpuContext,
     vello: &mut vello_gpu::Renderer,
@@ -521,6 +537,7 @@ pub(crate) fn submit_scene_with(
     view: &wgpu::TextureView,
     bindings: &vello_gpu::TextureBindings,
     options: vello_gpu::RenderOptions<'_>,
+    after_render: impl FnOnce(&mut wgpu::CommandEncoder),
 ) -> Result<(), GpuError> {
     if ctx.is_lost() {
         return Err(GpuError::Lost);
@@ -529,6 +546,7 @@ pub(crate) fn submit_scene_with(
     let mut encoder =
         ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("RemedyUI frame") });
     let timing = ctx.timer.begin(&ctx.device, &mut encoder);
+    let encode = remedy_ui_core::phase!("gpu_encode_scene").entered();
     vello
         .render(
             scene,
@@ -539,11 +557,13 @@ pub(crate) fn submit_scene_with(
             options,
         )
         .map_err(|e| GpuError::Render(e.to_string()))?;
+    drop(encode);
     if let Some(t) = &timing {
         ctx.timer.end(t, &mut encoder);
     }
+    after_render(&mut encoder);
     let submitted = remedy_ui_core::trace::now_ns();
-    ctx.queue.submit([encoder.finish()]);
+    remedy_ui_core::phase!("gpu_queue_submit").in_scope(|| ctx.queue.submit([encoder.finish()]));
     match timing {
         Some(t) => ctx.timer.submitted(t, submitted, &ctx.queue),
         // Frames timed while a trace recorded still report after it stops.

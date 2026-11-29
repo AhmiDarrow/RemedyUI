@@ -99,6 +99,20 @@ fn headings_lists_quotes_tables_and_code_have_their_structure() {
 }
 
 #[test]
+fn tight_plain_list_items_keep_the_text_and_skip_the_body_wrapper() {
+    let (_ui, doc, _) = shown("8. First item\n9. Next item\n10. [Open](https://example.org)\n");
+    let items = with_role(&doc, Role::ListItem);
+    assert_eq!(items.len(), 3);
+    for (item, expected) in items.iter().zip(["First item", "Next item"]) {
+        assert!(find(item, "md_item_body").is_empty());
+        assert!(texts(item).iter().any(|text| text == expected));
+    }
+    assert_eq!(with_role(&items[2], Role::Link).len(), 1);
+    assert_eq!(find(&items[2], "md_item_body").len(), 1);
+    assert_eq!(find(&doc, "md_marker").iter().map(name).collect::<Vec<_>>(), ["8.", "9.", "10."]);
+}
+
+#[test]
 fn quotes_nested_without_end_keep_their_words_in_a_tree_of_bounded_depth() {
     let (_ui, doc, _) = shown(&format!("{} deep words", ">".repeat(400)));
     let quotes = find(&doc, "md_quote").len();

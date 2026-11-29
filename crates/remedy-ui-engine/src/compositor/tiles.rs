@@ -106,16 +106,21 @@ impl TileGrid {
         out
     }
 
-    /// Carries tiles rastered at `from` over to `to` where their cell does not touch
-    /// `changed` (content space): what they hold is drawn the same at `to`.
-    pub(crate) fn carry_over(&mut self, from: u64, to: u64, changed: Rect) {
+    /// Carries tiles whose pixels and clipped extent stay the same across two versions.
+    pub(crate) fn carry_over(&mut self, from: u64, to: u64, was: Rect, extent: Rect, changed: Rect) {
         let e = self.content_edge();
+        let scale = self.raster_scale;
         // A pixel more, for anti-aliasing at the change's edge.
         let near =
             Rect::new(changed.min.x - 1.0, changed.min.y - 1.0, changed.max.x + 1.0, changed.max.y + 1.0);
         for (&(col, row), version) in &mut self.valid {
-            let cell = Rect::new(col as f32 * e, row as f32 * e, (col + 1) as f32 * e, (row + 1) as f32 * e);
-            if *version == from && (changed.is_empty() || cell.intersect(near).is_none_or(|r| r.is_empty())) {
+            if *version != from {
+                continue;
+            }
+            let rect = tile_rect(e, scale, (col, row), extent);
+            if (was == extent || tile_rect(e, scale, (col, row), was) == rect)
+                && (changed.is_empty() || rect.intersect(near).is_none_or(|r| r.is_empty()))
+            {
                 *version = to;
             }
         }
@@ -123,12 +128,8 @@ impl TileGrid {
 
     /// The content area of a cell, its far edges clamped to `extent` (snapped out to device
     /// pixels) so small layers get small tiles.
-    pub(crate) fn tile_rect(&self, (col, row): Cell, extent: Rect) -> Rect {
-        let e = self.content_edge();
-        let min = Point::new(col as f32 * e, row as f32 * e);
-        let s = self.raster_scale;
-        let snap = |v: f32| (v * s).ceil() / s;
-        Rect::new(min.x, min.y, (min.x + e).min(snap(extent.max.x)), (min.y + e).min(snap(extent.max.y)))
+    pub(crate) fn tile_rect(&self, cell: Cell, extent: Rect) -> Rect {
+        tile_rect(self.content_edge(), self.raster_scale, cell, extent)
     }
 
     /// The rastered cells that together cover all of `area` (content space, inside
@@ -149,6 +150,14 @@ impl TileGrid {
             .collect();
         (!cells.is_empty() && cells.iter().all(|c| self.valid.contains_key(c))).then_some(cells)
     }
+}
+
+fn tile_rect(edge: f32, scale: f32, (col, row): Cell, extent: Rect) -> Rect {
+    let min = Point::new(col as f32 * edge, row as f32 * edge);
+    let snap = |v: f32| (v * scale).ceil() / scale;
+    Rect::new(
+        min.x, min.y, (min.x + edge).min(snap(extent.max.x)), (min.y + edge).min(snap(extent.max.y)),
+    )
 }
 
 /// A layer's grids: the one at its current raster scale, and grids of earlier scales whose

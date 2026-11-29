@@ -25,7 +25,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::Rect;
+use crate::{Point, Rect, Size, Vec2};
 use accesskit::{Node, NodeId, Rect as AkRect, TreeId, TreeInfo, TreeUpdate};
 
 /// AccessKit's tree update, which platform adapters consume.
@@ -273,6 +273,7 @@ pub struct Semantics {
     live: Live,
     actions: Vec<Action>,
     bounds: Option<Rect>,
+    offset: Vec2,
     set_position: Option<(usize, usize)>,
     level: Option<usize>,
     merge: bool,
@@ -313,6 +314,7 @@ impl Semantics {
             live: Live::Off,
             actions: Vec::new(),
             bounds: None,
+            offset: Vec2::ZERO,
             set_position: None,
             level: None,
             merge: false,
@@ -507,6 +509,15 @@ impl Semantics {
     /// Bounds in window coordinates.
     pub fn bounds(mut self, r: Rect) -> Self {
         self.bounds = Some(r);
+        self.offset = Vec2::ZERO;
+        self
+    }
+
+    /// Places this node and its descendants relative to its parent. Use local
+    /// coordinates for all bounds below this node so they inherit its movement.
+    pub fn local_bounds(mut self, origin: Vec2, size: Size) -> Self {
+        self.bounds = Some(Rect::from_origin_size(Point::ZERO, size));
+        self.offset = origin;
         self
     }
 
@@ -818,8 +829,10 @@ impl A11yTree {
     fn build(&self, id: u64) -> Option<Node> {
         let (s, children) = self.nodes.get(&id)?;
         let mut n = Node::new(role(s.role));
-        if id == self.root && self.scale != 1.0 {
-            n.set_transform(accesskit::Affine::scale(self.scale));
+        let scale = if id == self.root { self.scale } else { 1.0 };
+        if scale != 1.0 || s.offset != Vec2::ZERO {
+            let translation = accesskit::Affine::translate((f64::from(s.offset.x), f64::from(s.offset.y)));
+            n.set_transform(accesskit::Affine::scale(scale) * translation);
         }
         if let Some(l) = self.composed_label(id) {
             // AccessKit reads static text's words from its value (its label comes from its
@@ -938,14 +951,15 @@ impl A11yTree {
     pub fn reader_view(&self) -> Vec<ReaderNode> {
         let inert = self.inert_now();
         let mut out = Vec::new();
-        let mut stack = vec![(self.root, 0usize)];
+        let mut stack = vec![(self.root, 0usize, Vec2::ZERO)];
         let mut seen = HashSet::new();
-        while let Some((id, depth)) = stack.pop() {
+        while let Some((id, depth, parent_origin)) = stack.pop() {
             let Some((s, children)) = self.nodes.get(&id) else { continue };
             // Child lists that loop are walked once.
             if s.hidden || inert.contains(&id) || !seen.insert(id) {
                 continue;
             }
+            let origin = parent_origin + s.offset;
             let mut states = Vec::new();
             if let Some(c) = s.checked {
                 states.push(if c { "checked" } else { "not checked" });
@@ -990,7 +1004,7 @@ impl A11yTree {
                 description: s.description.clone(),
                 states,
                 actions: s.actions.clone(),
-                bounds: s.bounds,
+                bounds: s.bounds.map(|bounds| bounds.translate(origin)),
                 focused: self.focus == id,
                 live: s.live,
                 position: s.set_position,
@@ -1003,7 +1017,7 @@ impl A11yTree {
                 url: s.url.clone(),
             });
             if !s.merge {
-                stack.extend(children.iter().rev().map(|c| (*c, depth + 1)));
+                stack.extend(children.iter().rev().map(|c| (*c, depth + 1, origin)));
             }
         }
         out

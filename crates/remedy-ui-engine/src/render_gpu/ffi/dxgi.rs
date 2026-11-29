@@ -366,7 +366,7 @@ impl DxgiChain {
             LastUse::Read => Some(D3D12_RESOURCE_STATE_COPY_SOURCE),
         };
         if let Some(before) = before {
-            self.back_to_present(index, before)?;
+            remedy_ui_core::phase!("dxgi_barrier").in_scope(|| self.back_to_present(index, before))?;
         }
         let interval = u32::from(self.vsync);
         let flags = if !self.vsync && self.tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) };
@@ -396,7 +396,8 @@ impl DxgiChain {
             pScrollOffset: std::ptr::null_mut(),
         };
         // SAFETY: the rectangles outlive the call; the buffer is in the present state.
-        let hr = unsafe { self.raw.Present1(interval, flags, &params) };
+        let hr = remedy_ui_core::phase!("dxgi_present1")
+            .in_scope(|| unsafe { self.raw.Present1(interval, flags, &params) });
         if let Err(e) = hr.ok() {
             return Err(failed("Present1")(e));
         }

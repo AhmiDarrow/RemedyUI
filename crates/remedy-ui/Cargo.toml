@@ -15,6 +15,8 @@ categories.workspace = true
 default = ["gpu", "system-fonts", "script-fonts", "widgets", "forms", "nav", "language-names"]
 ## Draw with the GPU renderer, falling back to the CPU renderer when no GPU works.
 gpu = ["remedy-ui-engine/render-gpu", "remedy-ui-engine/media-effects-gpu"]
+## Also allow Vulkan when running on Windows.
+windows-vulkan = ["gpu", "remedy-ui-engine/render-gpu-windows-vulkan"]
 ## Dictionary line breaking for Thai, Lao, Khmer and Burmese (adds several MB of data).
 complex-scripts = ["remedy-ui-text/complex-scripts"]
 ## The inspector (F12 in any window, `Window::open_inspector`) and preview gallery.

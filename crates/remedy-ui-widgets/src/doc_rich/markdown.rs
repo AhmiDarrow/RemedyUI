@@ -9,7 +9,7 @@ use std::rc::Rc;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use remedy_ui_core::Insets;
 use remedy_ui_core::a11y::{Role, Semantics};
-use remedy_ui_core::layout::{Display, Track};
+use remedy_ui_core::layout::{Display, Length, Track};
 use remedy_ui_engine::view::{El, IntoProp, Prop, Ui};
 use remedy_ui_text::{RichText, TextStylePatch};
 
@@ -242,8 +242,38 @@ fn fill(ui: &Ui, root: &El, source: &str, open: &OpenLink) {
         unit: ui.theme().spacing.unit,
     };
     let _ = root.clone().gap(b.unit * 3.0);
-    for ev in Parser::new_ext(source, options()) {
-        b.event(ev);
+    let mut events = Parser::new_ext(source, options()).peekable();
+    while let Some(event) = events.next() {
+        if matches!(event, Event::Start(Tag::Item))
+            && matches!(b.stack.last(), Some(Open::List(..)))
+            && b.stack.len() < MAX_NESTING
+            && matches!(events.peek(), Some(Event::Text(_)))
+        {
+            let Some(Event::Text(text)) = events.next() else { unreachable!() };
+            // A tight, plain item needs just the marker and one text element.
+            // Items with links, styling, or child blocks use the full layout.
+            if matches!(events.peek(), Some(Event::End(TagEnd::Item))) {
+                events.next();
+                let body = ui
+                    .el("label")
+                    .text(RichText::plain(text.as_ref()))
+                    .selectable(true)
+                    .data_text()
+                    .layout(|l| {
+                        // The marker gets its own width and the text wraps in the rest.
+                        // Avoid measuring the paragraph at intrinsic widths first.
+                        l.grow = 1.0;
+                        l.basis = Length::Px(0.0);
+                        l.min_width = Length::Px(0.0);
+                    });
+                b.list_item(body);
+            } else {
+                b.event(event);
+                b.event(Event::Text(text));
+            }
+        } else {
+            b.event(event);
+        }
     }
     b.flush();
 }
@@ -284,6 +314,33 @@ impl Builder<'_> {
         self.inline.get_or_insert_with(Inline::new)
     }
 
+    fn list_item(&mut self, body: El) {
+        let marker = match self.stack.last_mut() {
+            Some(Open::List(_, Some(n))) => {
+                let marker = format!("{n}.");
+                *n += 1;
+                marker
+            }
+            _ => "\u{2022}".to_owned(),
+        };
+        let mark = self.ui.el("md_marker").text(RichText::plain(marker)).data_text().nowrap();
+        let item = self
+            .ui
+            .el("md_item")
+            .row()
+            .fill_width()
+            .gap(self.unit * 2.0)
+            .child(mark)
+            .child(body)
+            .semantics(Semantics::new(Role::ListItem));
+        match self.stack.last() {
+            Some(Open::List(list, _)) => {
+                let _ = list.clone().child(item);
+            }
+            _ => self.add(item),
+        }
+    }
+
     /// Finishes the inline text gathered so far as a paragraph (or the heading or cell it
     /// belongs to).
     fn flush(&mut self) {
@@ -292,26 +349,10 @@ impl Builder<'_> {
             inl.close();
         }
         let text = inl.text;
-        let plain = text.as_str().trim().to_owned();
+        let plain = text.as_str().trim();
         if plain.is_empty() && self.cell.is_none() {
             return;
         }
-        let links = Rc::new(inl.links);
-        let open = self.open_link.clone();
-        let root = match self.stack.first() {
-            Some(Open::Blocks(root)) => Some(root.clone()),
-            _ => None,
-        };
-        let follow = move |id: u64| {
-            if let Some(dest) = usize::try_from(id).ok().and_then(|i| links.get(i)) {
-                // A link to a heading of this document goes there; anything else is the app's.
-                let here =
-                    dest.strip_prefix('#').zip(root.as_ref()).is_some_and(|(a, r)| scroll_to_heading(r, a));
-                if !here {
-                    open(dest);
-                }
-            }
-        };
         let el = match (self.heading, self.cell) {
             (Some(level), _) => {
                 let variant = match level {
@@ -319,16 +360,18 @@ impl Builder<'_> {
                     2 => "2",
                     _ => "3",
                 };
+                let label = plain.to_owned();
                 self.ui
                     .el("heading")
                     .variant(variant)
                     .text(text)
-                    .semantics(Semantics::new(Role::Heading(level)).label(plain))
+                    .semantics(Semantics::new(Role::Heading(level)).label(label))
             }
             (None, Some((head, align))) => {
+                let label = plain.to_owned();
                 let cell =
                     self.ui.el("md_cell").variant(if head { "head" } else { "" }).text(text).semantics(
-                        Semantics::new(if head { Role::ColumnHeader } else { Role::Cell }).label(plain),
+                        Semantics::new(if head { Role::ColumnHeader } else { Role::Cell }).label(label),
                     );
                 match align {
                     Alignment::Right => {
@@ -342,7 +385,26 @@ impl Builder<'_> {
             }
             (None, None) => self.ui.el("label").text(text),
         };
-        let el = el.selectable(true).data_text().on_link(follow);
+        let el = el.selectable(true).data_text();
+        let el = if inl.links.is_empty() {
+            el
+        } else {
+            let links = inl.links;
+            let open = self.open_link.clone();
+            let root = match self.stack.first() {
+                Some(Open::Blocks(root)) => Some(root.clone()),
+                _ => None,
+            };
+            el.on_link(move |id: u64| {
+                if let Some(dest) = usize::try_from(id).ok().and_then(|i| links.get(i)) {
+                    let here =
+                        dest.strip_prefix('#').zip(root.as_ref()).is_some_and(|(a, r)| scroll_to_heading(r, a));
+                    if !here {
+                        open(dest);
+                    }
+                }
+            })
+        };
         match self.stack.last() {
             Some(Open::Row) => {
                 if let Some(Open::Table(t, ..)) =
@@ -458,32 +520,8 @@ impl Builder<'_> {
                 if self.opens_flat(0) {
                     return;
                 }
-                let marker = match self.stack.last_mut() {
-                    Some(Open::List(_, Some(n))) => {
-                        let m = format!("{n}.");
-                        *n += 1;
-                        m
-                    }
-                    _ => "\u{2022}".to_owned(),
-                };
                 let body = self.ui.el("md_item_body").column().grow(1.0).gap(self.unit);
-                let mark = self.ui.el("md_marker").text(RichText::plain(marker)).data_text().nowrap();
-                let item = self
-                    .ui
-                    .el("md_item")
-                    .row()
-                    .fill_width()
-                    .gap(self.unit * 2.0)
-                    .child(mark)
-                    .child(body.clone())
-                    .semantics(Semantics::new(Role::ListItem));
-                match self.stack.last() {
-                    Some(Open::List(l, _)) => {
-                        let _ = l.clone().child(item);
-                    }
-                    // An item of a list that has no element: it is a block like any other.
-                    _ => self.add(item),
-                }
+                self.list_item(body.clone());
                 self.stack.push(Open::Blocks(body));
             }
             Tag::Table(aligns) => {

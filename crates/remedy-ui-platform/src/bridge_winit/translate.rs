@@ -69,11 +69,8 @@ pub(crate) fn preedit_cursor(text: &str, cursor: Option<(usize, usize)>) -> Opti
 }
 
 /// Premultiplied RGBA8 to softbuffer's 0RGB words (alpha already applied).
-pub(crate) fn pack(p: &[u8]) -> u32 {
-    match p {
-        [r, g, b, _] => (u32::from(*r) << 16) | (u32::from(*g) << 8) | u32::from(*b),
-        _ => 0,
-    }
+pub(crate) fn pack(rgba: &[u8; 4]) -> u32 {
+    u32::from_be_bytes(*rgba) >> 8
 }
 
 #[cfg(test)]
