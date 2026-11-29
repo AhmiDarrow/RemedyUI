@@ -75,6 +75,38 @@ export function contextClick(target, x, y) {
 export function nextFrame() {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
+export function takeMicrotasks() {
+  const queue = window.queueMicrotask;
+  const pending = [];
+  window.queueMicrotask = callback => pending.push(callback);
+  return () => {
+    window.queueMicrotask = queue;
+    return pending;
+  };
+}
+export function trackFrames() {
+  const request = window.requestAnimationFrame;
+  const cancel = window.cancelAnimationFrame;
+  const pending = new Set();
+  let requested = 0;
+  window.requestAnimationFrame = (callback) => {
+    const id = request.call(window, callback);
+    pending.add(id);
+    requested++;
+    return id;
+  };
+  window.cancelAnimationFrame = (id) => {
+    pending.delete(id);
+    cancel.call(window, id);
+  };
+  return () => {
+    window.requestAnimationFrame = request;
+    window.cancelAnimationFrame = cancel;
+    const remaining = pending.size;
+    for (const id of pending) cancel.call(window, id);
+    return [requested, remaining];
+  };
+}
 export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -183,6 +215,10 @@ extern "C" {
     fn context_click(target: &web_sys::EventTarget, x: f64, y: f64) -> bool;
     #[wasm_bindgen(js_name = nextFrame)]
     fn next_frame() -> js_sys::Promise;
+    #[wasm_bindgen(js_name = trackFrames)]
+    fn track_frames() -> js_sys::Function;
+    #[wasm_bindgen(js_name = takeMicrotasks)]
+    fn take_microtasks() -> js_sys::Function;
     fn sleep(ms: u32) -> js_sys::Promise;
     #[wasm_bindgen(js_name = pixelAfterFrame)]
     fn pixel_after_frame(canvas: &web_sys::HtmlCanvasElement, x: u32, y: u32) -> js_sys::Promise;
@@ -320,6 +356,65 @@ fn start(config: AppConfig, seen: Rc<Seen>) {
 
 fn renderer(seen: &Seen) -> Option<RendererKind> {
     seen.app.borrow().as_ref().and_then(|a| a.windows().first().and_then(|w| w.renderer()))
+}
+
+#[wasm_bindgen_test]
+fn closing_web_windows_cancels_their_pending_frames() {
+    use remedy_ui_core::host::{App, Host, HostEvent, WindowOptions};
+
+    struct Close;
+    impl App for Close {
+        fn event(&mut self, host: &mut dyn Host, event: HostEvent) {
+            if matches!(event, HostEvent::Resumed) {
+                let options = WindowOptions::default();
+                let root = host.create_window(&options).must("the root window");
+                let second = host.create_window(&options).must("the second window");
+                for window in [root, second] {
+                    host.request_frame(window);
+                    host.request_frame(window);
+                }
+                host.close_window(second);
+                host.exit();
+            }
+        }
+    }
+
+    let stop_tracking = track_frames();
+    let result = remedy_ui_bridge_web::run(Close);
+    let frames = stop_tracking.call0(&JsValue::UNDEFINED).must("tracked frames");
+    result.must("the bridge started");
+    assert!(!remedy_ui_bridge_web::is_running());
+    let frames = js_sys::Array::from(&frames);
+    assert_eq!(frames.get(0).as_f64(), Some(2.0), "one queued frame per window");
+    assert_eq!(frames.get(1).as_f64(), Some(0.0), "close and teardown cancel both frames");
+}
+
+#[wasm_bindgen_test]
+fn queued_web_wake_is_safe_after_app_exit() {
+    use remedy_ui_core::host::{App, Host, HostEvent};
+
+    struct ExitWithWake(Rc<RefCell<Option<js_sys::Array>>>);
+    impl App for ExitWithWake {
+        fn event(&mut self, host: &mut dyn Host, event: HostEvent) {
+            if matches!(event, HostEvent::Resumed) {
+                let wake = host.waker();
+                let take = take_microtasks();
+                wake();
+                wake();
+                let pending = take.call0(&JsValue::UNDEFINED).must("captured wake callbacks");
+                self.0.replace(Some(js_sys::Array::from(&pending)));
+                host.exit();
+            }
+        }
+    }
+
+    let queued = Rc::new(RefCell::new(None));
+    remedy_ui_bridge_web::run(ExitWithWake(queued.clone())).must("the bridge started");
+    assert!(!remedy_ui_bridge_web::is_running());
+    let pending = queued.take().must("the app queued a wake");
+    assert_eq!(pending.length(), 1, "wake requests coalesce");
+    let wake: js_sys::Function = pending.get(0).dyn_into().must("a callback");
+    wake.call0(&JsValue::UNDEFINED).must("queued callback runs after exit");
 }
 
 #[wasm_bindgen_test]
