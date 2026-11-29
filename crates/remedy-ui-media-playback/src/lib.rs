@@ -147,6 +147,9 @@ pub fn platform_host_with(backend: WebBackend) -> Result<Arc<dyn MediaHost>, Med
     os::platform_host(backend)
 }
 
+#[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
+pub use os::portable_native_host;
+
 /// Which of a browser's ways to play media a page uses ([`PlayerOptions::web_backend`]).
 /// Elsewhere there is one way, and this makes no difference.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use crate::base::{self as w, Icon, Rejection};
 use remedy_ui_core::a11y::{Action, Role, Semantics};
 use remedy_ui_core::input::{Buttons, Key, KeyEvent, Modifiers, Platform, PointerPhase};
+use remedy_ui_core::layout::{Axis, Display, Length};
 use remedy_ui_core::reactive::{Signal, untrack};
 use remedy_ui_core::style::States;
 use remedy_ui_core::tree::ElementId;
@@ -249,24 +250,19 @@ pub fn table<T: Clone + 'static, K: Clone + Eq + Hash + 'static>(
 
     // ---- one row's cells for a pane
     let make_cells = {
-        let (cols, rows_s, key, width_of, ui2, editor) =
-            (cols.clone(), rows, key.clone(), width_of.clone(), ui.clone(), editor.clone());
-        Rc::new(move |row_el: El, idx: usize, which: &[usize]| -> El {
-            let Some(row) = rows_s.with_untracked(|r| r.get(idx).cloned()).ok().flatten() else {
-                return row_el;
-            };
-            let k = key(&row);
+        let (cols, width_of, ui2, editor) = (cols.clone(), width_of.clone(), ui.clone(), editor.clone());
+        Rc::new(move |row_el: El, row: &T, k: &K, which: &[usize]| -> El {
             let edit_now = editing.get_untracked().ok().flatten();
             let mut row_el = row_el;
             for &c in which {
                 let Some(col) = cols.get(c) else { continue };
                 let width = width_of(c);
-                let editing_here = edit_now.as_ref().is_some_and(|(ek, cid)| *ek == k && *cid == col.id);
+                let editing_here = edit_now.as_ref().is_some_and(|(ek, cid)| ek == k && *cid == col.id);
                 let content = if editing_here && let Some((get, set)) = &col.edit {
                     let field = ui2.text_field("text_input", FieldKind::Single).label(
                         crate::data::format_now(&ui2, "table-edit", &[("column", col.title.as_str().into())]),
                     );
-                    field.set_value(&get(&row));
+                    field.set_value(&get(row));
                     let (f2, set, row2) = (field.clone(), set.clone(), row.clone());
                     let commit = Rc::new(move || match set(&row2, f2.value()) {
                         Ok(()) => {
@@ -293,17 +289,20 @@ pub fn table<T: Clone + 'static, K: Clone + Eq + Hash + 'static>(
                     *editor.borrow_mut() = Some(fe.clone());
                     fe
                 } else {
-                    (col.cell)(&ui2, &row)
+                    (col.cell)(&ui2, row)
                 };
                 let cell = ui2
                     .el("table_cell")
-                    .row()
-                    .align(Align::Center)
-                    .justify(if col.align_end { Justify::End } else { Justify::Start })
-                    .width(width)
-                    // Cells keep their column's width; a narrow table scrolls sideways.
-                    .layout(|l| l.shrink = 0.0)
-                    .height(h)
+                    .layout(|l| {
+                        l.display = Display::Flex;
+                        l.axis = Axis::Row;
+                        l.align_items = Align::Center;
+                        l.justify = if col.align_end { Justify::End } else { Justify::Start };
+                        // A narrow table scrolls sideways and cells keep the column width.
+                        l.width = Length::Px(width);
+                        l.height = Length::Px(h);
+                        l.shrink = 0.0;
+                    })
                     .padding(Insets::symmetric(0.0, unit * 2.0))
                     .clip()
                     .child(content)
@@ -327,7 +326,7 @@ pub fn table<T: Clone + 'static, K: Clone + Eq + Hash + 'static>(
         );
         let (make_cells, width_of) = (make_cells.clone(), width_of.clone());
         let (drag_fn, drop_fns) = (state.drag.clone(), state.drop.clone());
-        Rc::new(move |display: usize, which: Vec<usize>| -> El {
+        Rc::new(move |display: usize, which: Rc<[usize]>| -> El {
             let idx = view.with_untracked(|v| v.get(display).copied()).ok().flatten().unwrap_or(display);
             let Some(row) = rows_s.with_untracked(|r| r.get(idx).cloned()).ok().flatten() else {
                 return ui2.el("table_row");
@@ -338,11 +337,11 @@ pub fn table<T: Clone + 'static, K: Clone + Eq + Hash + 'static>(
                 ui2.el("table_row").row().height(h).semantics(
                     Semantics::new(Role::Row).set_position(display + 1, total).action(Action::Click),
                 );
-            let el = make_cells(el, idx, &which);
+            let el = make_cells(el, &row, &k, &which);
             let (sel2, k2, keys2, ui3, act2) =
                 (sel.clone(), k.clone(), keys.clone(), ui2.clone(), act.clone());
             let (cols3, ui4, k3, which2, wo) =
-                (cols2.clone(), ui2.clone(), k.clone(), which.clone(), width_of.clone());
+                (cols2.clone(), ui2.clone(), k.clone(), which, width_of.clone());
             // A press in a selection of several keeps it (so it can be dragged); a release
             // that was not a drag then selects just this row.
             let kept: Rc<Cell<bool>> = Rc::default();
@@ -369,7 +368,7 @@ pub fn table<T: Clone + 'static, K: Clone + Eq + Hash + 'static>(
                         let x = row_el.and_then(|r| r.bounds()).map(|b| e.position.x - b.min.x);
                         let mut at = 0.0;
                         let mut col = None;
-                        for &c in &which2 {
+                        for &c in which2.iter() {
                             let wd = wo(c);
                             if x.is_some_and(|x| x >= at && x < at + wd) {
                                 col = cols3.get(c);
@@ -450,8 +449,8 @@ pub fn table<T: Clone + 'static, K: Clone + Eq + Hash + 'static>(
         .scroll_follows(&main_body, true, false)
         .child(header_main_row.clone());
 
-    let main_cols = Rc::new(RefCell::new(Vec::<usize>::new()));
-    let frozen_cols = Rc::new(RefCell::new(Vec::<usize>::new()));
+    let main_cols = Rc::new(RefCell::new(Rc::<[usize]>::default()));
+    let frozen_cols = Rc::new(RefCell::new(Rc::<[usize]>::default()));
     let (b1, mc) = (build_row.clone(), main_cols.clone());
     let main_builder: RowBuilder = Rc::new(move |i| b1(i, mc.borrow().clone()));
     let (b2, fc) = (build_row.clone(), frozen_cols.clone());
@@ -688,8 +687,8 @@ pub fn table<T: Clone + 'static, K: Clone + Eq + Hash + 'static>(
         let total_f = width_sum(&frozen);
         let total_m = width_sum(&main);
         untrack(|| {
-            *fc2.borrow_mut() = frozen.clone();
-            *mc2.borrow_mut() = main.clone();
+            *fc2.borrow_mut() = Rc::from(frozen.as_slice());
+            *mc2.borrow_mut() = Rc::from(main.as_slice());
             hf.clear();
             hm.clear();
             hids2.borrow_mut().clear();

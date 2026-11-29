@@ -956,18 +956,20 @@ mod tests {
         check_video(&decode_video(&mut e));
         assert_eq!(raw(&e), first, "the H.264 decoder kept");
         // Sound: kept for the same config, new for another.
-        let aac = |rate| AudioConfig {
-            codec: AudioCodec::Aac { asc: vec![0x11, 0x90] },
+        let aac = |rate, asc: [u8; 2]| AudioConfig {
+            codec: AudioCodec::Aac { asc: asc.to_vec() },
             codec_string: String::new(),
             sample_rate: rate,
             channels: 2,
         };
         let sound = |e: &MftElementary| e.audio.as_ref().map(|a| a.t.as_raw());
-        e.configure(Some(&config()), Some(&aac(48000))).unwrap_or_else(|e| unreachable!("{e}"));
+        let aac_48k = aac(48000, [0x11, 0x90]);
+        let aac_44k = aac(44100, [0x12, 0x10]);
+        e.configure(Some(&config()), Some(&aac_48k)).unwrap_or_else(|e| unreachable!("{e}"));
         let a = sound(&e);
-        e.configure(Some(&config()), Some(&aac(48000))).unwrap_or_else(|e| unreachable!("{e}"));
+        e.configure(Some(&config()), Some(&aac_48k)).unwrap_or_else(|e| unreachable!("{e}"));
         assert_eq!(sound(&e), a, "the same sound config keeps its decoder");
-        e.configure(Some(&config()), Some(&aac(44100))).unwrap_or_else(|e| unreachable!("{e}"));
+        e.configure(Some(&config()), Some(&aac_44k)).unwrap_or_else(|e| unreachable!("{e}"));
         assert_ne!(sound(&e), a, "another sound config gets a new decoder");
         let mp3 = AudioConfig {
             codec: AudioCodec::Mp3,

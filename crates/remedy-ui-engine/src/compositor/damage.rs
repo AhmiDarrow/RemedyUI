@@ -75,6 +75,10 @@ impl Damage {
         &self.rects
     }
 
+    pub(super) fn into_rects(self) -> Vec<Rect> {
+        self.rects
+    }
+
     /// True when nothing changed.
     pub fn is_empty(&self) -> bool {
         self.rects.is_empty()

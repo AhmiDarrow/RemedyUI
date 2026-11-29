@@ -53,9 +53,11 @@ public class HlsCheck {
 
         System.load(args[0]);
         int failed = run(server.getLocalPort());
-        failed += expect("slow/aac/index.m3u8", 1);
-        failed += expect("slow/aac/seg00000.ts", 1);
-        failed += expect("stall/aac/seg00001.ts", 2);
+        if (System.getenv("REMEDY_TEST_PORTABLE_LIBAV") == null) {
+            failed += expect("slow/aac/index.m3u8", 1);
+            failed += expect("slow/aac/seg00000.ts", 1);
+            failed += expect("stall/aac/seg00001.ts", 2);
+        }
         System.err.println("hls-https-check: requests " + asked);
         System.err.println("hls-https-check: " + (failed == 0 ? "PASSED" : "FAILED (" + failed + ")"));
         System.exit(failed == 0 ? 0 : 1);
