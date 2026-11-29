@@ -1057,7 +1057,7 @@ impl Ui {
         };
         let mut queue: std::collections::BTreeMap<(usize, u64), ElementId> =
             std::collections::BTreeMap::new();
-        for id in i.tree.take_dirty(Dirty::STYLE) {
+        for id in i.tree.take_dirty_unordered(Dirty::STYLE) {
             queue.insert((depth(&i.tree, id), root_key(id)), id);
         }
         while let Some(((level, _), id)) = queue.pop_first() {
@@ -1113,7 +1113,8 @@ impl Ui {
                 || resolved.border_insets() != d.resolved.border_insets();
             let changed = resolved != d.resolved;
             d.resolved = resolved;
-            if text_changed {
+            let has_text = d.text.is_some() || d.field.is_some();
+            if text_changed && has_text {
                 let style = text_style_for(d, &theme);
                 if let Some(t) = &d.text {
                     let mut t = t.borrow_mut();
@@ -1127,7 +1128,6 @@ impl Ui {
                 }
             }
             let node = d.node;
-            let has_text = d.text.is_some() || d.field.is_some();
             if layout_changed {
                 let _ = i.layout.mark_dirty(node);
                 i.tree.mark(id, Dirty::LAYOUT);
@@ -1148,7 +1148,7 @@ impl Ui {
 
         // Layout.
         let layout_span = remedy_ui_core::phase!("layout").entered();
-        let layout_dirty = i.tree.take_dirty(Dirty::LAYOUT | Dirty::CHILD_LAYOUT);
+        let layout_dirty = i.tree.take_dirty_unordered(Dirty::LAYOUT | Dirty::CHILD_LAYOUT);
         stats.laid_out = layout_dirty.len();
         if !layout_dirty.is_empty() {
             for id in &layout_dirty {
