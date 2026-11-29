@@ -824,11 +824,9 @@ impl<H: PlatformHooks> Host for Ctx<'_, H> {
         else {
             return Err(Unsupported::new("present", "empty pixels"));
         };
-        let bytes =
-            (pixels.width as usize).checked_mul(pixels.height as usize).and_then(|n| n.checked_mul(4));
-        if Some(pixels.data.len()) != bytes {
-            return Err(Unsupported::new("present", "the pixel data does not match its size"));
-        }
+        let frame =
+            crate::framebuffer::RgbaFrame::new(pixels.width as usize, pixels.height as usize, pixels.data)
+                .ok_or_else(|| Unsupported::new("present", "the pixel data does not match its size"))?;
         if w.surface.is_none() {
             w.surface = Some(softbuffer::Surface::new(ctx, w.window.clone()).map_err(fail)?);
         }
@@ -836,7 +834,6 @@ impl<H: PlatformHooks> Host for Ctx<'_, H> {
         surface.resize(width, height).map_err(fail)?;
         let mut buffer = surface.buffer_mut().map_err(fail)?;
         let stride = pixels.width as usize;
-        let src = pixels.data.as_chunks::<4>().0;
         // A buffer that held the previous frame needs only the damage; any other (new, or
         // older in a swap chain) is written whole.
         let rects: Vec<(usize, usize, usize, usize)> = if buffer.age() == 1 {
@@ -854,13 +851,10 @@ impl<H: PlatformHooks> Host for Ctx<'_, H> {
             vec![(0, 0, stride, pixels.height as usize)]
         };
         for &(x0, y0, x1, y1) in &rects {
-            for y in y0..y1 {
-                let span = y * stride + x0..y * stride + x1;
-                if let (Some(dst), Some(px)) = (buffer.get_mut(span.clone()), src.get(span)) {
-                    for (d, p) in dst.iter_mut().zip(px) {
-                        *d = translate::pack(p);
-                    }
-                }
+            if x0 < x1 && y0 < y1 {
+                frame
+                    .copy_xrgb(&mut buffer, stride, x0..x1, y0..y1, [0; 3])
+                    .ok_or_else(|| Unsupported::new("present", "the damage exceeds the pixel buffer"))?;
             }
         }
         let sb: Vec<softbuffer::Rect> = rects
