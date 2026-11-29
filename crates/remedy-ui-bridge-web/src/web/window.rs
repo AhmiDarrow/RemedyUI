@@ -17,6 +17,7 @@ use web_sys::{HtmlCanvasElement, HtmlElement};
 use super::dom::{self, Listener};
 use super::{Driver, aria, post, text};
 use crate::convert;
+use crate::render_worker::{RenderWorker, StartError, WorkerEvent};
 
 /// Height of the title bar the bridge draws for decorated floating windows, in CSS pixels.
 const TITLE_BAR: f64 = 32.0;
@@ -58,6 +59,7 @@ pub(crate) struct Win {
     title_el: Option<HtmlElement>,
     cpu: HtmlCanvasElement,
     gpu: HtmlCanvasElement,
+    gpu_transferred: Cell<bool>,
     ctx2d: RefCell<Option<web_sys::CanvasRenderingContext2d>>,
     pub(crate) canvas_id: u32,
     pub(crate) text: text::TextInput,
@@ -265,6 +267,7 @@ impl Win {
                 title_el,
                 cpu,
                 gpu,
+                gpu_transferred: Cell::new(false),
                 ctx2d: RefCell::new(None),
                 canvas_id,
                 text,
@@ -403,7 +406,9 @@ impl Win {
             return;
         }
         self.size.set((w, h, scale));
-        for c in [&self.cpu, &self.gpu] {
+        // Once transferred, width and height belong to the worker's OffscreenCanvas.
+        let gpu = (!self.gpu_transferred.get()).then_some(&self.gpu);
+        for c in [Some(&self.cpu), gpu].into_iter().flatten() {
             if c.width() != w {
                 c.set_width(w);
             }
@@ -854,6 +859,18 @@ impl Win {
 
     pub(crate) fn handles(&self) -> crate::os::CanvasHandle {
         crate::os::CanvasHandle { id: self.canvas_id }
+    }
+
+    pub(crate) fn start_render_worker(
+        &self,
+        script_url: &str,
+        notify: impl Fn(WorkerEvent) + 'static,
+    ) -> Result<RenderWorker, StartError> {
+        let worker = RenderWorker::start(&self.gpu, script_url, notify);
+        if worker.as_ref().err().is_none_or(|error| error.canvas_transferred) {
+            self.gpu_transferred.set(true);
+        }
+        worker
     }
 }
 
