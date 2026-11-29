@@ -27,6 +27,13 @@ The multi-threaded dispatcher uses persistent standard-library threads for strip
 and scoped threads for disjoint regions of the destination pixmap. This keeps the existing
 ordered command transport and removes the Rayon and Crossbeam work-stealing dependencies.
 
+## Filter scratch reuse
+
+`src/filter/context.rs` and `src/dispatch/single_threaded.rs` reuse one
+filtered layer pixmap and the blur scratch across frames. Each retained
+allocation is capped at 1,048,576 pixels. Filtered layers are still redrawn
+from scratch.
+
 ## The test font
 
 The published crate's `glyph_atlas_resources_are_lazy` test (`src/render.rs`) includes a font
