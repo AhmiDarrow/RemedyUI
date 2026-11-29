@@ -1002,7 +1002,10 @@ async fn mirror_rearrangement_keeps_keyboard_focus_in_its_window() {
     button.set_tab_index(-1);
     button.focus().must("the button takes focus");
     button.remove_event_listener_with_callback("focusin", callback).must("remove the test listener");
-    assert_eq!(document().active_element().and_then(|e| e.get_attribute("aria-label")).as_deref(), Some("Retained button"));
+    assert_eq!(
+        document().active_element().and_then(|e| e.get_attribute("aria-label")).as_deref(),
+        Some("Retained button")
+    );
 
     let (app, extra) = state.borrow().clone().must("the running app");
     extra.set(true);
