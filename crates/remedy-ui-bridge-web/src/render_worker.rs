@@ -12,7 +12,10 @@ use std::rc::Rc;
 use js_sys::{Array, ArrayBuffer, Reflect, Uint8Array};
 use remedy_ui_core::host::{Unsupported, WindowId};
 use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
-use web_sys::{ErrorEvent, HtmlCanvasElement, MessageEvent, Worker, WorkerOptions, WorkerType};
+use web_sys::{ErrorEvent, HtmlCanvasElement, MessageEvent, Window, Worker, WorkerOptions, WorkerType};
+
+const START_TIMEOUT_MS: i32 = 10_000;
+const FRAME_TIMEOUT_MS: i32 = 5_000;
 
 /// What the worker reports to the page.
 #[derive(Debug, PartialEq, Eq)]
@@ -75,12 +78,37 @@ pub enum WorkerState {
     Failed,
 }
 
+struct Deadline {
+    window: Window,
+    timer: Cell<Option<i32>>,
+}
+
+impl Deadline {
+    fn arm(&self, callback: &Closure<dyn FnMut()>, delay_ms: i32) -> Result<(), JsValue> {
+        self.clear();
+        let id = self.window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            callback.as_ref().unchecked_ref(),
+            delay_ms,
+        )?;
+        self.timer.set(Some(id));
+        Ok(())
+    }
+
+    fn clear(&self) {
+        if let Some(id) = self.timer.take() {
+            self.window.clear_timeout_with_handle(id);
+        }
+    }
+}
+
 /// One renderer worker and the GPU canvas it owns. Dropping it terminates the worker.
 pub struct RenderWorker {
     worker: Worker,
     state: Rc<Cell<WorkerState>>,
     last_ack: Rc<Cell<Option<u32>>>,
     next: u32,
+    deadline: Rc<Deadline>,
+    timeout: Closure<dyn FnMut()>,
     // Keep the listeners alive until disconnected from the browser.
     _message: Closure<dyn FnMut(MessageEvent)>,
     _error: Closure<dyn FnMut(ErrorEvent)>,
@@ -95,6 +123,11 @@ impl RenderWorker {
         script_url: &str,
         notify: impl Fn(WorkerEvent) + 'static,
     ) -> Result<Self, StartError> {
+        let window = web_sys::window().ok_or_else(|| StartError {
+            canvas_transferred: false,
+            reason: unsupported("there is no browser window"),
+        })?;
+        let deadline = Rc::new(Deadline { window, timer: Cell::new(None) });
         let options = WorkerOptions::new();
         options.set_type(WorkerType::Module);
         let worker = Worker::new_with_options(script_url, &options).map_err(|error| StartError {
@@ -112,16 +145,19 @@ impl RenderWorker {
         let last_ack = Rc::new(Cell::new(None));
         let notify = Rc::new(notify);
         let error = Rc::new({
-            let (state, worker, notify) = (state.clone(), worker.clone(), notify.clone());
+            let (state, worker, notify, deadline) =
+                (state.clone(), worker.clone(), notify.clone(), deadline.clone());
             move |reason: String| {
                 if state.replace(WorkerState::Failed) != WorkerState::Failed {
+                    deadline.clear();
                     worker.terminate();
                     notify(WorkerEvent::Error(reason));
                 }
             }
         });
         let message = {
-            let (state, error, last_ack) = (state.clone(), error.clone(), last_ack.clone());
+            let (state, error, last_ack, deadline) =
+                (state.clone(), error.clone(), last_ack.clone(), deadline.clone());
             Closure::new(move |event: MessageEvent| {
                 let data = event.data();
                 if !Array::is_array(&data) {
@@ -131,12 +167,14 @@ impl RenderWorker {
                 let data: Array = data.unchecked_into();
                 match (data.get(0).as_string().as_deref(), state.get()) {
                     (Some("ready"), WorkerState::Starting) => {
+                        deadline.clear();
                         state.set(WorkerState::Ready);
                         notify(WorkerEvent::Ready);
                     }
                     (Some("ack"), WorkerState::Pending(seq))
                         if data.get(1).as_f64() == Some(f64::from(seq)) =>
                     {
+                        deadline.clear();
                         last_ack.set(Some(seq));
                         state.set(WorkerState::Ready);
                         notify(WorkerEvent::Ack(seq));
@@ -153,6 +191,17 @@ impl RenderWorker {
             let error = error.clone();
             Closure::new(move |event: ErrorEvent| error(event.message()))
         };
+        let timeout = {
+            let (state, error) = (state.clone(), error.clone());
+            Closure::new(move || {
+                let reason = match state.get() {
+                    WorkerState::Starting => "worker initialization timed out",
+                    WorkerState::Pending(_) => "worker frame timed out",
+                    _ => return,
+                };
+                error(reason.to_owned());
+            })
+        };
         let message_error =
             Closure::new(move |_: MessageEvent| error("worker reply could not be decoded".to_owned()));
         worker.set_onmessage(Some(message.as_ref().unchecked_ref()));
@@ -163,6 +212,8 @@ impl RenderWorker {
             state,
             last_ack,
             next: 0,
+            deadline,
+            timeout,
             _message: message,
             _error: worker_error,
             _message_error: message_error,
@@ -170,6 +221,10 @@ impl RenderWorker {
         transfer(&connection.worker, "init", None, offscreen.as_ref()).map_err(|error| StartError {
             canvas_transferred: true,
             reason: unsupported(format!("could not send canvas: {error:?}")),
+        })?;
+        connection.deadline.arm(&connection.timeout, START_TIMEOUT_MS).map_err(|error| StartError {
+            canvas_transferred: true,
+            reason: unsupported(format!("could not start initialization timeout: {error:?}")),
         })?;
         Ok(connection)
     }
@@ -216,12 +271,18 @@ impl RenderWorker {
             return Err(unsupported(format!("could not send frame: {error:?}")));
         }
         self.state.set(WorkerState::Pending(self.next));
+        if let Err(error) = self.deadline.arm(&self.timeout, FRAME_TIMEOUT_MS) {
+            self.state.set(WorkerState::Failed);
+            self.worker.terminate();
+            return Err(unsupported(format!("could not start frame timeout: {error:?}")));
+        }
         Ok(Some(self.next))
     }
 }
 
 impl Drop for RenderWorker {
     fn drop(&mut self) {
+        self.deadline.clear();
         self.worker.set_onmessage(None);
         self.worker.set_onerror(None);
         self.worker.set_onmessageerror(None);
