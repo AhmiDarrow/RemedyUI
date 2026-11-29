@@ -83,6 +83,20 @@ fn frames_at(glass: bool, scale: f32, mut f: impl FnMut(usize, &FramePlan)) {
 }
 
 #[test]
+fn a_retained_frame_with_no_damage_keeps_its_pixels() {
+    let mut compositor = Compositor::new(W, H, 1.0, ScrollPhysics::CLAMPED);
+    compositor.commit(scene(30.0, true));
+    let mut renderer = gpu();
+    let first = renderer.present_to_frame(&compositor.frame(Duration::ZERO), W, H, Color::BLACK);
+    let idle = compositor.frame(Duration::from_millis(16));
+    assert!(idle.damage.is_empty());
+    let second = renderer.present_to_frame(&idle, W, H, Color::BLACK);
+    let (Ok(first), Ok(second)) = (first, second) else { unreachable!("both draw") };
+    assert_eq!(renderer.last_composited(), 0);
+    assert_eq!(worst(&first, &second), 0);
+}
+
+#[test]
 fn gpu_damage_frames_equal_full_redraws() {
     for glass in [false, true] {
         let mut partial = gpu();
@@ -109,6 +123,36 @@ fn gpu_damage_frames_equal_full_redraws() {
         });
         assert!(partial.renderer().context().take_errors().is_empty());
     }
+}
+
+#[test]
+fn gpu_holes_erase_an_opaque_window_background() {
+    let mut gpu = gpu();
+    let mut comp = Compositor::new(W, H, 1.0, ScrollPhysics::CLAMPED);
+    let bounds = Rect::new(0.0, 0.0, W as f32, H as f32);
+    let root = Layer::new(LayerId(1), bounds, DisplayList::new());
+    comp.commit(LayerTree::new(vec![root.clone()]));
+    let first = gpu.present_to_frame(&comp.frame(Duration::ZERO), W, H, Color::BLACK);
+    let Ok(first) = first else { unreachable!("initial frame: {first:?}") };
+    assert_eq!(first.pixel(45, 45), Some([0, 0, 0, 255]));
+
+    let mut hole = Layer::new(LayerId(2), Rect::new(30.0, 30.0, 60.0, 60.0), DisplayList::new());
+    hole.hole = true;
+    comp.commit(LayerTree::new(vec![root.with_child(hole)]));
+    let plan = comp.frame(Duration::from_millis(16));
+    let partial = gpu.present_to_frame(&plan, W, H, Color::BLACK);
+    let Ok(partial) = partial else { unreachable!("damaged frame: {partial:?}") };
+    assert!(gpu.last_composited() < u64::from(W * H));
+    assert_eq!(partial.pixel(45, 45), Some([0, 0, 0, 0]));
+    assert_eq!(partial.pixel(10, 10), Some([0, 0, 0, 255]));
+
+    let target = gpu.renderer().create_target(W, H);
+    let Ok(target) = target else { unreachable!("frame target: {target:?}") };
+    let result = gpu.present(&plan, &target, Color::BLACK);
+    assert!(result.is_ok(), "full frame: {result:?}");
+    let full = gpu.renderer().read_back(&target);
+    let Ok(full) = full else { unreachable!("frame readback: {full:?}") };
+    assert_eq!(worst(&partial, &full), 0);
 }
 
 #[test]

@@ -10,6 +10,9 @@ use remedy_ui_engine::view::{El, Ui};
 /// How far beyond the viewport tall rows (poster cards) stay built on each side.
 const OVERSCAN_PX: f32 = 400.0;
 
+/// Speculative rows on either side when the requested viewport cannot reuse a mounted row.
+const JUMP_OVERSCAN_ROWS: usize = 2;
+
 /// Builds the element for row `i`.
 pub(crate) type RowBuilder = Rc<dyn Fn(usize) -> El>;
 
@@ -22,6 +25,7 @@ pub(crate) struct Rows {
     count: usize,
     build: RowBuilder,
     mounted: BTreeMap<usize, El>,
+    spacer_heights: Option<(f32, f32)>,
     /// Rows beyond the viewport kept built on each side, so a flick does not show gaps (fewer
     /// for tall rows: about [`OVERSCAN_PX`] of them).
     overscan: usize,
@@ -49,6 +53,7 @@ impl Rows {
                 count: 0,
                 build,
                 mounted: BTreeMap::new(),
+                spacer_heights: None,
                 overscan: 8,
             },
             column,
@@ -79,30 +84,46 @@ impl Rows {
     /// already built.
     pub(crate) fn show(&mut self, offset_y: f32, viewport_h: f32) {
         let over = self.overscan.min(((OVERSCAN_PX / self.row_height).ceil() as usize).max(1));
-        let first = self.index_at(offset_y).saturating_sub(over);
-        let last = (self.index_at(offset_y + viewport_h.max(self.row_height)) + 1 + over).min(self.count);
+        let visible_first = self.index_at(offset_y);
+        let visible_last = self.index_at(offset_y + viewport_h.max(self.row_height)).saturating_add(1);
+        let jumped = self.mounted.first_key_value().zip(self.mounted.last_key_value()).is_some_and(
+            |((&old_first, _), (&old_last, _))| visible_last <= old_first || visible_first > old_last,
+        );
+        // All visible rows are new after a jump. Build them and a smaller buffer
+        // now, then use normal overscan again once scrolling stays nearby.
+        let over = if jumped { over.min(JUMP_OVERSCAN_ROWS) } else { over };
+        let first = visible_first.saturating_sub(over);
+        let last = visible_last.saturating_add(over).min(self.count);
         let first = first.min(last);
-        let gone: Vec<usize> = self.mounted.keys().copied().filter(|i| *i < first || *i >= last).collect();
-        for i in gone {
-            if let Some(el) = self.mounted.remove(&i) {
+        self.mounted.retain(|&i, el| {
+            let keep = (first..last).contains(&i);
+            if !keep {
                 el.remove();
             }
-        }
+            keep
+        });
         // New rows go in at their place among the kept ones.
-        for i in first..last {
+        for (at, i) in (first..last).enumerate() {
             if self.mounted.contains_key(&i) {
                 continue;
             }
-            let at = self.mounted.range(..i).count();
             let el = (self.build)(i).layout(|l| {
                 l.shrink = 0.0;
             });
-            self.content.insert_child(at, &el);
+            if at == self.mounted.len() {
+                let _ = self.content.clone().child(el.clone());
+            } else {
+                self.content.insert_child(at, &el);
+            }
             self.mounted.insert(i, el);
         }
         let h = self.row_height;
-        let _ = self.top.clone().layout(move |l| l.height = Length::Px(first as f32 * h));
+        let above = first as f32 * h;
         let below = self.count.saturating_sub(last) as f32 * h;
-        let _ = self.bottom.clone().layout(move |l| l.height = Length::Px(below));
+        if self.spacer_heights != Some((above, below)) {
+            let _ = self.top.clone().layout(move |l| l.height = Length::Px(above));
+            let _ = self.bottom.clone().layout(move |l| l.height = Length::Px(below));
+            self.spacer_heights = Some((above, below));
+        }
     }
 }

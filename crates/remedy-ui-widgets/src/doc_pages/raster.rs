@@ -22,6 +22,9 @@ const LEVEL_STEPS: f32 = 256.0;
 /// so a fast scroll or zoom never shows an empty page for long.
 pub(crate) const PREVIEW_PIXELS: f32 = 256.0;
 
+/// Up to four standard tiles of new pixels per frame while a preview can still be shown.
+const SHARPEN_BYTES_PER_FRAME: usize = 4 * 256 * 256 * 4;
+
 /// A scale (pixels per point) as a level.
 pub(crate) fn level_of(scale: f32) -> i32 {
     let l = (scale.max(f32::MIN_POSITIVE).log2() * LEVEL_STEPS).round();
@@ -241,6 +244,7 @@ pub(crate) fn run(
 struct Entry {
     image: Image,
     used: u64,
+    shown: bool,
 }
 
 /// What a frame draws for a page: an image covering `region` (page points), clipped to
@@ -251,6 +255,31 @@ pub(crate) struct Draw {
     pub(crate) image: Image,
     pub(crate) region: Rect,
     pub(crate) clip: Option<Rect>,
+}
+
+impl Draw {
+    /// Adjacent missing cells can share one clip if they draw the same pixels.
+    fn join_clip(&mut self, next: &Draw, along_row: bool) -> bool {
+        if self.page != next.page || self.image.id != next.image.id || self.region != next.region {
+            return false;
+        }
+        let (Some(a), Some(b)) = (self.clip, next.clip) else { return false };
+        let adjacent = if along_row {
+            a.max.x == b.min.x && a.min.y == b.min.y && a.max.y == b.max.y
+        } else {
+            a.max.y == b.min.y && a.min.x == b.min.x && a.max.x == b.max.x
+        };
+        if adjacent {
+            self.clip = Some(a.union(b));
+        }
+        adjacent
+    }
+}
+
+fn draw_stand_in(draws: &mut Vec<Draw>, draw: Draw) {
+    if !draws.last_mut().is_some_and(|last| last.join_clip(&draw, true)) {
+        draws.push(draw);
+    }
 }
 
 /// What part of a page shows.
@@ -349,6 +378,7 @@ impl Tiles {
         let frame = self.frame;
         self.done.get_mut(id).map(|e| {
             e.used = frame;
+            e.shown = true;
             e.image.clone()
         })
     }
@@ -385,13 +415,16 @@ impl Tiles {
         None
     }
 
-    /// Plans one frame: what to draw for the visible pages, what to render, and what to
-    /// stop rendering.
-    pub(crate) fn frame(&mut self, cx: &FrameCx<'_>, visible: &[Visible]) -> Vec<Draw> {
+    /// Plans the visible pages and starts or stops their background jobs. The second result
+    /// asks for another frame when a preview covers sharp pixels still waiting to show.
+    pub(crate) fn frame(&mut self, cx: &FrameCx<'_>, visible: &[Visible]) -> (Vec<Draw>, bool) {
         self.frame += 1;
         self.stats.standing_in = 0;
         self.stats.blank = 0;
         let mut draws = Vec::new();
+        let tile_bytes = (cx.tile as usize).saturating_pow(2).saturating_mul(4);
+        let mut sharpen_bytes = SHARPEN_BYTES_PER_FRAME.max(tile_bytes);
+        let mut sharpening = false;
         let mut wanted: HashMap<TileId, u64> = HashMap::new();
         let mut want = |id: TileId, p: u64| {
             let e = wanted.entry(id).or_insert(p);
@@ -432,18 +465,31 @@ impl Tiles {
             for cell in grid.cells_in(v.region) {
                 let (_, _, area) = grid.cell(cell);
                 let id = TileId { page: v.page, level: cx.level, col: cell.0, row: cell.1 };
-                if let Some(image) = self.cached(&id) {
+                let new_bytes = self.done.get(&id).map(|e| if e.shown { 0 } else { e.image.pixels.len() });
+                let (standing, preview) = if new_bytes.is_none_or(|bytes| bytes > sharpen_bytes) {
+                    (self.stand_in(cx, v.page, area), preview.filter(|p| self.has(p)))
+                } else {
+                    (None, None)
+                };
+                if let Some(bytes) = new_bytes
+                    && (bytes <= sharpen_bytes || (standing.is_none() && preview.is_none()))
+                    && let Some(image) = self.cached(&id)
+                {
+                    sharpen_bytes = sharpen_bytes.saturating_sub(bytes);
                     draws.push(Draw { page: v.page, image, region: area, clip: None });
                     continue;
                 }
-                let standing = self.stand_in(cx, v.page, area);
+                sharpening |= new_bytes.is_some();
                 let found = standing.is_some();
                 match standing {
                     Some(tiles) => {
                         self.stats.standing_in += 1;
                         for (sid, region) in tiles {
                             if let Some(image) = self.cached(&sid) {
-                                draws.push(Draw { page: v.page, image, region, clip: Some(area) });
+                                draw_stand_in(
+                                    &mut draws,
+                                    Draw { page: v.page, image, region, clip: Some(area) },
+                                );
                             }
                         }
                     }
@@ -451,7 +497,10 @@ impl Tiles {
                         Some(image) => {
                             self.stats.standing_in += 1;
                             let whole = Rect::new(0.0, 0.0, size.width, size.height);
-                            draws.push(Draw { page: v.page, image, region: whole, clip: Some(area) });
+                            draw_stand_in(
+                                &mut draws,
+                                Draw { page: v.page, image, region: whole, clip: Some(area) },
+                            );
                         }
                         None => self.stats.blank += 1,
                     },
@@ -495,7 +544,15 @@ impl Tiles {
         }
         self.stats.in_flight = self.flying.len();
         self.trim(cx.budget);
-        draws
+        // A preview often stands in for a whole screen of sharp tiles. Join its rows
+        // too so the renderers paint that preview only once while the tiles arrive.
+        let mut merged: Vec<Draw> = Vec::with_capacity(draws.len());
+        for draw in draws {
+            if !merged.last_mut().is_some_and(|last| last.join_clip(&draw, false)) {
+                merged.push(draw);
+            }
+        }
+        (merged, sharpening)
     }
 
     fn start(&mut self, cx: &FrameCx<'_>, id: TileId, p: u64) {
@@ -554,7 +611,7 @@ impl Tiles {
                     return;
                 }
                 self.bytes += image.pixels.len();
-                match self.done.insert(id, Entry { image, used: self.frame }) {
+                match self.done.insert(id, Entry { image, used: self.frame, shown: false }) {
                     Some(old) => self.bytes = self.bytes.saturating_sub(old.image.pixels.len()),
                     None => *self.levels.entry(id.page).or_default().entry(id.level).or_insert(0) += 1,
                 }
@@ -732,6 +789,76 @@ mod tests {
     }
 
     #[test]
+    fn one_preview_fills_only_the_missing_part_of_a_page() {
+        let source: Arc<dyn PageSource> = Arc::new(Blank);
+        let size = Size::new(512.0, 512.0);
+        let cx = FrameCx {
+            viewer: 0,
+            source: &source,
+            sizes: &|_| size,
+            level: 0,
+            tile: 256,
+            settled: false,
+            budget: 1024 * 1024,
+        };
+        let mut tiles = Tiles::new();
+        let preview = TileId { page: 0, level: level_of(0.5), col: 0, row: 0 };
+        let image = || Image::new(256, 256, vec![0; 256 * 256 * 4].into());
+        let bounds = Rect::new(0.0, 0.0, 512.0, 512.0);
+        let visible = [Visible { page: 0, region: bounds, distance: 0.0, near: false }];
+        tiles.adopt(preview, 0, 0, Ok(image()), cx.tile, size);
+        let (first, sharpening) = tiles.frame(&cx, &visible);
+        assert!(!sharpening);
+        assert_eq!(first.iter().map(|d| d.clip).collect::<Vec<_>>(), [Some(bounds)]);
+
+        let sharp = TileId { page: 0, level: 0, col: 1, row: 0 };
+        tiles.adopt(sharp, 0, 0, Ok(image()), cx.tile, size);
+        let (next, sharpening) = tiles.frame(&cx, &visible);
+        assert!(!sharpening);
+        let clips: Vec<_> = next.iter().filter_map(|d| d.clip).collect();
+        assert_eq!(clips, [Rect::new(0.0, 0.0, 256.0, 256.0), Rect::new(0.0, 256.0, 512.0, 512.0)]);
+        assert_eq!(next.iter().filter(|d| d.clip.is_none()).count(), 1);
+    }
+
+    #[test]
+    fn completed_sharp_tiles_replace_a_preview_over_multiple_frames() {
+        let source: Arc<dyn PageSource> = Arc::new(Blank);
+        let size = Size::new(768.0, 512.0);
+        let cx = FrameCx {
+            viewer: 0,
+            source: &source,
+            sizes: &|_| size,
+            level: 0,
+            tile: 256,
+            settled: false,
+            budget: 4 * 1024 * 1024,
+        };
+        let mut tiles = Tiles::new();
+        let preview = TileId { page: 0, level: level_of(PREVIEW_PIXELS / size.width), col: 0, row: 0 };
+        let (w, h, _) = Grid::new(size, preview.level, cx.tile).cell((0, 0));
+        let image = |w, h| Image::new(w, h, vec![0; (w * h * 4) as usize].into());
+        tiles.adopt(preview, 0, 0, Ok(image(w, h)), cx.tile, size);
+        for row in 0..2 {
+            for col in 0..3 {
+                let id = TileId { page: 0, level: 0, col, row };
+                tiles.adopt(id, 0, 0, Ok(image(cx.tile, cx.tile)), cx.tile, size);
+            }
+        }
+        let bounds = Rect::new(0.0, 0.0, size.width, size.height);
+        let visible = [Visible { page: 0, region: bounds, distance: 0.0, near: false }];
+        let (first, sharpening) = tiles.frame(&cx, &visible);
+        assert!(sharpening);
+        assert_eq!(first.iter().filter(|d| d.clip.is_none()).count(), 4);
+        assert_eq!(tiles.stats.standing_in, 2);
+        assert_eq!(tiles.stats.blank, 0);
+
+        let (next, sharpening) = tiles.frame(&cx, &visible);
+        assert!(!sharpening);
+        assert_eq!(next.iter().filter(|d| d.clip.is_none()).count(), 6);
+        assert_eq!(tiles.stats.standing_in, 0);
+    }
+
+    #[test]
     fn a_withdrawn_render_s_late_answer_leaves_the_newer_flight_flying() {
         let source: Arc<dyn PageSource> = Arc::new(Blank);
         let sizes = |_: usize| Size::new(100.0, 100.0);
@@ -749,7 +876,7 @@ mod tests {
         let mut tiles = Tiles::new();
         tiles.start(&cx, id, 0);
         // Scrolled away, then back: the first flight is withdrawn and a second one starts.
-        assert!(tiles.frame(&cx, &[]).is_empty());
+        assert!(tiles.frame(&cx, &[]).0.is_empty());
         assert!(!tiles.busy());
         tiles.start(&cx, id, 0);
         let size = Size::new(100.0, 100.0);

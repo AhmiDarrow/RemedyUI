@@ -14,15 +14,17 @@ use crate::peniko::{BlendMode, Fill};
 use crate::record::RecordedFill;
 use crate::region::Regions;
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::{Debug, Formatter};
-use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::cell::RefCell;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Barrier, Mutex};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::thread::{self, JoinHandle};
 use thread_local::ThreadLocal;
 use vello_common::clip::{ClipContext, ClipShape};
 use vello_common::encode::EncodedPaint;
@@ -43,6 +45,52 @@ type RenderTaskSender = crossbeam_channel::Sender<RenderTask>;
 type RecordedCommandSender = ordered_channel::Sender<RecordedCommandTask>;
 type RecordedCommandReceiver = ordered_channel::Receiver<RecordedCommandTask>;
 
+type WorkerJob = Box<dyn FnOnce(usize) + Send>;
+
+/// Persistent workers for the strip-generation phase. Each worker receives every
+/// phase transition in order, so its local raster storage survives across frames.
+struct RenderWorkers {
+    inboxes: Vec<Sender<WorkerJob>>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl RenderWorkers {
+    fn new(count: usize) -> Self {
+        let mut workers = Self { inboxes: Vec::with_capacity(count), threads: Vec::with_capacity(count) };
+        for id in 0..count {
+            let (send, receive) = mpsc::channel::<WorkerJob>();
+            let worker = thread::Builder::new()
+                .name(format!("remedy-raster-{id}"))
+                .spawn(move || {
+                    while let Ok(job) = receive.recv() {
+                        job(id);
+                    }
+                })
+                .unwrap();
+            workers.inboxes.push(send);
+            workers.threads.push(worker);
+        }
+        workers
+    }
+
+    fn broadcast(&self, job: impl Fn(usize) + Send + Sync + 'static) {
+        let job = Arc::new(job);
+        for worker in &self.inboxes {
+            let job = job.clone();
+            assert!(worker.send(Box::new(move |id| job(id))).is_ok(), "render worker stopped");
+        }
+    }
+}
+
+impl Drop for RenderWorkers {
+    fn drop(&mut self) {
+        self.inboxes.clear();
+        for worker in self.threads.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
 /// A dispatcher for multi-threaded rendering.
 ///
 /// A small note for future contributors: Unfortunately, the logic of this dispatcher as well as
@@ -59,7 +107,7 @@ pub(crate) struct MultiThreadedDispatcher {
     recorder: CommandRecorder<RecordedFill>,
     strip_storage: StripStorage,
     /// The thread pool that is used for dispatching tasks.
-    thread_pool: ThreadPool,
+    thread_pool: RenderWorkers,
     allocation_group: AllocationGroup,
     /// The cost of the current batch.
     batch_cost: f32,
@@ -113,18 +161,16 @@ pub(crate) struct MultiThreadedDispatcher {
 
 impl MultiThreadedDispatcher {
     pub(crate) fn new(width: u16, height: u16, num_threads: u16, level: Level) -> Self {
-        let thread_pool = ThreadPoolBuilder::new().num_threads(num_threads as usize).build().unwrap();
+        let thread_pool = RenderWorkers::new(usize::from(num_threads));
         let alpha_storage = MaybePresent::new(vec![vec![]; usize::from(num_threads)]);
         let workers = Arc::new(ThreadLocal::new());
 
         {
-            let thread_ids = Arc::new(AtomicU8::new(0));
             let workers = workers.clone();
 
             // Create all workers once in `new`, so that later on we can just call`.get().unwrap()`.
-            thread_pool.spawn_broadcast(move |_| {
-                let thread_id = thread_ids.fetch_add(1, Ordering::SeqCst);
-                let worker = Worker::new(width, height, thread_id, level);
+            thread_pool.broadcast(move |id| {
+                let worker = Worker::new(width, height, id as u8, level);
 
                 let _ = workers.get_or(|| RefCell::new(worker));
             });
@@ -194,7 +240,7 @@ impl MultiThreadedDispatcher {
         self.recorded_command_receiver = Some(recorded_command_receiver);
 
         // Spawn the loop for the worker threads.
-        self.thread_pool.spawn_broadcast(move |_| {
+        self.thread_pool.broadcast(move |_| {
             let render_task_receiver = render_task_receiver.clone();
             let mut recorded_command_sender = recorded_command_sender.clone();
             let worker = workers.get().unwrap();
@@ -398,28 +444,26 @@ impl MultiThreadedDispatcher {
             let mut regions =
                 Regions::new(&mut target, params.scene_size, params.target_offset, bucketer.rows().len());
             let fines = ThreadLocal::new();
-            self.thread_pool.install(|| {
-                regions.update_par(|region| {
-                    let mut fine = fines
-                        .get_or(|| {
-                            RefCell::new((
-                                Fine::<S, F>::new(simd, bucketer.width()),
-                                DepthBuffer::new(bucketer.width()),
-                            ))
-                        })
-                        .borrow_mut();
-                    let (fine, depth) = &mut *fine;
+            regions.update_par(usize::from(self.num_threads), |region| {
+                let mut fine = fines
+                    .get_or(|| {
+                        RefCell::new((
+                            Fine::<S, F>::new(simd, bucketer.width()),
+                            DepthBuffer::new(bucketer.width()),
+                        ))
+                    })
+                    .borrow_mut();
+                let (fine, depth) = &mut *fine;
 
-                    rasterize_region::<S, F>(
-                        fine,
-                        depth,
-                        region,
-                        &bucketer,
-                        resources,
-                        target_init,
-                        self.recorder.root_is_blend_target,
-                    );
-                });
+                rasterize_region::<S, F>(
+                    fine,
+                    depth,
+                    region,
+                    &bucketer,
+                    resources,
+                    target_init,
+                    self.recorder.root_is_blend_target,
+                );
             });
         }
 
@@ -547,18 +591,18 @@ impl Dispatcher for MultiThreadedDispatcher {
         });
 
         let workers = self.workers.clone();
-        // + 1 since we also wait on the main thread.
-        let barrier = Arc::new(Barrier::new(usize::from(self.num_threads) + 1));
-        let t_barrier = barrier.clone();
+        let (finished, completions) = mpsc::channel();
 
-        self.thread_pool.spawn_broadcast(move |_| {
+        self.thread_pool.broadcast(move |_| {
             let worker = workers.get().unwrap();
             let mut borrowed = worker.borrow_mut();
             borrowed.reset(width, height);
-            t_barrier.wait();
+            let _ = finished.send(());
         });
 
-        barrier.wait();
+        for _ in 0..self.num_threads {
+            completions.recv().expect("render worker stopped during reset");
+        }
     }
 
     fn flush(&mut self) {

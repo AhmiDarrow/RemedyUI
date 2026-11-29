@@ -840,6 +840,7 @@ pub(crate) struct Inner {
     pub(crate) next_observer: u64,
     /// What the last frame did.
     pub(crate) last_stats: crate::view::frame::FrameStats,
+    rendering_stats: Option<crate::view::RenderingStats>,
     /// The frame clock: set by the runner each frame, or wall time since the view was made.
     pub(crate) clock: crate::view::motion::Clock,
     /// Error boundaries ([`crate::view::catch_errors`]) by element, with the failure each holds.
@@ -1092,6 +1093,7 @@ impl Ui {
             dirty_observers: Vec::new(),
             next_observer: 1,
             last_stats: crate::view::frame::FrameStats::default(),
+            rendering_stats: None,
             clock: crate::view::motion::Clock::default(),
             boundaries: HashMap::new(),
             failures: Vec::new(),
@@ -1967,6 +1969,27 @@ impl Ui {
     /// What the last frame did ([`FrameStats`](crate::view::FrameStats)).
     pub fn last_frame_stats(&self) -> crate::view::frame::FrameStats {
         self.0.borrow().last_stats.clone()
+    }
+
+    /// Tile work from the last frame drawn by the window, if a renderer has reported it.
+    pub fn last_rendering_stats(&self) -> Option<crate::view::RenderingStats> {
+        self.0.borrow().rendering_stats
+    }
+
+    /// Records tile work after a renderer draws a window frame.
+    pub fn record_rendering_stats(
+        &self,
+        rastered_tiles: usize,
+        reused_tiles: usize,
+        pending_tiles: usize,
+        raster_time: std::time::Duration,
+    ) {
+        self.0.borrow_mut().rendering_stats = Some(crate::view::RenderingStats {
+            rastered_tiles,
+            reused_tiles,
+            pending_tiles,
+            raster_time: if rastered_tiles == 0 { std::time::Duration::ZERO } else { raster_time },
+        });
     }
 
     /// The element owning the binding or painter `node` (a key of the reactive graph), if it
@@ -3419,8 +3442,8 @@ impl El {
     }
 
     /// With `on`, the element's box is a window onto what is under the app's window: it is
-    /// cleared to transparent (inside its corners) where its own painting would go, and
-    /// what is drawn after it (its children, siblings over it) draws over. A page's own
+    /// cleared to transparent inside its corners and its background is skipped. Its
+    /// border, custom drawing, children and later siblings can draw over it. A page's own
     /// `<video>` placed under the canvas shows there, decoded and composited by the
     /// browser as on any page, with nothing redrawn per frame. Holes clear the window's
     /// picture only outside group opacity and filters around the element.

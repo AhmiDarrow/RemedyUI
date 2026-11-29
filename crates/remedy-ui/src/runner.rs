@@ -2251,6 +2251,12 @@ enum Present {
     Gpu(Box<remedy_ui_engine::render_gpu::GpuSurface>),
 }
 
+#[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+#[path = "runner/web_worker.rs"]
+mod web_worker;
+#[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+use web_worker::WorkerPresent;
+
 struct Win {
     host: WindowId,
     ui: Ui,
@@ -2258,6 +2264,8 @@ struct Win {
     size: (u32, u32, f32),
     spec: WindowSpec,
     present: Option<Present>,
+    #[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+    worker: WorkerPresent,
     /// The CPU renderer has been too slow for this window: use the GPU from now on.
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     wants_gpu: bool,
@@ -2512,9 +2520,11 @@ pub struct Runner {
     #[cfg(feature = "gpu")]
     gpu_waiting: bool,
     #[cfg(all(feature = "gpu", windows))]
-    gpu_startup: Option<std::sync::mpsc::Receiver<
-        Result<remedy_ui_engine::render_gpu::GpuCompositor, remedy_ui_engine::render_gpu::GpuError>,
-    >>,
+    gpu_startup: Option<
+        std::sync::mpsc::Receiver<
+            Result<remedy_ui_engine::render_gpu::GpuCompositor, remedy_ui_engine::render_gpu::GpuError>,
+        >,
+    >,
 }
 
 impl std::fmt::Debug for Runner {
@@ -2805,6 +2815,8 @@ impl Runner {
                         size: (1, 1, 1.0),
                         spec,
                         present: None,
+                        #[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+                        worker: WorkerPresent::new(self.config.renderer),
                         wants_gpu: false,
                         awaiting_gpu: false,
                         cost: FrameCost::default(),
@@ -3517,6 +3529,12 @@ impl Runner {
             }
         }
         let Some(w) = self.wins.get_mut(&key) else { return };
+        #[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+        if w.worker.before_frame(w.host, &w.ui, w.comp.as_mut(), host, key, &self.app) {
+            // The compositor's tile deltas must be sent in order. An acknowledgement
+            // will wake us again, without planning a frame the worker cannot accept.
+            return;
+        }
         w.last_frame = Some(now);
         let _frame = remedy_ui_core::phase!("frame", ui = w.ui.id()).entered();
         let (pw, ph, s) = (w.size.0, w.size.1, w.scale());
@@ -3564,6 +3582,7 @@ impl Runner {
             comp.invalidate_tiles();
         }
         let plan = comp.frame(at);
+        let reused_tiles = comp.last_reused_tiles();
         if !on_gpu {
             let picture = (!snaps.is_empty()).then(|| {
                 let background = if w.spec.options.transparent {
@@ -3594,6 +3613,28 @@ impl Runner {
         let background =
             if w.spec.options.transparent { Color::TRANSPARENT } else { w.spec.background.unwrap_or(bg) };
         let changed = !plan.damage.is_empty() || !plan.raster.is_empty() || !plan.released.is_empty();
+        #[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+        if w.worker.is_ready() {
+            let (animating, wake_in) = (plan.animating, plan.wake_in);
+            if changed {
+                if let Err(error) = w.worker.submit(plan, pw, ph, background) {
+                    note_graphics_problem(&error);
+                    w.worker.fall_back(w.host, host, key, &self.app);
+                    comp.invalidate_tiles();
+                    w.present = None;
+                    host.request_frame(w.host);
+                }
+            } else if animating {
+                host.request_frame(w.host);
+            } else if let Some(wait) = wake_in
+                && w.wake.is_none()
+            {
+                let timer = host.set_timer(now + wait);
+                w.wake = Some(timer);
+                self.frame_timers.insert(timer, key);
+            }
+            return;
+        }
         if w.present.is_none() {
             #[cfg(feature = "gpu")]
             let gpu_wanted = match renderer {
@@ -3604,7 +3645,16 @@ impl Runner {
                 RendererChoice::Cpu => false,
             };
             #[cfg(feature = "gpu")]
-            if gpu_wanted {
+            if gpu_wanted && {
+                #[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+                {
+                    !w.worker.selected
+                }
+                #[cfg(not(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown")))]
+                {
+                    true
+                }
+            } {
                 if let Some(gpu) = gpu_device(
                     &mut self.gpu,
                     &mut self.gpu_waiting,
@@ -3662,13 +3712,19 @@ impl Runner {
             match w.present.as_mut() {
                 Some(Present::Cpu(cpu)) => {
                     let started = remedy_ui_core::time::Instant::now();
-                    if changed && let Ok((frame, damage)) = cpu.present_frame_with_damage(&plan, pw, ph, background) {
-                        let pixels = Pixels { width: pw, height: ph, data: &frame.pixels };
-                        let present = remedy_ui_core::phase!("present").entered();
-                        let _ = host.present_pixels(w.host, pixels, damage);
-                        drop(present);
+                    if changed
+                        && let Ok((frame, damage)) = cpu.present_frame_with_damage(&plan, pw, ph, background)
+                    {
+                        // A tile-cache update can leave the retained frame unchanged. Bridges
+                        // may interpret an empty rectangle list as a request to copy every pixel.
+                        if !damage.is_empty() {
+                            let pixels = Pixels { width: pw, height: ph, data: &frame.pixels };
+                            let _present = remedy_ui_core::phase!("present").entered();
+                            let _ = host.present_pixels(w.host, pixels, damage);
+                        }
                         // What rastering cost here sizes the next zoom's per-frame budget.
                         let (px, took) = cpu.last_raster();
+                        w.ui.record_rendering_stats(plan.raster.len(), reused_tiles, plan.pending, took);
                         if let Some(c) = w.comp.as_mut() {
                             c.record_raster(px, took);
                         }
@@ -3678,6 +3734,24 @@ impl Runner {
                     if changed
                         && matches!(self.config.renderer, RendererChoice::Auto | RendererChoice::CpuFirst)
                         && !w.wants_gpu
+                        && {
+                            #[cfg(all(
+                                feature = "webgl-worker",
+                                target_arch = "wasm32",
+                                target_os = "unknown"
+                            ))]
+                            {
+                                !w.worker.selected
+                            }
+                            #[cfg(not(all(
+                                feature = "webgl-worker",
+                                target_arch = "wasm32",
+                                target_os = "unknown"
+                            )))]
+                            {
+                                true
+                            }
+                        }
                         && w.cost.record(started.elapsed(), GPU_PROMOTE_FRAME_COST)
                     {
                         w.wants_gpu = true;
@@ -3725,7 +3799,13 @@ impl Runner {
                             return;
                         }
                         let started = remedy_ui_core::time::Instant::now();
-                        match gpu.present_to_surface(&plan, surface, background) {
+                        let result = gpu.present_to_surface(&plan, surface, background);
+                        if result.is_ok()
+                            && let Some(took) = gpu.last_raster_time()
+                        {
+                            w.ui.record_rendering_stats(plan.raster.len(), reused_tiles, plan.pending, took);
+                        }
+                        match result {
                             Ok(remedy_ui_engine::render_gpu::Presented::Retry) => again = true,
                             Ok(_) => {
                                 // The GPU's whole present time (recording, submitting, waiting
@@ -3827,9 +3907,11 @@ fn action(a: remedy_ui_core::host::accesskit::Action) -> Option<remedy_ui_engine
 fn gpu_device<'a>(
     slot: &'a mut Option<Option<remedy_ui_engine::render_gpu::GpuCompositor>>,
     waiting: &mut bool,
-    #[cfg(windows)] startup: &mut Option<std::sync::mpsc::Receiver<
-        Result<remedy_ui_engine::render_gpu::GpuCompositor, remedy_ui_engine::render_gpu::GpuError>,
-    >>,
+    #[cfg(windows)] startup: &mut Option<
+        std::sync::mpsc::Receiver<
+            Result<remedy_ui_engine::render_gpu::GpuCompositor, remedy_ui_engine::render_gpu::GpuError>,
+        >,
+    >,
     #[cfg(windows)] first_frame: (&remedy_ui_engine::compositor::FramePlan, (u32, u32), Color),
     host: &mut dyn Host,
     window: WindowId,
@@ -3872,23 +3954,24 @@ fn gpu_device<'a>(
                 let wake = host.waker();
                 let (plan, size, background) = first_frame;
                 let plan = plan.clone();
-                let started = std::thread::Builder::new().name("remedy-gpu-startup".into()).spawn(move || {
-                    use remedy_ui_engine::render_gpu::{GpuCompositor, GpuContext, GpuRenderer};
-                    let result = remedy_ui_core::phase!("gpu_startup").in_scope(|| {
-                        let ladder = window_ladder();
-                        let ctx = GpuContext::shared(&ladder)?;
-                        let mut gpu = GpuCompositor::new(GpuRenderer::new(ctx, None), ladder);
-                        // The native Vulkan swapchain requires queue access on the presenting
-                        // thread. DX12 supports startup submissions from this worker.
-                        if gpu.adapter().api == "Dx12" {
-                            remedy_ui_core::phase!("gpu_warm_frame")
-                                .in_scope(|| gpu.warm_frame(&plan, size, background))?;
-                        }
-                        Ok(gpu)
+                let started =
+                    std::thread::Builder::new().name("remedy-gpu-startup".into()).spawn(move || {
+                        use remedy_ui_engine::render_gpu::{GpuCompositor, GpuContext, GpuRenderer};
+                        let result = remedy_ui_core::phase!("gpu_startup").in_scope(|| {
+                            let ladder = window_ladder();
+                            let ctx = GpuContext::shared(&ladder)?;
+                            let mut gpu = GpuCompositor::new(GpuRenderer::new(ctx, None), ladder);
+                            // The native Vulkan swapchain requires queue access on the presenting
+                            // thread. DX12 supports startup submissions from this worker.
+                            if gpu.adapter().api == "Dx12" {
+                                remedy_ui_core::phase!("gpu_warm_frame")
+                                    .in_scope(|| gpu.warm_frame(&plan, size, background))?;
+                            }
+                            Ok(gpu)
+                        });
+                        let _ = send.send(result);
+                        wake();
                     });
-                    let _ = send.send(result);
-                    wake();
-                });
                 if started.is_ok() {
                     *startup = Some(receive);
                     *waiting = true;
