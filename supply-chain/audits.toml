@@ -1,6 +1,12 @@
 
 # cargo-vet audits file
 
+[[audits.crossbeam-channel]]
+who = "Tianyu (Sky) Lu <tianyu@lu.fm>"
+criteria = "safe-to-deploy"
+version = "0.5.4"
+aggregated-from = "https://raw.githubusercontent.com/lutianyu2001/remote-sync-explorer/b32e83c95c8790de5bf50372406fba0e21d9577a/supply-chain/audits.toml"
+
 [[audits.crossbeam-deque]]
 who = "OpenAI Codex (RemedyUI review)"
 criteria = "safe-to-deploy"
