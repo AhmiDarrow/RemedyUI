@@ -162,15 +162,18 @@ pub(super) fn process_threads() -> Vec<(String, String)> {
     out
 }
 struct WindowsHost {
+    hls_codec: super::NativeHlsCodec,
     /// The last HLS stream's decoders, for the next.
     spare: crate::hls::Spare,
 }
 
-pub(super) fn host() -> Result<Arc<dyn MediaHost>, MediaError> {
-    // Starting it once proves Media Foundation is there (it is absent on "N" editions
-    // without the Media Feature Pack).
-    drop(Mf::start()?);
-    Ok(Arc::new(WindowsHost { spare: crate::hls::Spare::default() }))
+pub(super) fn host(hls_codec: super::NativeHlsCodec) -> Result<Arc<dyn MediaHost>, MediaError> {
+    // Detect a missing Media Feature Pack at construction for the default host. Portable
+    // HLS uses WinHTTP and WASAPI and can open without initializing Media Foundation.
+    if matches!(hls_codec, super::NativeHlsCodec::Platform) {
+        drop(Mf::start()?);
+    }
+    Ok(Arc::new(WindowsHost { hls_codec, spare: crate::hls::Spare::default() }))
 }
 
 impl MediaHost for WindowsHost {
@@ -182,9 +185,12 @@ impl MediaHost for WindowsHost {
         // Media Foundation's source reader refuses playlists: the crate's own reader takes HLS
         // apart and Media Foundation's transforms decode its streams.
         if crate::hls::is_hls(source) {
-            return crate::hls::open(&source.to_url(), Box::new(hls::HttpFetch::new()?), &self.spare, || {
-                Ok(Box::new(hls::MftElementary::new()?))
-            });
+            return self.hls_codec.open(
+                &source.to_url(),
+                Box::new(hls::HttpFetch::new()?),
+                &self.spare,
+                || Ok(Box::new(hls::MftElementary::new()?)),
+            );
         }
         Ok(Box::new(MfDecoder::open(source)?))
     }

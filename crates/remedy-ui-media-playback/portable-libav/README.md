@@ -2,8 +2,8 @@
 
 This directory builds a decoder library for H.264, AAC, and MP3 from FFmpeg
 9.1. The same C calls work from a native program and an Emscripten worker. The
-shim is a foundation for a Rust playback adapter. It does not change the
-default playback backends.
+shim can be used by the Rust player via the opt-in `portable-libav` feature.
+The default playback backends remain available.
 
 ## Build
 
@@ -13,11 +13,17 @@ signature before extracting it. The SHA-256 of the verified xz archive is
 `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`.
 
 Run from this directory with a POSIX shell and GNU make. Native mode needs the
-target's C compiler. Use MinGW-w64 under an MSYS shell for a Windows DLL. Wasm
-mode needs Emscripten 4.0.21 on the shell's path.
+target's C compiler. For a Windows DLL, use MinGW-w64 and MSYS2 GNU make in
+an MSYS2 shell. Android mode needs `ANDROID_NDK_HOME` set to the NDK.
+Use `TARGET` to select `aarch64-linux-android` (default),
+`armv7-linux-androideabi`, or `x86_64-linux-android`. Set `ANDROID_API`
+to the app's minimum Android API level if it differs from 26. Build one
+`libremedy_avcodec.so` per ABI you package. Wasm mode needs Emscripten
+4.0.21 on the shell's path.
 
 ```sh
 sh build.sh native /path/to/ffmpeg-9.1 /path/to/native-out
+sh build.sh android /path/to/ffmpeg-9.1 /path/to/arm64-v8a-out
 sh build.sh wasm /path/to/ffmpeg-9.1 /path/to/wasm-out
 python3 smoke.py --native /path/to/native-out/libremedy_avcodec.so
 python3 smoke.py --packets /path/to/packets.json
@@ -47,7 +53,34 @@ exposes tightly packed 8-bit I420 or NV12 planes, or interleaved float32 audio,
 through copying functions. A new receive or flush invalidates the previous
 frame. The caller owns the buffer and can transfer it when copying finishes.
 
-This first ABI bounds packet size, output dimensions, and audio sample counts.
-Other pixel or audio layouts return `RU_AV_UNSUPPORTED`. The eventual adapter
-still needs source I/O, worker lifecycle and backpressure, and audio
-scheduling. Keep the platform's audio device as the playback clock.
+This ABI bounds packet size, output dimensions, and audio sample counts.
+Other pixel or audio layouts return `RU_AV_UNSUPPORTED`.
+
+## Native player
+
+Enable `remedy-ui/portable-libav` and pass a host from
+`remedy_ui::playback::portable_native_host` to `Player::open` or `Player::empty`.
+The constructor accepts the absolute path to a trusted library built from
+the matching shim. Loading a native library runs code, so the application
+must control which library it installs and loads.
+
+The selected host uses the bundled decoders for HLS, the same Rust HLS
+reader as the default host, and the platform's HTTP transport and audio
+output. The decoder reports the first decoded PCM format before the player
+opens its audio device. Other media continue through the platform host.
+
+```sh
+REMEDY_TEST_PORTABLE_LIBAV=/path/to/native-out/libremedy_avcodec.so \
+  cargo test -p remedy-ui-media-playback --features portable-libav --test hls \
+    portable_host_decodes_hls_and_restarts_after_seek -- --ignored
+```
+
+On a connected Android device or emulator, set `TARGET` to match the device
+ABI and run the HTTPS HLS check from this directory. The check verifies H.264
+I420 output, AAC and MP3 PCM output, and playback through the Rust player
+before and after seeking.
+
+```sh
+TARGET=x86_64-linux-android REMEDY_TEST_PORTABLE_LIBAV=/path/to/libremedy_avcodec.so \
+  bash ../tools/android-hls-check.sh
+```
