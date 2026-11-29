@@ -21,6 +21,12 @@ Covered by `shadows_thrown_off_the_top_or_left_edge_are_not_drawn` in
 `shadows_thrown_off_the_top_or_left_edge_are_not_drawn_on_both_renderers` in
 `crates/remedy-ui-render-gpu/tests/filters.rs`.
 
+## Raster worker scheduling
+
+The multi-threaded dispatcher uses persistent standard-library threads for strip generation
+and scoped threads for disjoint regions of the destination pixmap. This keeps the existing
+ordered command transport and removes the Rayon and Crossbeam work-stealing dependencies.
+
 ## The test font
 
 The published crate's `glyph_atlas_resources_are_lazy` test (`src/render.rs`) includes a font
