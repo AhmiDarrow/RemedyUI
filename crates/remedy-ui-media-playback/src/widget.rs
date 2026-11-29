@@ -99,7 +99,7 @@ fn toggle_theater(p: &Player) {
 #[non_exhaustive]
 pub struct PlayerParts {
     /// The subtitle font families and size in logical pixels, read reactively.
-    pub caption_style: Option<std::rc::Rc<dyn Fn() -> (Vec<String>, f32)>>,
+    pub caption_style: Option<std::rc::Rc<dyn Fn() -> CaptionStyle>>,
     /// The app's own controls (a picture-in-picture button), in order, in the bar after
     /// captions and before theater mode, cast and full screen: where Portal's PiP is. Not in
     /// the compact layout.
@@ -120,6 +120,9 @@ pub struct PlayerParts {
     /// [`NextUpPlacement::Below`] by default.
     pub next_up_placement: NextUpPlacement,
 }
+
+/// Caption font families in fallback order and size in logical pixels.
+pub type CaptionStyle = (Vec<String>, f32);
 
 /// Where the [`player_with`] widget's "Up next" card shows outside full screen (where it
 /// always floats at the foot of the picture's end side) and the compact layout (where it is
@@ -148,7 +151,7 @@ fn glyph(ui: &Ui, icons: &Option<PlayerIcons>, icon: Icon, size: f32) -> El {
 
 impl PlayerParts {
     /// Sets the appearance of the subtitles over the video.
-    pub fn caption_style(mut self, value: impl Fn() -> (Vec<String>, f32) + 'static) -> Self {
+    pub fn caption_style(mut self, value: impl Fn() -> CaptionStyle + 'static) -> Self {
         self.caption_style = Some(std::rc::Rc::new(value));
         self
     }
@@ -1789,7 +1792,7 @@ fn next_up_card(ui: &Ui, icons: &Option<PlayerIcons>, player: &Player) -> El {
 }
 
 /// One caption line in its own readable box, as a browser draws a cue's line.
-fn caption_line(ui: &Ui, line: &str, style: Option<&(Vec<String>, f32)>) -> El {
+fn caption_line(ui: &Ui, line: &str, style: Option<&CaptionStyle>) -> El {
     let u = ui.theme().spacing.unit;
     let mut look = remedy_ui_core::style::StylePatch::default().padding(Insets {
         top: u * 0.5,
@@ -1819,7 +1822,7 @@ fn paint_cues(
     cues: &[crate::Cue],
     aspect: Option<f32>,
     lift: f32,
-    caption_style: Option<&(Vec<String>, f32)>,
+    caption_style: Option<&CaptionStyle>,
 ) {
     use crate::cue_layout::vertical_runs;
     let theme = cx.theme;
