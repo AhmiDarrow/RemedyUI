@@ -510,7 +510,6 @@ impl Builder<'_> {
                     .el("md_list")
                     .column()
                     .fill_width()
-                    .gap(self.unit)
                     .semantics(Semantics::new(Role::List));
                 self.add(list.clone());
                 self.stack.push(Open::List(list, start));
@@ -519,6 +518,11 @@ impl Builder<'_> {
                 self.flush();
                 if self.opens_flat(0) {
                     return;
+                }
+                // Tight plain items use the text's line height. Keep block
+                // spacing for lists containing richer or loose items.
+                if let Some(Open::List(list, _)) = self.stack.last() {
+                    let _ = list.clone().gap(self.unit);
                 }
                 let body = self.ui.el("md_item_body").column().grow(1.0).gap(self.unit);
                 self.list_item(body.clone());
