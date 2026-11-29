@@ -231,6 +231,20 @@ fn krect(r: Rect) -> kurbo::Rect {
     kurbo::Rect::new(f64::from(r.min.x), f64::from(r.min.y), f64::from(r.max.x), f64::from(r.max.y))
 }
 
+/// A rectangular clip on a single image can become its fill geometry if the
+/// previous clip had no fractional coverage at the pixel edges.
+fn pixel_aligned_clip(clip: Rect, image: Rect, t: Affine) -> bool {
+    let [a, b, c, d, _, _] = t.0;
+    if b != 0.0 || c != 0.0 || a <= 0.0 || d <= 0.0 || clip.is_empty() {
+        return false;
+    }
+    if image.intersect(clip) != Some(clip) {
+        return false;
+    }
+    let r = kaffine(t).transform_rect_bbox(krect(clip));
+    [r.x0, r.y0, r.x1, r.y1].into_iter().all(|edge| edge.fract() == 0.0)
+}
+
 fn kpoint(p: Point) -> kurbo::Point {
     kurbo::Point::new(f64::from(p.x), f64::from(p.y))
 }
@@ -745,7 +759,7 @@ impl Painter {
         // Backdrop roots: where the innermost open group's content starts, and the transform
         // it starts under.
         let mut roots: Vec<(usize, Affine)> = vec![(0, base)];
-        // Items before this were drawn already (a colour-matrix group, as one picture).
+        // Items before this were drawn together (a clipped image or a colour-matrix group).
         let mut resume = 0usize;
         for (i, item) in items.iter().enumerate() {
             if i < resume {
@@ -753,6 +767,26 @@ impl Painter {
             }
             let t = transforms.last().copied().unwrap_or(base);
             let (cull, left) = areas.last().copied().unwrap_or((area, budget));
+            if layers < self.matrices.limits.group_depth
+                && let [
+                    Item::PushClip { rect: clip, radii: clip_radii },
+                    Item::Image { image, rect, radii, sampling },
+                    Item::PopClip,
+                    ..,
+                ] = items.get(i..).unwrap_or_default()
+                && *clip_radii == CornerRadii::ZERO
+                && *radii == CornerRadii::ZERO
+                && pixel_aligned_clip(*clip, *rect, t)
+            {
+                resume = i + 3;
+                if cull.is_some_and(|area| t.apply_rect(*clip).intersect(area).is_none_or(|r| r.is_empty())) {
+                    continue;
+                }
+                s.set_transform(kaffine(t));
+                s.reset_paint_transform();
+                self.image(s, image, (*rect, *radii), *sampling, t.scale_factor(), *clip);
+                continue;
+            }
             // Culling is conservative: transformed bounds are boxes around the item.
             if let (Some(area), Some(b)) = (cull, item.bounds())
                 && t.apply_rect(b).intersect(area).is_none_or(|r| r.is_empty())
@@ -817,7 +851,7 @@ impl Painter {
                 }
                 Item::Glyphs(run) => self.glyph_run(s, run, t, scale, groups == 0),
                 Item::Image { image, rect, radii, sampling } => {
-                    self.image(s, image, *rect, *radii, *sampling, t.scale_factor())
+                    self.image(s, image, (*rect, *radii), *sampling, t.scale_factor(), *rect)
                 }
                 Item::Video { frame, rect, radii } => self.video(s, frame, *rect, *radii),
                 Item::Texture { texture, rect, radii } => texture_item(s, texture, *rect, *radii),
@@ -974,10 +1008,10 @@ impl Painter {
         &mut self,
         ctx: &mut S,
         image: &Image,
-        rect: Rect,
-        radii: CornerRadii,
+        (rect, radii): (Rect, CornerRadii),
         sampling: Sampling,
         scale: f32,
+        fill: Rect,
     ) {
         // Drawn smoothly at less than half its size: from the mipmap level drawn at more
         // than half its own.
@@ -1024,7 +1058,7 @@ impl Painter {
                 * kurbo::Affine::scale_non_uniform(sx, sy),
         );
         if radii == CornerRadii::ZERO {
-            ctx.fill_rect(&krect(rect));
+            ctx.fill_rect(&krect(fill));
         } else {
             ctx.fill_path(&rounded(rect, radii));
         }

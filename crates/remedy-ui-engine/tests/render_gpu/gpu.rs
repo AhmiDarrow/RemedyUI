@@ -8,7 +8,7 @@ use remedy_ui_core::input::ScrollPhysics;
 use remedy_ui_core::{Color, CornerRadii, Point, Rect, Size, Vec2};
 use remedy_ui_engine::compositor::{Compositor, Layer, LayerId, LayerTree};
 use remedy_ui_engine::paint::{
-    Blend, Brush, DisplayList, GlyphRun, Image, Item, Path, Sampling, Stop, Stroke,
+    Affine, Blend, Brush, DisplayList, GlyphRun, Image, Item, Path, Sampling, Stop, Stroke,
 };
 use remedy_ui_engine::render_cpu::{CpuCompositor, CpuRenderer, Frame};
 use remedy_ui_engine::render_gpu::*;
@@ -584,6 +584,48 @@ fn adjacent_image_tiles_match_a_single_draw_across_tile_edges() {
     };
     assert_eq!(differing(&a, &b, 2), 0, "the tile boundaries preserve sampling and blending");
     assert!(renderer.context().take_errors().is_empty());
+}
+
+#[test]
+fn pixel_aligned_image_clip_matches_a_layer_clip() {
+    let clip = Rect::new(11.0, 9.0, 25.0, 31.0);
+    let image = Item::Image {
+        image: Image::new(
+            2,
+            2,
+            Arc::from([255, 0, 0, 255, 0, 128, 0, 128, 0, 0, 255, 255, 128, 128, 128, 128]),
+        ),
+        rect: Rect::new(1.0, 3.0, 37.0, 40.0),
+        radii: CornerRadii::ZERO,
+        sampling: Sampling::Linear,
+    };
+    let list = |direct| {
+        let mut list = DisplayList::new();
+        list.push_clip(clip, CornerRadii::ZERO);
+        if !direct {
+            list.push(Item::PushTransform(Affine::IDENTITY));
+        }
+        list.push(image.clone());
+        if !direct {
+            list.push(Item::PopTransform);
+        }
+        list.pop_clip();
+        list
+    };
+    let (direct, layer) = (list(true), list(false));
+    let (w, h) = (48, 48);
+    let mut cpu = CpuRenderer::new();
+    let mut gpu = gpu();
+    let (Ok(a), Ok(b)) =
+        (cpu.render(&direct, w, h, 1.0, Color::BLACK), cpu.render(&layer, w, h, 1.0, Color::BLACK))
+    else {
+        unreachable!("both CPU paths render")
+    };
+    assert_eq!(differing(&a, &b, 1), 0);
+    let a = gpu.render(&direct, w, h, 1.0, Color::BLACK);
+    let b = gpu.render(&layer, w, h, 1.0, Color::BLACK);
+    let (Ok(a), Ok(b)) = (a, b) else { unreachable!("both GPU paths render") };
+    assert_eq!(differing(&a, &b, 1), 0);
 }
 
 /// Text turned 90° and 30°: the GPU draws the turned glyphs as the CPU reference does (one
