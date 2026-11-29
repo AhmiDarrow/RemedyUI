@@ -97,7 +97,13 @@ fn see_through_elements_leave_their_background_clear() {
             l.height = Length::Px(40.0);
         })
         .child(child);
-    ui.root().child(panel.clone());
+    let stage = ui
+        .el("stage")
+        .style(Style::new().background(Color::BLACK).radius(12.0))
+        .clip()
+        .isolate_paint()
+        .child(panel.clone());
+    ui.root().child(stage);
 
     let (_, opaque) = draw(&ui);
     assert_eq!(opaque.pixel(30, 20), Some([255, 0, 0, 255]));
