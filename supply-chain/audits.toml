@@ -1,4 +1,8 @@
 
 # cargo-vet audits file
 
-[audits]
+[[audits.ordered-channel]]
+who = "OpenAI Codex (RemedyUI review)"
+criteria = "safe-to-deploy"
+version = "1.2.0"
+notes = "Reviewed the published manifest and src/lib.rs. The crate orders caller-indexed messages using a BinaryHeap and delegates transport to std::sync::mpsc or crossbeam-channel. It contains no unsafe code or build script and does not access files or the network. Callers must bound queued work and supply consecutive indices below usize::MAX. RemedyUI uses renderer-generated batch indices that reset with the dispatcher. The Crossbeam backend is evaluated separately."
