@@ -27,3 +27,11 @@ Run the host ABI and raster checks with the following command.
 ~~~powershell
 cargo test --locked --manifest-path ports/remedyos-shell/Cargo.toml
 ~~~
+
+## Pooled text, edit geometry and wrapping
+
+Version 2 uses the same handle and bar dimensions. Set the bar version to RUI_SHELL_VERSION_V2, supply one RuiShellItemV2 per control and call rui_shell_render_v2. The renderer validates and owns the UTF-8 pool for that call. text_offset and text_len are byte ranges. Both the pool and the sum of referenced lengths may contain up to 65,536 bytes per snapshot. Invalid ranges, malformed UTF-8, and over-budget requests return 0 with the destination intact. No terminators are required.
+
+RUI_SHELL_COLOR selects the record’s foreground color. RUI_SHELL_EDIT enables selection on a single-line filter or label. Set anchor and focus to UTF-8 byte boundaries in that item’s text. Selection uses selection_bg and selection_fg. RUI_SHELL_CARET draws the focus in caret_color. Complex graphemes snap to their first shaping stop. For edits, a nonnegative scroll_x specifies a horizontal pixel offset. Set it to -1 to reveal the focus automatically. A transcript label can request RUI_SHELL_WRAP for a top-aligned width-constrained layout with explicit breaks and soft wrapping.
+
+Call rui_shell_stops_v2 with the same edit record and pool to obtain its painted caret positions, including the terminal position. The result is the required count, or -1 on invalid input. Query with zero capacity or provide a sufficiently large array. A short array is left untouched. Each 16-byte stop contains its logical byte offset and panel-local x, y and height. Stops are sorted by byte. Right-to-left runs can reverse their order on the screen. Positions outside the field are retained so the host can distinguish scrolling from text length. Associate the returned map with the frame sequence before using it for pointer input.
