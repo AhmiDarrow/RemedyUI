@@ -29,9 +29,13 @@
 //! assert_eq!(seen[1].causes[0].signal_name.as_deref(), Some("message.edited"));
 //! ```
 
-use std::borrow::Cow;
-use std::panic::Location;
-use std::rc::Rc;
+use alloc::borrow::Cow;
+use alloc::borrow::ToOwned;
+use alloc::format;
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::panic::Location;
 
 use crate::reactive::runtime::with_rt;
 
@@ -40,8 +44,8 @@ use crate::reactive::runtime::with_rt;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeKey(pub u64);
 
-impl std::fmt::Display for NodeKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for NodeKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "#{}", self.0)
     }
 }
@@ -135,15 +139,15 @@ impl Cause {
     }
 }
 
-impl std::fmt::Display for Cause {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for Cause {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "`{}` changed", self.signal_label())?;
         if let Some(at) = self.written_at {
             write!(f, " (set at {}:{})", at.file(), at.line())?;
         }
         if !self.via.is_empty() {
             let via: Vec<String> = self.via.iter().map(ToString::to_string).collect();
-            write!(f, " through {}", via.join(" → "))?;
+            write!(f, " through {}", via.join(" â†’ "))?;
         }
         Ok(())
     }
@@ -169,7 +173,7 @@ pub struct Update {
 }
 
 impl Update {
-    /// Why it ran, in a sentence fragment: "`message.edited` changed (set at …)", or "first
+    /// Why it ran, in a sentence fragment: "`message.edited` changed (set at â€¦)", or "first
     /// run".
     pub fn because(&self) -> String {
         if self.causes.is_empty() {
@@ -229,7 +233,7 @@ pub fn node(key: NodeKey) -> Option<NodeInfo> {
     with_rt(|rt| rt.node_info(key)).ok().flatten()
 }
 
-/// Everything downstream of `key` (what reads it, what reads those, …), nearest first, each
+/// Everything downstream of `key` (what reads it, what reads those, â€¦), nearest first, each
 /// once.
 pub fn dependents(key: NodeKey) -> Vec<NodeKey> {
     with_rt(|rt| rt.dependents(key)).unwrap_or_default()
