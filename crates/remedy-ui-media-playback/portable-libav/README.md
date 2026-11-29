@@ -1,9 +1,10 @@
 # Portable elementary decoders
 
 This directory builds a decoder library for H.264, AAC, and MP3 from FFmpeg
-9.1. The same C calls work from a native program and an Emscripten worker. The
-shim can be used by the Rust player via the opt-in `portable-libav` feature.
-The default playback backends remain available.
+9.1. The same C calls work from a native program and an Emscripten worker.
+Enable the opt-in `portable-libav` to use the shim in the Rust
+player through a native library or a browser worker. The default playback
+backends remain available.
 
 ## Build
 
@@ -28,6 +29,7 @@ sh build.sh wasm /path/to/ffmpeg-9.1 /path/to/wasm-out
 python3 smoke.py --native /path/to/native-out/libremedy_avcodec.so
 python3 smoke.py --packets /path/to/packets.json
 node smoke-wasm.mjs /path/to/wasm-out/remedy_avcodec.mjs /path/to/packets.json
+node smoke-worker.mjs /path/to/wasm-out/remedy-portable-codec-worker.mjs /path/to/packets.json
 ```
 
 The smoke test needs FFprobe to enumerate access units from the repository's
@@ -37,6 +39,25 @@ launch a process. Native mode produces a platform shared library. Wasm mode
 produces an ES module factory plus its SIMD-enabled `.wasm` file, which belong
 together in the worker's assets. It uses a single Wasm thread and has no
 shared-memory requirement.
+
+## Browser playback
+
+Enable the playback crate's `portable-libav` feature and select
+`WebBackend::Portable` in the Rust player's options. For a manual web package,
+serve all three generated worker assets from the same directory and origin.
+Set the worker URL before the app initializes:
+
+```js
+globalThis.__remedyPortableCodecWorker =
+    new URL('./remedy-portable-codec-worker.mjs', import.meta.url).href;
+```
+
+The portable browser backend accepts HLS URLs. It uses the Rust HLS reader to
+fetch and demux streams, decodes in its own worker, and sends decoded pictures
+and PCM to the Rust player. WebAudio provides sound output. The decoder works
+on plain HTTP and uses the browser's Wasm SIMD support. The player uses the
+audio output as its playback clock. It waits for the decoded audio format
+before opening the audio sink and reports later format changes as errors.
 
 ## Adapter contract
 

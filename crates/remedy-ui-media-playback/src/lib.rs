@@ -165,6 +165,9 @@ pub enum WebBackend {
     /// The browser's WebCodecs decoders, with sound through WebAudio and the crate's own
     /// MP4 and HLS readers: every picture passes through the player.
     WebCodecs,
+    /// The packaged libavcodec worker decodes H.264/AAC/MP3 HLS on the web.
+    #[cfg(feature = "portable-libav")]
+    Portable,
     /// A hidden `<video>` element plays: HLS remuxed here from MPEG-TS to fragmented MP4 and
     /// fed to a Media Source Extensions `SourceBuffer`, any other source given to the element
     /// as it is. Its sound and clock are the element's; each frame it shows is drawn into the

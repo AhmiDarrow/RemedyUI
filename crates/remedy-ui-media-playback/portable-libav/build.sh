@@ -80,6 +80,7 @@ elif [ "$mode" = wasm ]; then
         -sALLOW_MEMORY_GROWTH=1 -sWASM_BIGINT=1 -sEXPORTED_FUNCTIONS="$exports" \
         '-sEXPORTED_RUNTIME_METHODS=["HEAPU8","HEAPF32"]' \
         -o "$output_dir/remedy_avcodec.mjs"
+    cp "$shim_dir/worker.mjs" "$output_dir/remedy-portable-codec-worker.mjs"
 else
     set --
     case "$(uname -s)" in
