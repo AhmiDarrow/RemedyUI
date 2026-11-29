@@ -25,6 +25,7 @@ render-gpu-windows-vulkan = ["dep:ash", "wgpu/vulkan"]
 script = ["dep:remedy-ui-core", "dep:serde_json"]
 script-lua = ["dep:remedy-lua", "dep:remedy-ui-core", "dep:serde_json", "script"]
 script-wasm = ["dep:remedy-ui-core", "dep:serde_json", "dep:wasmi", "script"]
+web-worker-transport = ["compositor", "dep:serde", "dep:serde_json", "serde_json/float_roundtrip", "remedy-ui-core/geometry-serde"]
 view = ["compositor", "dep:fluent-bundle", "dep:fluent-syntax", "dep:intl-memoizer", "dep:intl_pluralrules", "dep:remedy-ui-core", "dep:remedy-ui-text", "dep:stacker", "dep:unic-langid", "paint", "render-cpu"]
 
 [dependencies]
@@ -35,6 +36,7 @@ intl_pluralrules = { version = "=7.0.2", optional = true }
 remedy-lua = { version = "=0.1.2", optional = true }
 remedy-ui-core = { path = "../remedy-ui-core", version = "1.2.0", optional = true }
 remedy-ui-text = { path = "../remedy-ui-text", version = "1.2.0", optional = true }
+serde = { version = "=1.0.229", features = ["derive"], optional = true }
 serde_json = { version = "=1.0.154", optional = true }
 stacker = { version = "=0.1.25", optional = true }
 unic-langid = { version = "=0.9.6", features = ["likelysubtags"], optional = true }
