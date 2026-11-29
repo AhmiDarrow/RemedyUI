@@ -44,7 +44,7 @@ RemedyOS draws its desktop in the kernel today (`kern_surface.c`, `kern_draw.c`,
 
 - **Surfaces.** A RemedyUI window on RemedyOS is a RemedyOS surface. The CPU renderer draws into a shared buffer and sends damage over the surface wire. The kernel compositor (the desk and Habitat) composites it with its other windows. When RemedyOS gets a native GPU path, `SurfaceHost` adds a GPU queue and the GPU renderer is used. No app code changes.
 - **Input** arrives as RemedyOS input records (pointer, key, text input), translated into the engine's events. Shortcuts use the same `Primary` = Ctrl rule.
-- **Theme.** `THEME.wire` maps to RemedyUI tokens, so RemedyOS's own theme and a user's edits to it apply to every RemedyUI app on the desktop. This is the code-fluid tenet across the whole OS.
+- **Theme.** `THEME.wire` maps to RemedyUI tokens, so RemedyOS's own theme and a user's edits to it apply to every RemedyUI app on the desktop. Apps can apply the current palette with `remedy_ui_widgets::themes::from_remedyos_wire(frame, &base)`. The native bridge still needs to deliver the frame to the app.
 - **Services.** Notifications, the dock badge, file dialogs (the native Files app), capture protection, memory pressure and power come from kernel wires. Each is translated in the bridge; none is a Linux or Windows concept.
 - **Semantics.** The accessibility tree goes to RemedyOS over a semantics wire, which also serves the mind (see [11](11-accessibility-and-automation.md)). This gives RemedyOS the accessibility tree its kernel-drawn UI does not have today.
 
