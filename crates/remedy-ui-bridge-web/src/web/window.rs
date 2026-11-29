@@ -61,6 +61,7 @@ pub(crate) struct Win {
     gpu: HtmlCanvasElement,
     gpu_transferred: Cell<bool>,
     ctx2d: RefCell<Option<web_sys::CanvasRenderingContext2d>>,
+    straight_pixels: RefCell<Vec<u8>>,
     pub(crate) canvas_id: u32,
     pub(crate) text: text::TextInput,
     pub(crate) aria: aria::Mirror,
@@ -269,6 +270,7 @@ impl Win {
                 gpu,
                 gpu_transferred: Cell::new(false),
                 ctx2d: RefCell::new(None),
+                straight_pixels: RefCell::new(Vec::new()),
                 canvas_id,
                 text,
                 aria,
@@ -479,8 +481,9 @@ impl Win {
 
     fn put(&self, pixels: Pixels<'_>, damage: &[remedy_ui_core::Rect]) -> Result<(), Unsupported> {
         let ctx = self.context()?;
+        let mut straight = self.straight_pixels.borrow_mut();
         for rect in convert::damage_rects(damage, pixels.width, pixels.height) {
-            let straight = convert::straight_rgba(pixels.data, pixels.width, rect);
+            convert::straight_rgba_into(pixels.data, pixels.width, rect, &mut straight);
             let (x, y, w, h) = rect;
             let image = web_sys::ImageData::new_with_u8_clamped_array_and_sh(Clamped(&straight), w, h)
                 .map_err(|e| Unsupported::new("CPU presents", format!("{e:?}")))?;
