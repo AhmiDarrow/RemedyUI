@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use remedy_ui_core::reactive::{Cancel, Resource, Signal, run_posted, untrack};
 use remedy_ui_platform::services_net::{Http, Multipart, NetError, Request};
-use wasm_bindgen::JsValue;
+use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
 
@@ -48,6 +48,36 @@ fn now() -> f64 {
 struct Item {
     id: u32,
     name: String,
+}
+
+#[wasm_bindgen(inline_js = r#"
+export function watchKeepaliveFetch() {
+    const original = window.fetch;
+    const calls = [];
+    window.fetch = (url, request) => {
+        calls.push([url, request.method, request.keepalive, Array.from(request.body ?? [])]);
+        return Promise.resolve(new Response(null, { status: 204 }));
+    };
+    return () => {
+        window.fetch = original;
+        return JSON.stringify(calls);
+    };
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(js_name = watchKeepaliveFetch)]
+    fn watch_keepalive_fetch() -> js_sys::Function;
+}
+
+#[wasm_bindgen_test]
+fn keepalive_starts_fetch_before_send_returns() {
+    let finish = watch_keepalive_fetch();
+    let request = Request::post("last-save").body(vec![0, 127, 255], "application/octet-stream").keepalive();
+    Http::new("http://127.0.0.1:1").send(request, &Cancel::new(), |_| {});
+
+    // Read back immediately. A closing tab may have no chance to poll another task.
+    let calls = finish.call0(&JsValue::UNDEFINED).unwrap().as_string().unwrap();
+    assert_eq!(calls, r#"[["http://127.0.0.1:1/last-save","POST",true,[0,127,255]]]"#);
 }
 
 #[wasm_bindgen_test]
