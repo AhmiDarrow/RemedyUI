@@ -13,8 +13,8 @@ signature before extracting it. The SHA-256 of the verified xz archive is
 `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`.
 
 Run from this directory with a POSIX shell and GNU make. Native mode needs the
-target's C compiler. Use MinGW-w64 under an MSYS shell for a Windows DLL. Wasm
-mode needs Emscripten 4.0.21 on the shell's path.
+target's C compiler. For a Windows DLL, use MinGW-w64 and MSYS2 GNU make in
+an MSYS2 shell. Wasm mode needs Emscripten 4.0.21 on the shell's path.
 
 ```sh
 sh build.sh native /path/to/ffmpeg-9.1 /path/to/native-out
