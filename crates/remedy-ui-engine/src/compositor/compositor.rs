@@ -157,6 +157,14 @@ impl CompositeOp {
 /// rectangle starting elsewhere would come out a level or two different.
 const GLASS_GRID: f32 = 64.0;
 
+fn clipped_damage(rects: impl Iterator<Item = Rect>, viewport: Rect) -> Vec<Rect> {
+    let mut out = Damage::new();
+    for r in rects.filter_map(|r| r.intersect(viewport)) {
+        out.add(r);
+    }
+    out.into_rects()
+}
+
 impl FramePlan {
     /// The rectangles a renderer that keeps the last frame draws again, in whole device pixels
     /// of a `width` × `height` frame: the damage with a pixel more around each rectangle (a
@@ -210,28 +218,26 @@ impl FramePlan {
             }
             r
         };
-        let mut rects: Vec<Rect> = self
+        let expanded = self
             .damage
             .rects()
             .iter()
-            .map(|r| Rect::new(r.min.x - 1.0, r.min.y - 1.0, r.max.x + 1.0, r.max.y + 1.0))
-            .collect();
-        // Snapping and merging take turns until neither changes anything: a snapped rect that
-        // merges with an unsnapped neighbour can start off the grid again. Snapping only moves
-        // corners out, so this ends.
-        loop {
-            let mut out = Damage::new();
-            for &r in &rects {
-                if let Some(r) = snap(r).intersect(full) {
-                    out.add(r);
+            .map(|r| Rect::new(r.min.x - 1.0, r.min.y - 1.0, r.max.x + 1.0, r.max.y + 1.0));
+        let rects = if glass.is_empty() {
+            // Clipping to whole-pixel frame bounds and merging is already stable after one pass.
+            clipped_damage(expanded, full)
+        } else {
+            // A snapped rect that merges with an unsnapped neighbour can start off the grid
+            // again. Snapping only moves corners out, so this ends.
+            let mut rects: Vec<_> = expanded.collect();
+            loop {
+                let next = clipped_damage(rects.iter().copied().map(snap), full);
+                if next == rects {
+                    break rects;
                 }
+                rects = next;
             }
-            let next = out.rects().to_vec();
-            if next == rects {
-                break;
-            }
-            rects = next;
-        }
+        };
         // Each rect is a render of its own: one around them all is cheaper when the renders it
         // saves cost more than the pixels it adds (spinners, carets and badges over a window).
         if let Some(all) = rects.iter().copied().reduce(Rect::union) {
