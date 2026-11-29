@@ -36,12 +36,32 @@ typedef struct {
     uint8_t label[72];
 } RuiShellItem;
 
+#define RUI_SHELL_VERSION_V2 2u
+#define RUI_SHELL_COLOR 16u
+#define RUI_SHELL_EDIT 32u
+#define RUI_SHELL_CARET 64u
+#define RUI_SHELL_WRAP 128u
+#define RUI_SHELL_TEXT_CAPACITY 65536u
+
+typedef struct {
+    int32_t x, y, w, h;
+    uint32_t role, flags, text_offset, text_len;
+    uint32_t foreground, selection_bg, selection_fg, caret_color, anchor, focus;
+    int32_t scroll_x;
+} RuiShellItemV2;
+
+typedef struct { uint32_t byte; int32_t x, y, h; } RuiShellStop;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 void *rui_shell_create(void);
 int32_t rui_shell_render(void *ctx, const RuiShellBar *bar, const RuiShellItem *items,
                          uint32_t *pixels, size_t words, size_t stride);
+int32_t rui_shell_render_v2(void *ctx, const RuiShellBar *bar, const RuiShellItemV2 *items,
+                            const uint8_t *pool, size_t pool_len, uint32_t *pixels, size_t words, size_t stride);
+int32_t rui_shell_stops_v2(void *ctx, const RuiShellBar *bar, const RuiShellItemV2 *item,
+                           const uint8_t *pool, size_t pool_len, RuiShellStop *out, size_t capacity);
 void rui_shell_destroy(void *ctx);
 #ifdef __cplusplus
 }

@@ -1,10 +1,21 @@
-use super::{RuiShellBar, RuiShellItem};
-use alloc::{collections::VecDeque, string::String, sync::Arc, vec::Vec};
+use super::{
+    RuiShellBar,
+    v2::{CARET, COLOR, EDIT, RuiShellItemV2, RuiShellStop, WRAP},
+};
+use alloc::{
+    collections::{BTreeMap, VecDeque},
+    string::String,
+    sync::Arc,
+    vec::Vec,
+};
 use remedy_ui_engine::raster::{
     Image, ImageSource, Pixmap, RenderContext, Resources, Tint, TintMode, kurbo, peniko, rounded_path,
 };
 use remedy_ui_platform::framebuffer::RgbaFrame;
-use remedy_ui_text::{GlyphRasterizer, label::LabelFont};
+use remedy_ui_text::{
+    GlyphRasterizer,
+    label::{Label, LabelFont},
+};
 
 const FONT: &[u8] = include_bytes!("../../../crates/remedy-ui-fonts/fonts/RemedySansUI-Regular.ttf");
 const LABEL_CACHE_BYTES: usize = 4 * 1024 * 1024;
@@ -18,6 +29,8 @@ struct Glyph {
 struct Caption {
     text: String,
     size: u8,
+    width: Option<u32>,
+    layout: Label,
     extent: [f32; 2],
     cost: usize,
     glyphs: Vec<Glyph>,
@@ -32,27 +45,46 @@ struct Captions {
 
 impl Captions {
     fn get(&mut self, text: &str, size: u8) -> Option<&Caption> {
-        if let Some(i) = self.entries.iter().position(|c| c.text == text && c.size == size) {
+        self.shaped(text, size, None)
+    }
+    fn shaped(&mut self, text: &str, size: u8, width: Option<u32>) -> Option<&Caption> {
+        if let Some(i) =
+            self.entries.iter().position(|c| c.text == text && c.size == size && c.width == width)
+        {
             let label = self.entries.remove(i)?;
             self.entries.push_front(label);
         } else {
-            let layout = self.font.shape(text, f32::from(size))?;
+            let layout = self.font.shape_to_width(text, f32::from(size), width.map(|w| w as f32))?;
+            let mut masks = BTreeMap::new();
             let mut glyphs = Vec::new();
             let mut cost = text.len();
             layout.draw(&mut self.raster, |x, y, g| {
-                let mut image = Pixmap::new(g.width as u16, g.height as u16);
-                for (pixel, v) in image.data_as_u8_slice_mut().as_chunks_mut::<4>().0.iter_mut().zip(g.data) {
-                    pixel.fill(v);
-                }
-                cost += image.data_as_u8_slice().len();
-                glyphs.push(Glyph { x, y, image: Arc::new(image) });
+                let pixels = masks.entry((g.width, g.height, g.data)).or_insert_with_key(|(w, h, data)| {
+                    let mut image = Pixmap::new(*w as u16, *h as u16);
+                    for (pixel, v) in image.data_as_u8_slice_mut().as_chunks_mut::<4>().0.iter_mut().zip(data)
+                    {
+                        pixel.fill(*v);
+                    }
+                    cost += image.data_as_u8_slice().len();
+                    Arc::new(image)
+                });
+                cost += core::mem::size_of::<Glyph>();
+                glyphs.push(Glyph { x, y, image: pixels.clone() });
             });
             while self.bytes + cost > LABEL_CACHE_BYTES || self.entries.len() >= 256 {
                 let Some(c) = self.entries.pop_back() else { break };
                 self.bytes -= c.cost;
             }
             self.bytes += cost;
-            self.entries.push_front(Caption { text: text.into(), size, extent: layout.size(), cost, glyphs });
+            self.entries.push_front(Caption {
+                text: text.into(),
+                size,
+                extent: layout.size(),
+                width,
+                layout,
+                cost,
+                glyphs,
+            });
         }
         self.entries.front()
     }
@@ -109,6 +141,13 @@ fn caption(
     let offset = if center { ((rect.width() - f64::from(c.extent[0])).max(0.0) / 2.0) as i32 } else { 0 };
     let x = rect.x0 + f64::from(offset);
     let y = rect.y0 + ((rect.height() - f64::from(c.extent[1])) / 2.0) as i32 as f64;
+    caption_at(scene, c, x, y, clip, color);
+}
+
+fn caption_at(scene: &mut RenderContext, c: &Caption, x: f64, y: f64, clip: kurbo::Rect, color: u32) {
+    if clip.is_zero_area() {
+        return;
+    }
     scene.push_clip_rect(&clip);
     scene.set_tint(Some(Tint { color: rgb(color), mode: TintMode::AlphaMask }));
     for g in &c.glyphs {
@@ -129,7 +168,53 @@ fn caption(
     scene.pop_clip();
 }
 
-fn control(scene: &mut RenderContext, labels: &mut Captions, bar: RuiShellBar, item: &RuiShellItem) {
+fn paint_text_field(
+    scene: &mut RenderContext,
+    label: &Caption,
+    item: &RuiShellItemV2,
+    bar: RuiShellBar,
+    screen: kurbo::Rect,
+) {
+    let (clip, x, y) = item.placement(label);
+    let clip = clip.intersect(screen);
+    if clip.is_zero_area() {
+        return;
+    }
+    let fg = item.ink(bar);
+    let mut selected = Vec::new();
+    if item.flags & EDIT != 0 && item.anchor != item.focus {
+        label.layout.selection_rects(item.anchor as usize, item.focus as usize, |[l, t, r, b]| {
+            let box_ = kurbo::Rect::new(x + l, y + t, x + r, y + b).intersect(clip);
+            if !box_.is_zero_area() {
+                selected.push(box_);
+            }
+        });
+    }
+    caption_at(scene, label, x, y, clip, fg);
+    for selection in selected {
+        solid(scene, selection, item.selection_bg);
+        caption_at(scene, label, x, y, selection, item.selection_fg);
+    }
+    if item.flags & CARET != 0 {
+        let (byte, rect) = label.caret(item.focus);
+        let stop = RuiShellStop::at(byte, rect, x, y);
+        let left = f64::from(stop.x);
+        let top = f64::from(stop.y);
+        solid(
+            scene,
+            kurbo::Rect::new(left, top, left + 1., top + f64::from(stop.h)).intersect(clip),
+            item.caret_color,
+        );
+    }
+}
+
+fn control(
+    scene: &mut RenderContext,
+    labels: &mut Captions,
+    bar: RuiShellBar,
+    item: &RuiShellItemV2,
+    text: &str,
+) {
     let screen = kurbo::Rect::new(0., 0., f64::from(bar.width), f64::from(bar.height));
     let raw = kurbo::Rect::new(
         f64::from(item.x),
@@ -145,22 +230,26 @@ fn control(scene: &mut RenderContext, labels: &mut Captions, bar: RuiShellBar, i
     let rect = raw.intersect(screen.inflate(32.0, 32.0));
     let active = item.flags & 2 != 0;
     let hover = item.flags & 1 != 0;
-    let label_bytes = &item.label[..item.label.iter().position(|&b| b == 0).unwrap_or(item.label.len())];
-    let text = String::from_utf8_lossy(label_bytes);
     if matches!(item.role, 4..=6) {
         let is_filter = item.role == 5;
         if is_filter {
             rounded(scene, rect, 8.0, if hover || active { bar.accent } else { bar.border });
             rounded(scene, rect.inflate(-1., -1.), 7.0, mix(bar.panel, 0, 48));
         }
+        if item.flags & (EDIT | WRAP) != 0 {
+            if let Some(label) = labels.shaped(text, 14, item.wrap_width()) {
+                paint_text_field(scene, label, item, bar, screen);
+            }
+            return;
+        }
         let left = raw.x0 + if is_filter { 10. } else { 0. };
-        if let Some(label) = labels.get(&text, if item.role == 4 { 19 } else { 14 }) {
+        if let Some(label) = labels.get(text, if item.role == 4 { 19 } else { 14 }) {
             caption(
                 scene,
                 label,
                 kurbo::Rect::new(left, raw.y0, raw.x1 - 3., raw.y1),
                 screen,
-                if item.flags & 8 != 0 { mix(bar.panel, bar.foreground, 140) } else { bar.foreground },
+                item.ink(bar),
                 false,
             );
         }
@@ -212,9 +301,9 @@ fn control(scene: &mut RenderContext, labels: &mut Captions, bar: RuiShellBar, i
         content.y0 = raw.y1 - if bar.kind == 3 { 26. } else { 20. };
     }
     if !text.is_empty()
-        && let Some(label) = labels.get(&text, if bar.kind == 1 { 12 } else { 13 })
+        && let Some(label) = labels.get(text, if bar.kind == 1 { 12 } else { 13 })
     {
-        caption(scene, label, content, screen, bar.foreground, true);
+        caption(scene, label, content, screen, item.ink(bar), true);
     }
 }
 
@@ -231,10 +320,20 @@ impl Renderer {
         })
     }
 
-    pub(crate) fn paint(
+    pub(super) fn stops(&mut self, item: &RuiShellItemV2, text: &str) -> Option<Vec<RuiShellStop>> {
+        let label = self.captions.shaped(text, 14, None)?;
+        let (_, x, y) = item.placement(label);
+        let mut stops = Vec::new();
+        label.layout.caret_stops(|byte, rect| stops.push(RuiShellStop::at(byte, rect, x, y)));
+        stops.sort_unstable_by_key(|s| s.byte);
+        stops.dedup_by_key(|s| s.byte);
+        Some(stops)
+    }
+
+    pub(crate) fn paint<'a>(
         &mut self,
         bar: RuiShellBar,
-        items: &[RuiShellItem],
+        items: impl Iterator<Item = (RuiShellItemV2, alloc::borrow::Cow<'a, str>)>,
         dest: &mut [u32],
         stride: usize,
     ) -> bool {
@@ -253,8 +352,8 @@ impl Renderer {
         let viewport = kurbo::Rect::new(0., 0., f64::from(bar.width), f64::from(bar.height));
         solid(&mut f.scene, viewport, bar.border);
         solid(&mut f.scene, viewport.inflate(-1., -1.), bar.panel);
-        for item in items {
-            control(&mut f.scene, &mut self.captions, bar, item);
+        for (item, text) in items {
+            control(&mut f.scene, &mut self.captions, bar, &item, &text);
         }
         f.scene.flush();
         f.scene.render(&mut f.pixels, &mut f.resources);
@@ -262,4 +361,64 @@ impl Renderer {
             .and_then(|frame| frame.copy_xrgb(dest, stride, 0..size.0.into(), 0..size.1.into(), [0; 3]))
             .is_some()
     }
+}
+
+impl Caption {
+    fn caret(&self, focus: u32) -> (usize, [f64; 4]) {
+        let mut result = (0, [0.; 4]);
+        self.layout.caret_stops(|byte, rect| {
+            if byte <= focus as usize && byte >= result.0 {
+                result = (byte, rect);
+            }
+        });
+        result
+    }
+}
+
+impl RuiShellItemV2 {
+    fn ink(&self, bar: RuiShellBar) -> u32 {
+        if self.flags & COLOR != 0 {
+            self.foreground
+        } else if self.flags & 8 != 0 && self.role >= 4 {
+            mix(bar.panel, bar.foreground, 140)
+        } else {
+            bar.foreground
+        }
+    }
+    fn wrap_width(&self) -> Option<u32> {
+        (self.flags & WRAP != 0).then(|| (self.w - 3).max(1) as u32)
+    }
+    fn placement(&self, label: &Caption) -> (kurbo::Rect, f64, f64) {
+        let left = f64::from(self.x) + if self.role == 5 { 10. } else { 0. };
+        let top = f64::from(self.y);
+        let clip =
+            kurbo::Rect::new(left, top, f64::from(self.x) + f64::from(self.w) - 3., top + f64::from(self.h));
+        let y = if self.flags & WRAP != 0 {
+            top
+        } else {
+            top + f64::from(((f64::from(self.h) - f64::from(label.extent[1])) / 2.) as i32)
+        };
+        let scroll = if self.scroll_x < 0 {
+            let (_, caret) = label.caret(self.focus);
+            f64::from((nearest(caret[0]) - (clip.width() as i32).saturating_sub(1).max(0)).max(0))
+        } else {
+            f64::from(self.scroll_x)
+        };
+        (clip, left - scroll, y)
+    }
+}
+
+impl RuiShellStop {
+    fn at(byte: usize, [left, top, _, bottom]: [f64; 4], x: f64, y: f64) -> Self {
+        Self {
+            byte: byte as u32,
+            x: nearest(x + left),
+            y: nearest(y + top),
+            h: ((bottom - top + 0.5) as i32).max(1),
+        }
+    }
+}
+
+fn nearest(value: f64) -> i32 {
+    (value + if value < 0. { -0.5 } else { 0.5 }) as i32
 }

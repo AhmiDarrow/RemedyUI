@@ -7,6 +7,10 @@ use alloc::{borrow::Cow, string::String, sync::Arc, vec};
 use core_maths::CoreFloat;
 use parley::fontique::{Blob, Collection, CollectionOptions};
 use parley::{
+    Affinity,
+    editing::{Cursor, Selection},
+};
+use parley::{
     Alignment, FontContext, FontFamily, FontFamilyName, Layout, LayoutContext, LineHeight,
     PositionedLayoutItem, StyleProperty,
 };
@@ -31,7 +35,12 @@ impl LabelFont {
 
     /// Shapes and lays out an unwrapped, baseline-snapped label at the requested pixel size.
     pub fn shape(&mut self, text: &str, size: f32) -> Option<Label> {
-        if !size.is_finite() || size <= 0.0 {
+        self.shape_to_width(text, size, None)
+    }
+
+    /// Shapes a label with an optional line-breaking width in device pixels.
+    pub fn shape_to_width(&mut self, text: &str, size: f32, width: Option<f32>) -> Option<Label> {
+        if !size.is_finite() || size <= 0.0 || width.is_some_and(|w| !w.is_finite() || w <= 0.0) {
             return None;
         }
         let mut builder = self.layouts.ranged_builder(&mut self.fonts, text, 1.0, true);
@@ -39,7 +48,7 @@ impl LabelFont {
         builder.push_default(StyleProperty::FontFamily(FontFamily::List(Cow::Owned(families))));
         builder.push_default(StyleProperty::FontSize(size));
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(DEFAULT_LINE_HEIGHT)));
-        Some(Label(finish_layout(builder, text, Alignment::Start, None, 0.0)))
+        Some(Label(finish_layout(builder, text, Alignment::Start, width, 0.0)))
     }
 }
 
@@ -50,6 +59,35 @@ impl Label {
     /// Width and height in device pixels, using the same line metrics as a desktop paragraph.
     pub fn size(&self) -> [f32; 2] {
         [self.0.width(), self.0.height()]
+    }
+
+    /// Visits the logical byte index and pixel rectangle of each visual grapheme start,
+    /// then the logical end. A bidirectional line may yield indices out of order.
+    pub fn caret_stops(&self, mut visit: impl FnMut(usize, [f64; 4])) {
+        for line in self.0.lines() {
+            let m = line.metrics();
+            let top = m.block_min_coord.min(m.content_block_min_coord);
+            let bottom = m.block_max_coord.max(m.content_block_max_coord);
+            let mut x = m.offset + m.inline_min_coord;
+            for run in line.runs() {
+                for cluster in run.visual_clusters() {
+                    let next = x + cluster.advance();
+                    let edge = f64::from(if cluster.is_rtl() { next } else { x });
+                    visit(cluster.text_range().start, [edge, f64::from(top), edge + 1.0, f64::from(bottom)]);
+                    x = next;
+                }
+            }
+        }
+        let end = Cursor::from_byte_index(&self.0, usize::MAX, Affinity::Upstream);
+        let r = end.geometry(&self.0, 1.0);
+        visit(end.index(), [r.x0, r.y0, r.x1, r.y1]);
+    }
+
+    /// Visits the visual rectangles for a UTF-8 byte selection, including split bidi runs.
+    pub fn selection_rects(&self, anchor: usize, focus: usize, mut visit: impl FnMut([f64; 4])) {
+        let cursor = |i| Cursor::from_byte_index(&self.0, i, Affinity::Downstream);
+        Selection::new(cursor(anchor), cursor(focus))
+            .geometry_with(&self.0, |r, _| visit([r.x0, r.y0, r.x1, r.y1]));
     }
 
     /// Visits visible grayscale glyph masks at pixel offsets relative to the label's top-left.
