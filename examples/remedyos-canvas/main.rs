@@ -4,6 +4,10 @@
 extern crate alloc;
 
 mod heap;
+#[cfg(all(feature = "label", not(feature = "retained")))]
+mod label;
+#[cfg(all(feature = "label", not(feature = "retained")))]
+use label::run as run_window;
 #[cfg(feature = "retained")]
 mod host_threads;
 #[cfg(feature = "retained")]
@@ -12,9 +16,9 @@ mod retained;
 mod stack;
 #[cfg(feature = "retained")]
 use retained::run as run_window;
-#[cfg(feature = "slider")]
+#[cfg(any(feature = "retained", all(feature = "slider", not(feature = "label"))))]
 mod slider;
-#[cfg(all(feature = "slider", not(feature = "retained")))]
+#[cfg(all(feature = "slider", not(any(feature = "retained", feature = "label"))))]
 use slider::run as run_window;
 
 use core::fmt::{self, Write};
@@ -86,7 +90,7 @@ fn log(args: fmt::Arguments<'_>) {
     ));
 }
 
-#[cfg(not(feature = "slider"))]
+#[cfg(not(any(feature = "slider", feature = "label")))]
 fn draw_halves(scene: &mut RenderContext, frame: usize) {
     for half in 0..2 {
         let blue = (half == 0) == (frame == 1);
@@ -118,7 +122,7 @@ fn paint(addr: usize, draw: impl FnOnce(&mut RenderContext)) -> Option<()> {
     Some(())
 }
 
-#[cfg(not(feature = "slider"))]
+#[cfg(all(not(feature = "retained"), any(not(feature = "slider"), feature = "label")))]
 fn wait_key(id: usize, key: usize) -> Option<()> {
     for _ in 0..2000 {
         let reply = Message::call(format_args!("REMEDY|canvas|op=event|id={id}"))?;
@@ -152,7 +156,7 @@ fn present(id: usize, draw: impl FnOnce(&mut RenderContext)) -> Option<()> {
     result
 }
 
-#[cfg(not(feature = "slider"))]
+#[cfg(not(any(feature = "slider", feature = "label")))]
 fn run_window(id: usize, x: usize, y: usize) -> Option<()> {
     for (frame, key) in [(1, 30), (2, 48)] {
         present(id, |scene| draw_halves(scene, frame))?;
