@@ -1,16 +1,31 @@
 //! The element tree.
 
-use std::any::{Any, TypeId};
-use std::borrow::Cow;
-use std::cell::RefCell;
-use std::fmt;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::rc::Rc;
+use alloc::borrow::Cow;
+use alloc::boxed::Box;
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::{vec, vec::Vec};
+use core::any::{Any, TypeId};
+use core::cell::RefCell;
+use core::fmt;
 
-use crate::reactive::{Scope, Signal, batch, panic_message};
+#[cfg(target_os = "none")]
+use alloc::collections::BTreeMap as OrderIndex;
+#[cfg(not(target_os = "none"))]
+use std::collections::HashMap as OrderIndex;
+
+use crate::reactive::{Scope, Signal, batch};
 use crate::{Arena, Id, Point, Rect};
 
 use crate::tree::dirty::Dirty;
+
+#[cold]
+fn arena_full() -> ! {
+    #[cfg(not(target_os = "none"))]
+    std::process::abort();
+    #[cfg(target_os = "none")]
+    alloc::alloc::handle_alloc_error(core::alloc::Layout::new::<Node>())
+}
 
 /// Identifies an element in a [`Tree`]. Stale ids (of removed elements) are harmless: every
 /// operation on them reports [`TreeError::NotFound`] or returns nothing.
@@ -41,7 +56,7 @@ impl fmt::Display for TreeError {
     }
 }
 
-impl std::error::Error for TreeError {}
+impl core::error::Error for TreeError {}
 
 /// Whether pointer hit testing can land on an element.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -228,7 +243,7 @@ impl Tree {
         let boundary = Signal::new(None);
         let root = match nodes.insert(Node::new("root".into(), scope)) {
             Ok(id) => id,
-            Err(_) => std::process::abort(),
+            Err(_) => arena_full(),
         };
         if let Some(r) = nodes.get_mut(root) {
             r.relayout_boundary = true;
@@ -271,7 +286,7 @@ impl Tree {
         let ((), scope) = Scope::detached(|| {});
         match self.0.borrow_mut().nodes.insert(Node::new(name.into(), scope)) {
             Ok(id) => id,
-            Err(_) => std::process::abort(),
+            Err(_) => arena_full(),
         }
     }
 
@@ -495,7 +510,7 @@ impl Tree {
     /// Clears matching dirty flags and returns the affected elements without sorting them.
     pub fn take_dirty_unordered(&self, flags: Dirty) -> Vec<ElementId> {
         let mut d = self.0.borrow_mut();
-        let list = std::mem::take(&mut d.dirty_list);
+        let list = core::mem::take(&mut d.dirty_list);
         let mut found = Vec::new();
         let mut keep = Vec::new();
         for id in list {
@@ -603,7 +618,7 @@ impl Tree {
         // What the handler captured is app data: dropped with the tree not borrowed.
         let mut taken: Vec<Handler> = Vec::new();
         let done = self.edit(id, |n| {
-            let (gone, kept) = std::mem::take(&mut n.handlers).into_iter().partition(|h| h.id == handler);
+            let (gone, kept) = core::mem::take(&mut n.handlers).into_iter().partition(|h| h.id == handler);
             n.handlers = kept;
             taken = gone;
         });
@@ -616,7 +631,7 @@ impl Tree {
     pub fn clear_handlers(&self, id: ElementId) -> Result<(), TreeError> {
         // What the handlers captured is app data: dropped with the tree not borrowed.
         let mut taken: Vec<Handler> = Vec::new();
-        let done = self.edit(id, |n| taken = std::mem::take(&mut n.handlers));
+        let done = self.edit(id, |n| taken = core::mem::take(&mut n.handlers));
         drop(taken);
         done
     }
@@ -654,10 +669,8 @@ impl Tree {
                 cx.current = element;
                 cx.phase = phase;
                 out.handlers_run += 1;
-                let r = catch_unwind(AssertUnwindSafe(|| f(&mut cx, event)));
-                if let Err(p) = r {
+                if self.guarded(element, || f(&mut cx, event)).is_none() {
                     out.panicked += 1;
-                    self.report_failure(element, panic_message(p.as_ref()));
                 }
                 if cx.stopped && stopped_at.is_none() {
                     stopped_at = Some(element);
@@ -687,12 +700,19 @@ impl Tree {
 
     /// Runs app code for `id` (a build closure, a canvas painter). A panic is caught by the
     /// nearest error boundary: its children are removed, its signal gets the failure, and
-    /// `None` is returned.
+    /// `None` is returned. Freestanding hosts use aborting panics; an unwound callback is
+    /// unavailable there.
     pub fn guarded<R>(&self, id: ElementId, f: impl FnOnce() -> R) -> Option<R> {
-        match catch_unwind(AssertUnwindSafe(f)) {
+        #[cfg(target_os = "none")]
+        {
+            let _ = id;
+            Some(f())
+        }
+        #[cfg(not(target_os = "none"))]
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
             Ok(r) => Some(r),
             Err(p) => {
-                self.report_failure(id, panic_message(p.as_ref()));
+                self.report_failure(id, crate::reactive::panic_message(p.as_ref()));
                 None
             }
         }
@@ -726,7 +746,7 @@ impl Tree {
             (Some(at), path) => (at, path),
             (None, path) => {
                 // No boundary to show it: the log is the one place left to say so.
-                crate::trace::tracing::error!(element = %path, "a failure no error boundary took: {message}");
+                tracing::error!(element = %path, "a failure no error boundary took: {message}");
                 return;
             }
         };
@@ -989,7 +1009,7 @@ impl Data {
         out
     }
 
-    fn order_index(&self) -> std::collections::HashMap<ElementId, usize> {
+    fn order_index(&self) -> OrderIndex<ElementId, usize> {
         self.preorder(self.root).into_iter().enumerate().map(|(i, e)| (e, i)).collect()
     }
 

@@ -4,13 +4,21 @@
 extern crate alloc;
 
 use remedyos_runtime::Message;
-#[cfg(feature = "label")]
+#[cfg(all(feature = "label", not(feature = "retained")))]
 mod label;
-#[cfg(feature = "label")]
+#[cfg(all(feature = "label", not(feature = "retained")))]
 use label::run as run_window;
-#[cfg(feature = "slider")]
+#[cfg(feature = "retained")]
+mod host_threads;
+#[cfg(feature = "retained")]
+mod retained;
+#[cfg(feature = "retained")]
+mod stack;
+#[cfg(feature = "retained")]
+use retained::run as run_window;
+#[cfg(any(feature = "retained", all(feature = "slider", not(feature = "label"))))]
 mod slider;
-#[cfg(all(feature = "slider", not(feature = "label")))]
+#[cfg(all(feature = "slider", not(any(feature = "retained", feature = "label"))))]
 use slider::run as run_window;
 
 use core::fmt;
@@ -60,7 +68,7 @@ fn paint(addr: usize, draw: impl FnOnce(&mut RenderContext)) -> Option<()> {
     Some(())
 }
 
-#[cfg(any(not(feature = "slider"), feature = "label"))]
+#[cfg(all(not(feature = "retained"), any(not(feature = "slider"), feature = "label")))]
 fn wait_key(id: usize, key: usize) -> Option<()> {
     for _ in 0..2000 {
         let reply = Message::call(format_args!("REMEDY|canvas|op=event|id={id}"))?;
@@ -122,7 +130,7 @@ fn canvas() -> Option<()> {
 extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
     let ok = canvas().is_some();
     log(format_args!("result={}", if ok { "ok" } else { "failed" }));
-    // The app is single-threaded, and all raster resources are now out of scope.
+    // App workers have joined and all raster and runtime resources are out of scope.
     unsafe { remedyos_runtime::finish() };
     i32::from(!ok)
 }
