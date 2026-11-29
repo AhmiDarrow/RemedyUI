@@ -107,6 +107,33 @@ export function trackFrames() {
     return [requested, remaining];
   };
 }
+export function queueWorkMessages() {
+  const Original = window.MessageChannel;
+  const channels = [];
+  const errors = [];
+  const onError = event => errors.push(event.message);
+  window.addEventListener('error', onError);
+  window.MessageChannel = class extends Original {
+    constructor() {
+      super();
+      channels.push(this);
+      this.port1.postMessage(null);
+    }
+  };
+  return () => {
+    window.MessageChannel = Original;
+    return () => {
+      window.removeEventListener('error', onError);
+      const attached = channels.filter(channel => channel.port2.onmessage !== null).length;
+      for (const channel of channels) {
+        channel.port2.onmessage = null;
+        channel.port2.close();
+        channel.port1.close();
+      }
+      return [channels.length, attached, errors];
+    };
+  };
+}
 export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -243,6 +270,8 @@ extern "C" {
     fn track_frames() -> js_sys::Function;
     #[wasm_bindgen(js_name = takeMicrotasks)]
     fn take_microtasks() -> js_sys::Function;
+    #[wasm_bindgen(js_name = queueWorkMessages)]
+    fn queue_work_messages() -> js_sys::Function;
     fn sleep(ms: u32) -> js_sys::Promise;
     #[wasm_bindgen(js_name = pixelAfterFrame)]
     fn pixel_after_frame(canvas: &web_sys::HtmlCanvasElement, x: u32, y: u32) -> js_sys::Promise;
@@ -498,6 +527,40 @@ fn queued_web_wake_is_safe_after_app_exit() {
     assert_eq!(pending.length(), 1, "wake requests coalesce");
     let wake: js_sys::Function = pending.get(0).dyn_into().must("a callback");
     wake.call0(&JsValue::UNDEFINED).must("queued callback runs after exit");
+}
+
+#[wasm_bindgen_test]
+async fn queued_web_work_is_discarded_after_app_exit() {
+    use remedy_ui_core::host::{App, Host, HostEvent};
+
+    struct ExitOnResume;
+    impl App for ExitOnResume {
+        fn event(&mut self, host: &mut dyn Host, event: HostEvent) {
+            if matches!(event, HostEvent::Resumed) {
+                host.exit();
+            }
+        }
+    }
+
+    // The channel receives a message in the same turn that the first app exits.
+    let restore = queue_work_messages();
+    let first = remedy_ui_bridge_web::run(ExitOnResume);
+    let finish: js_sys::Function = restore
+        .call0(&JsValue::UNDEFINED)
+        .must("restore the channel constructor")
+        .dyn_into()
+        .must("finish tracking");
+    let restarted = remedy_ui_bridge_web::run(ExitOnResume);
+    frames(2).await;
+    let seen = js_sys::Array::from(&finish.call0(&JsValue::UNDEFINED).must("observed work channel"));
+    let errors = js_sys::Array::from(&seen.get(2));
+
+    first.must("the first bridge started");
+    restarted.must("a fresh bridge started");
+    assert!(!remedy_ui_bridge_web::is_running());
+    assert_eq!(seen.get(0).as_f64(), Some(1.0), "the fixture queued a message");
+    assert_eq!(seen.get(1).as_f64(), Some(0.0), "the old receiver still has a callback: {errors:?}");
+    assert_eq!(errors.length(), 0, "queued work reported a stale callback: {errors:?}");
 }
 
 #[wasm_bindgen_test]
