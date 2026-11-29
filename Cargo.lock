@@ -4051,11 +4051,13 @@ version = "1.4.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
+ "core_maths",
  "cpu-time",
  "raw-window-handle",
  "remedy-ui-core",
  "serde",
  "serde_json",
+ "spin 0.9.9",
  "stacker",
  "taffy",
  "tracing",
