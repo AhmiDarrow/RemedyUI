@@ -137,6 +137,9 @@ pub struct Replaces {
     /// The Start menu folder it put its shortcut in (`start_menu_folder`, Tauri's NSIS
     /// `startMenuFolder`); setup removes the shortcut there, and the folder if that empties it.
     pub start_menu_folder: Option<String>,
+    /// The old app's Tauri updater starts this setup (`tauri_updater = true`): run as
+    /// `<setup> /P /R /UPDATE /ARGS ...` (or `/S` for quiet), setup installs silently.
+    pub tauri_updater: bool,
 }
 
 fn windows_replaces(t: &toml::Table) -> Result<Option<Replaces>, String> {
@@ -192,6 +195,10 @@ fn windows_replaces(t: &toml::Table) -> Result<Option<Replaces>, String> {
     if start_menu_folder.as_ref().is_some_and(|f| !plain(f) || f.ends_with(['.', ' '])) {
         return Err(bad("start_menu_folder must be the name of one Start menu folder, such as \"Notes\""));
     }
+    let tauri_updater = match r.get("tauri_updater") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| bad("tauri_updater must be true or false"))?,
+    };
     Ok(Some(Replaces {
         uninstall_key: key,
         files,
@@ -199,6 +206,7 @@ fn windows_replaces(t: &toml::Table) -> Result<Option<Replaces>, String> {
         mutex: text("mutex")?,
         msi_name: text("msi_name")?,
         start_menu_folder,
+        tauri_updater,
     }))
 }
 
@@ -577,7 +585,7 @@ pub(crate) mod tests {
     fn a_replaced_install_names_plain_files_and_software_keys() {
         let parse = |s: &str| windows_replaces(&toml::from_str(s).unwrap_or_default());
         let ok = parse(
-            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\", \"uninstall.exe\"]\nregistry = ['Software\\maker\\Notes']\nmutex = \"notes-running\"\nmsi_name = \"Notes\"\nstart_menu_folder = \"Maker Apps\"",
+            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\", \"uninstall.exe\"]\nregistry = ['Software\\maker\\Notes']\nmutex = \"notes-running\"\nmsi_name = \"Notes\"\nstart_menu_folder = \"Maker Apps\"\ntauri_updater = true",
         );
         assert_eq!(
             ok,
@@ -588,6 +596,7 @@ pub(crate) mod tests {
                 mutex: Some("notes-running".into()),
                 msi_name: Some("Notes".into()),
                 start_menu_folder: Some("Maker Apps".into()),
+                tauri_updater: true,
             }))
         );
         assert_eq!(parse("[windows]\nx = 1"), Ok(None));
@@ -605,6 +614,7 @@ pub(crate) mod tests {
             "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nstart_menu_folder = 'Maker\\Notes'",
             "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nstart_menu_folder = \"*\"",
             "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\nstart_menu_folder = 1",
+            "[windows.replaces]\nuninstall_key = \"Notes\"\nfiles = [\"notes.exe\"]\ntauri_updater = \"yes\"",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

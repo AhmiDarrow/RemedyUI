@@ -1,0 +1,16 @@
+[package]
+name = "remedy-webgl-worker"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+remedy-ui-engine = { path = @ENGINE@, default-features = false, features = ["webgl-worker"] }
+wasm-bindgen = "=@BINDGEN@"
+wasm-bindgen-futures = "=@FUTURES@"
+web-sys = { version = "=@WEB_SYS@", features = ["OffscreenCanvas"] }

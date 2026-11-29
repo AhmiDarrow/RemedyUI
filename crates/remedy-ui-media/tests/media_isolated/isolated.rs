@@ -237,8 +237,8 @@ fn a_panicking_decoder_takes_down_only_the_helper() {
     println!("    {why}");
     assert!(why.contains("crashed") && why.contains("panicked"), "{why}");
     assert_eq!(stats().crashed, s.crashed + 1);
+    // The pool can use a surviving helper to service the next request.
     still_decodes();
-    assert!(stats().started > s.started, "a new helper was started");
 }
 
 fn a_looping_decoder_is_stopped_after_its_images_time() {

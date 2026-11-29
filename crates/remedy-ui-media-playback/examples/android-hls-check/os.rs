@@ -167,9 +167,9 @@ fn threads() -> std::collections::HashSet<String> {
         .unwrap_or_default()
 }
 
-/// Opens `url` (a server 5 s slow to answer), drops it while the next segment is being
-/// fetched, and waits for the threads that came with it to go: all but the server's, asleep
-/// on that request. How long that took, or what stayed.
+/// Opens `url` (a server 5 s slow to answer), drops the decoder and host while the next
+/// segment is being fetched, and waits for the threads that came with it to go: all but
+/// the server's, asleep on that request. How long that took, or what stayed.
 fn drop_mid_fetch(url: &str) -> Result<Duration, String> {
     let host = platform_host().map_err(|e| format!("no platform host: {e}"))?;
     let before = threads();
@@ -184,6 +184,8 @@ fn drop_mid_fetch(url: &str) -> Result<Duration, String> {
     };
     let dropped = std::time::Instant::now();
     drop(d);
+    // The host keeps one set of elementary decoders for reuse. Release it before counting.
+    drop(host);
     while left() > 1 {
         if dropped.elapsed() > Duration::from_secs(2) {
             return Err(format!("{} of its {} threads still running 2 s after the drop", left(), new.len()));

@@ -123,6 +123,7 @@ impl Agents {
                                 "{}",
                                 crate::automation::to_json(&Answer::Refused(Refused::NoAccess))
                             );
+                            finish_refusal(&mut stream);
                         }
                         None => {}
                     }
@@ -135,6 +136,27 @@ impl Agents {
             }
         })?;
         Ok(Listener { id, addr, stop, connections })
+    }
+}
+
+/// Delivers the refusal even if the client has already sent its first request. Closing a
+/// socket with unread input can reset the connection and discard the refusal on Windows.
+fn finish_refusal(stream: &mut TcpStream) {
+    if stream.shutdown(Shutdown::Write).is_err() {
+        return;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    let mut unread = [0; 4096];
+    let mut remaining = &mut unread[..];
+    while !remaining.is_empty() {
+        let timeout = deadline.saturating_duration_since(std::time::Instant::now());
+        if timeout.is_zero() || stream.set_read_timeout(Some(timeout)).is_err() {
+            break;
+        }
+        match stream.read(remaining) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => remaining = remaining.get_mut(n..).unwrap_or_default(),
+        }
     }
 }
 
