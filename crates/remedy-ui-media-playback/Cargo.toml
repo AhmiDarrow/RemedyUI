@@ -25,7 +25,7 @@ media-session = ["remedy-ui-platform/services-desktop"]
 ## `Player::set_keep_awake`: the screen held on while video plays, through the desktop
 ## services' power inhibit (Windows, macOS, Linux, Android, a browser's Screen Wake Lock).
 keep-awake = ["remedy-ui-platform/services-desktop"]
-## Independent software decoders for HLS. The application supplies the decoder shim.
+## Independent HLS software decoders through an app-supplied native shim or browser worker.
 portable-libav = ["dep:libloading"]
 
 [target.'cfg(windows)'.dependencies]
@@ -80,6 +80,8 @@ web-sys = { version = "=0.3.107", features = [
     "AudioScheduledSourceNode",
     "BaseAudioContext",
     "Blob",
+    "ErrorEvent",
+    "MessageEvent",
     "ReadableStream",
     "ReadableStreamDefaultReader",
     "RequestInit",
@@ -87,6 +89,9 @@ web-sys = { version = "=0.3.107", features = [
     "Response",
     "Url",
     "Window",
+    "Worker",
+    "WorkerOptions",
+    "WorkerType",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
