@@ -1,10 +1,20 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 mod heap;
+#[cfg(feature = "retained")]
+mod host_threads;
+#[cfg(feature = "retained")]
+mod retained;
+#[cfg(feature = "retained")]
+mod stack;
+#[cfg(feature = "retained")]
+use retained::run as run_window;
 #[cfg(feature = "slider")]
 mod slider;
-#[cfg(feature = "slider")]
+#[cfg(all(feature = "slider", not(feature = "retained")))]
 use slider::run as run_window;
 
 use core::fmt::{self, Write};
@@ -170,7 +180,7 @@ fn canvas() -> Option<()> {
 extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
     let ok = canvas().is_some();
     log(format_args!("result={}", if ok { "ok" } else { "failed" }));
-    // The app is single-threaded, and all raster resources are now out of scope.
+    // App workers have joined and all raster and runtime resources are out of scope.
     unsafe { heap::finish() };
     i32::from(!ok)
 }
