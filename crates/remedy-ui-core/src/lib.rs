@@ -1,6 +1,7 @@
 //! Base types shared by every RemedyUI crate.
 //!
 //! Freestanding targets (`target_os = "none"`) can use [`Arena`] and [`Id`] with an allocator.
+//! Enable `embedded-reactive` for reactive state in an application with its own thread-local storage.
 
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(
@@ -90,7 +91,7 @@ pub mod input;
 pub mod layout;
 #[cfg(not(target_os = "none"))]
 pub mod motion;
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "embedded-reactive"))]
 pub mod reactive;
 #[cfg(not(target_os = "none"))]
 pub mod style;
