@@ -23,7 +23,8 @@
 #
 # `tools/webdriver.json` (handed to the runner) lets the test pages play sound without a
 # click first, as a page may once its person has used it, and open windows (the router's
-# new-tab links) without one.
+# new-tab links) without one. Set WASM_BINDGEN_TEST_WEBDRIVER_JSON to use a custom
+# browser binary or profile.
 set -euo pipefail
 
 crate="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,8 +38,12 @@ esac
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
 # Long enough for a software GPU to make its first device.
 export WASM_BINDGEN_TEST_TIMEOUT="${WASM_BINDGEN_TEST_TIMEOUT:-120}"
-export WASM_BINDGEN_TEST_WEBDRIVER_JSON="$crate/tools/webdriver.json"
+export WASM_BINDGEN_TEST_WEBDRIVER_JSON="${WASM_BINDGEN_TEST_WEBDRIVER_JSON:-$crate/tools/webdriver.json}"
+# A separate executable starts with a cold WebGL worker cache.
+cargo test --manifest-path "$crate/Cargo.toml" --target wasm32-unknown-unknown --test browser_fallback
 cargo test --manifest-path "$crate/Cargo.toml" --target wasm32-unknown-unknown --test browser
+# Check buffer reuse and painted pixels during forced CPU scrolling.
+cargo test --manifest-path "$crate/Cargo.toml" --target wasm32-unknown-unknown --test browser_cpu_scroll
 # The fallback faces fetched from beside the page: remedy-ui-fonts' `fonts/` stands in for the
 # folder `cargo remedy package` writes.
 fonts_port_file="$(mktemp)"

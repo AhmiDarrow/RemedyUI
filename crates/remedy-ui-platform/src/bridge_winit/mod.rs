@@ -415,6 +415,7 @@ fn with_theme(theme: &mut Option<(Option<bool>, bool)>, mut s: SystemSettings) -
 
 /// Where a window of outer size `size` at `pos` should be so that all of it is on the screen
 /// at `at` with `room` (physical pixels): no larger than the screen, and moved onto it.
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 fn fit_on_screen(
     pos: (i32, i32),
     size: (u32, u32),

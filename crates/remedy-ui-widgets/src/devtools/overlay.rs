@@ -407,6 +407,21 @@ impl PerfOverlay {
                 )
             }
         });
+        let tile_line = text("", DIM).text({
+            let weak = weak.clone();
+            move || {
+                let _ = version.get();
+                let Some(inner) = weak.upgrade() else { return String::new() };
+                let Some(stats) = inner.target.last_rendering_stats() else { return String::new() };
+                format!(
+                    "Tiles rastered {} ({} ms) · cached draws {} · pending {}",
+                    stats.rastered_tiles,
+                    ms(stats.raster_time.as_nanos().min(u128::from(u64::MAX)) as u64),
+                    stats.reused_tiles,
+                    stats.pending_tiles,
+                )
+            }
+        });
         let cache_line = text("", DIM).text({
             move || {
                 let _ = version.get();
@@ -492,6 +507,7 @@ impl PerfOverlay {
             .child(detail)
             .child(budget_line)
             .child(work_line)
+            .child(tile_line)
             .child(cache_line)
             .child(legend)
     }

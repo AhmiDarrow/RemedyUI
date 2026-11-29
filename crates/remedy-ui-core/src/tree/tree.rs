@@ -483,6 +483,17 @@ impl Tree {
     /// Elements with any flag in `flags`, in tree order, clearing those flags. A frame phase
     /// calls this to get exactly the work it has; the cost is proportional to what is dirty.
     pub fn take_dirty(&self, flags: Dirty) -> Vec<ElementId> {
+        let mut found = self.take_dirty_unordered(flags);
+        // One element is in order as it is: the whole tree is walked only to order several.
+        if found.len() > 1 {
+            let order = self.0.borrow().order_index();
+            found.sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
+        }
+        found
+    }
+
+    /// Clears matching dirty flags and returns the affected elements without sorting them.
+    pub fn take_dirty_unordered(&self, flags: Dirty) -> Vec<ElementId> {
         let mut d = self.0.borrow_mut();
         let list = std::mem::take(&mut d.dirty_list);
         let mut found = Vec::new();
@@ -500,11 +511,6 @@ impl Tree {
             }
         }
         d.dirty_list = keep;
-        // One element is in order as it is: the whole tree is walked only to order several.
-        if found.len() > 1 {
-            let order = d.order_index();
-            found.sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
-        }
         found
     }
 

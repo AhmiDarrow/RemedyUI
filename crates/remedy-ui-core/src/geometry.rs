@@ -7,6 +7,7 @@ use std::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
 
 /// A position.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "geometry-serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Point {
     /// Horizontal position, growing to the right.
     pub x: f32,
@@ -16,6 +17,7 @@ pub struct Point {
 
 /// A displacement between two points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "geometry-serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Vec2 {
     /// Horizontal component.
     pub x: f32,
@@ -35,6 +37,7 @@ pub struct Size {
 /// An axis-aligned rectangle given by its two corners. `min` is the top-left corner and
 /// `max` the bottom-right; a rectangle made by this crate always has `min <= max`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "geometry-serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Rect {
     /// Top-left corner.
     pub min: Point,
@@ -58,6 +61,7 @@ pub struct Insets {
 
 /// Radii of a rounded rectangle's four corners, in logical directions.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "geometry-serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CornerRadii {
     /// Top-start corner.
     pub top_start: f32,

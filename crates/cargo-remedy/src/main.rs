@@ -4,7 +4,7 @@
 //!   [--remedy-path <RemedyUI checkout>]`
 //! - `cargo remedy run [--release] [--watch] [-- <app arguments>]`
 //! - `cargo remedy package [--target windows|linux|macos|android|web] [--example <name>] [--dev]
-//!   [--out <dir>]`
+//!   [--out <dir>] [--webgl-worker]`
 //! - `cargo remedy migrate [--dry-run] [--path <dir>]`
 
 mod ico;
@@ -28,6 +28,7 @@ USAGE:
     cargo remedy run [--release] [--watch] [-- <app arguments>]
     cargo remedy package [--target <windows|linux|macos|android|web>]
                          [--example <name>] [--dev] [--out <dir>]     (web)
+                         [--webgl-worker]                           (web)
     cargo remedy migrate [--dry-run] [--path <app directory>]
 
 new       Creates an app: a window, the Remedy theme, a test and a preview, and remedy.toml
@@ -48,6 +49,7 @@ package   Builds a release and packages it. Windows: the icon and version compil
           with remedy-ui's `web` feature, wasm-bindgen's glue (the CLI of the version in
           Cargo.lock), the page, a manifest, icons and an offline service worker ([web] in
           remedy.toml); --example packages an example, --dev a debug build, --out elsewhere.
+          --webgl-worker adds the optional dedicated WebGL renderer to the web package.
 migrate   Applies the mechanical fixes for RemedyUI's renames to the app's sources (paths
           resolved through each file's `use` items; strings and comments untouched).
           --dry-run prints the changes as a diff instead.

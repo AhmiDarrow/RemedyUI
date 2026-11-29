@@ -36,6 +36,11 @@ const TARGET: &str = "wasm32-unknown-unknown";
 const INDEX: &str = include_str!("../web/index.html");
 const MANIFEST: &str = include_str!("../web/manifest.webmanifest");
 const WORKER: &str = include_str!("../web/sw.js");
+const WEBGL_WORKER: &str = include_str!("../web/webgl-worker/worker.js");
+const WEBGL_WORKER_MANIFEST: &str = include_str!("../web/webgl-worker/Cargo.toml.in");
+const WEBGL_WORKER_LIB: &str = include_str!("../web/webgl-worker/lib.rs");
+const WEBGL_WORKER_ENTRY: &str = "remedy-webgl-worker.js";
+const WEBGL_WORKER_MODULE: &str = "remedy-webgl-worker-wasm";
 
 /// What to build, from the command line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,6 +49,8 @@ pub struct Options {
     pub example: Option<String>,
     /// A debug build (quicker to make, larger and slower) instead of a release.
     pub dev: bool,
+    /// Build and include the dedicated renderer for WebGL.
+    pub webgl_worker: bool,
     /// Where the page goes, instead of `target/remedy/web/<name>`: a new or empty folder, or
     /// an earlier page, which is replaced whole.
     pub out: Option<PathBuf>,
@@ -55,6 +62,7 @@ impl Options {
         Options {
             example: crate::flag_value(args, "--example"),
             dev: args.iter().any(|a| a == "--dev"),
+            webgl_worker: args.iter().any(|a| a == "--webgl-worker"),
             out: crate::flag_value(args, "--out").map(PathBuf::from),
         }
     }
@@ -75,22 +83,19 @@ pub fn package(
     )?;
 
     // 1. The module.
+    if opts.webgl_worker && !p.uses_remedy_ui {
+        return Err("--webgl-worker requires an app that depends on remedy-ui".into());
+    }
     let mut build = Command::new(cargo());
     build.current_dir(&p.root).args(["build", "--target", TARGET]);
-    if !opts.dev {
-        build.args(["--profile", PROFILE]);
-        if !defines_profile(&p.root) {
-            for (key, value) in SIZE_PROFILE {
-                build.args(["--config", &format!("profile.{PROFILE}.{key}={value}")]);
-            }
-        }
-    }
+    profile(&mut build, opts.dev, defines_profile(&p.root));
     match &opts.example {
         Some(e) => build.args(["--example", e]),
         None => build.args(["--bin", &p.bin]),
     };
     if p.uses_remedy_ui {
-        build.args(["--features", "remedy-ui/web"]);
+        let features = if opts.webgl_worker { "remedy-ui/webgl-worker" } else { "remedy-ui/web" };
+        build.args(["--features", features]);
     }
     status(&mut build)?;
     let dir = p.target_dir.join(TARGET).join(if opts.dev { "debug" } else { PROFILE });
@@ -107,6 +112,7 @@ pub fn package(
             "the wasm-bindgen CLI is {have}, but the app's Cargo.lock has wasm-bindgen {want}: cargo install wasm-bindgen-cli --version {want}"
         ));
     }
+    let worker = if opts.webgl_worker { Some(build_webgl_worker(p, opts.dev, &dir, &want)?) } else { None };
     let out = opts.out.clone().unwrap_or_else(|| p.target_dir.join("remedy").join("web").join(&name));
     if out.exists() {
         // The folder is replaced whole: one the person named must be empty or an earlier page.
@@ -121,12 +127,7 @@ pub fn package(
         std::fs::remove_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     }
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    status(
-        Command::new("wasm-bindgen")
-            .args(["--target", "web", "--no-typescript", "--out-name", "app", "--out-dir"])
-            .arg(&out)
-            .arg(&wasm),
-    )?;
+    bindgen(&wasm, &out, "app")?;
     let module = out.join("app_bg.wasm");
     let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
     let built = read(&wasm)?;
@@ -149,11 +150,20 @@ pub fn package(
         std::fs::copy(&source, &to).map_err(|e| format!("{} -> {}: {e}", source.display(), to.display()))?;
         later.push(served);
     }
+    if let Some(worker) = worker {
+        bindgen(&worker, &out, WEBGL_WORKER_MODULE)?;
+        let module = format!("{WEBGL_WORKER_MODULE}_bg.wasm");
+        if !opts.dev {
+            optimize(&out.join(&module), notes)?;
+        }
+        write(&out.join(WEBGL_WORKER_ENTRY), WEBGL_WORKER)?;
+        later.extend([WEBGL_WORKER_ENTRY.into(), format!("{WEBGL_WORKER_MODULE}.js"), module]);
+    }
 
     // 4. The page around it.
     let icons = icons(p, notes)?;
     let mut files: Vec<String> = vec!["app.js".into(), "app_bg.wasm".into()];
-    for (file, data) in page_files(p, &icons) {
+    for (file, data) in page_files(p, &icons, opts.webgl_worker) {
         std::fs::write(out.join(&file), data).map_err(|e| format!("{}: {e}", out.join(&file).display()))?;
         files.push(file);
     }
@@ -176,6 +186,109 @@ pub fn package(
     Ok(vec![out, zip_path])
 }
 
+fn bindgen(wasm: &Path, out: &Path, name: &str) -> Result<(), String> {
+    status(
+        Command::new("wasm-bindgen")
+            .args(["--target", "web", "--no-typescript", "--out-name", name, "--out-dir"])
+            .arg(out)
+            .arg(wasm),
+    )
+}
+
+fn write(path: &Path, data: &str) -> Result<(), String> {
+    if std::fs::read_to_string(path).ok().as_deref() == Some(data) {
+        return Ok(());
+    }
+    std::fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Build against the engine the app resolved, including a path or git checkout.
+fn build_webgl_worker(
+    p: &Project,
+    dev: bool,
+    wasm_dir: &Path,
+    bindgen_version: &str,
+) -> Result<PathBuf, String> {
+    let metadata = Command::new(cargo())
+        .current_dir(&p.root)
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--filter-platform",
+            TARGET,
+            "--features",
+            "remedy-ui/webgl-worker",
+        ])
+        .output()
+        .map_err(|e| format!("finding the app's engine for the WebGL worker: {e}"))?;
+    if !metadata.status.success() {
+        return Err(format!(
+            "finding the app's engine for the WebGL worker: {}",
+            String::from_utf8_lossy(&metadata.stderr).trim()
+        ));
+    }
+    let metadata: serde_json::Value = serde_json::from_slice(&metadata.stdout)
+        .map_err(|e| format!("reading the app's Cargo metadata: {e}"))?;
+    let engine = worker_engine(&metadata)?;
+    let dir = p.target_dir.join("remedy").join("webgl-worker-build");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let manifest = dir.join("Cargo.toml");
+    let futures = locked_version(&p.root, "wasm-bindgen-futures")
+        .ok_or("the app has no locked wasm-bindgen-futures version")?;
+    let web_sys = locked_version(&p.root, "web-sys").ok_or("the app has no locked web-sys version")?;
+    write(
+        &manifest,
+        &WEBGL_WORKER_MANIFEST
+            .replace("@ENGINE@", &json(&engine.to_string_lossy()))
+            .replace("@BINDGEN@", bindgen_version)
+            .replace("@FUTURES@", &futures)
+            .replace("@WEB_SYS@", &web_sys),
+    )?;
+    write(&src.join("lib.rs"), WEBGL_WORKER_LIB)?;
+    if let Some(lock) = p.root.ancestors().map(|d| d.join("Cargo.lock")).find(|p| p.is_file()) {
+        std::fs::copy(&lock, dir.join("Cargo.lock")).map_err(|e| format!("{}: {e}", lock.display()))?;
+    }
+    let mut build = Command::new(cargo());
+    build
+        .current_dir(&p.root)
+        .args(["build", "--target", TARGET, "--manifest-path"])
+        .arg(manifest)
+        .arg("--target-dir")
+        .arg(&p.target_dir);
+    // The standalone worker has no profile table of its own. The app's build flags
+    // still apply because Cargo runs in the app's directory.
+    profile(&mut build, dev, false);
+    status(&mut build)?;
+    module_path(wasm_dir, "remedy-webgl-worker", false)
+        .ok_or_else(|| format!("no WebGL worker module under {}", wasm_dir.display()))
+}
+
+fn worker_engine(metadata: &serde_json::Value) -> Result<PathBuf, String> {
+    let packages = metadata
+        .get("packages")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("Cargo metadata did not include app packages")?;
+    let mut engines = packages.iter().filter(|p| {
+        p.get("name").and_then(serde_json::Value::as_str) == Some("remedy-ui-engine")
+            && p.get("features").and_then(|f| f.get("webgl-worker")).is_some()
+    });
+    let engine =
+        engines.next().ok_or("--webgl-worker requires a RemedyUI engine with webgl-worker support")?;
+    if engines.next().is_some() {
+        return Err("multiple worker-capable RemedyUI engines in the app's Cargo resolution".into());
+    }
+    let manifest = engine
+        .get("manifest_path")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("Cargo metadata did not include the RemedyUI engine manifest path")?;
+    Path::new(manifest)
+        .parent()
+        .map(Path::to_owned)
+        .ok_or_else(|| "invalid RemedyUI engine manifest path".into())
+}
+
 /// The profile a release page is built with.
 const PROFILE: &str = "remedy-web";
 
@@ -188,6 +301,17 @@ const SIZE_PROFILE: [(&str, &str); 5] = [
     ("codegen-units", "1"),
     ("strip", "true"),
 ];
+
+fn profile(build: &mut Command, dev: bool, customized: bool) {
+    if !dev {
+        build.args(["--profile", PROFILE]);
+        if !customized {
+            for (key, value) in SIZE_PROFILE {
+                build.args(["--config", &format!("profile.{PROFILE}.{key}={value}")]);
+            }
+        }
+    }
+}
 
 /// True when a `Cargo.toml` at `root` or above (the workspace's) defines the
 /// `remedy-web` profile itself.
@@ -342,7 +466,7 @@ fn json(s: &str) -> String {
 }
 
 /// `index.html`, `manifest.webmanifest` and the icons, with their names.
-pub fn page_files(p: &Project, icons: &Icons) -> Vec<(String, Vec<u8>)> {
+pub fn page_files(p: &Project, icons: &Icons, webgl_worker: bool) -> Vec<(String, Vec<u8>)> {
     let (links, list, mut files) = match icons {
         Icons::Svg(svg) => (
             r#"<link rel="icon" href="icon.svg" type="image/svg+xml">"#.to_owned(),
@@ -363,6 +487,11 @@ pub fn page_files(p: &Project, icons: &Icons) -> Vec<(String, Vec<u8>)> {
     let description = if p.description.is_empty() { p.name.clone() } else { p.description.clone() };
     let index = INDEX
         .replace("@ICON_LINKS@", &links)
+        .replace("@WEBGL_WORKER@", if webgl_worker {
+            "  globalThis.__remedyWebGlWorker = new URL('./remedy-webgl-worker.js', import.meta.url).href;\n"
+        } else {
+            ""
+        })
         .replace("@NAME_JS@", &json(&p.name))
         .replace("@NAME@", &html(&p.name))
         .replace("@DESCRIPTION@", &html(&description))
@@ -431,7 +560,7 @@ mod tests {
     #[test]
     fn the_page_carries_the_app_with_names_escaped() {
         let p = project();
-        let files = page_files(&p, &Icons::Png { small: b"s".to_vec(), large: b"l".to_vec() });
+        let files = page_files(&p, &Icons::Png { small: b"s".to_vec(), large: b"l".to_vec() }, false);
         let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png"]);
         let file =
@@ -442,6 +571,7 @@ mod tests {
         let index = String::from_utf8_lossy(&file(&files, 0)).to_string();
         assert!(index.contains("<title>Notes &lt;&amp;&gt; &quot;Plus&quot;</title>"), "{index}");
         assert!(index.contains(r#"<div id="remedy"></div>"#) && index.contains("icon-192.png"), "{index}");
+        assert!(!index.contains("__remedyWebGlWorker"), "{index}");
         assert!(!index.contains('@'), "every placeholder filled: {index}");
         let manifest: serde_json::Value = serde_json::from_slice(&file(&files, 1)).unwrap_or_default();
         assert_eq!(at(&manifest, "/name"), "Notes <&> \"Plus\"");
@@ -449,10 +579,20 @@ mod tests {
         assert_eq!(at(&manifest, "/theme_color"), p.web_theme.as_str());
         assert_eq!(at(&manifest, "/icons/1/sizes"), "512x512");
 
-        let svg = page_files(&p, &Icons::Svg(b"<svg/>".to_vec()));
+        let svg = page_files(&p, &Icons::Svg(b"<svg/>".to_vec()), false);
         assert_eq!(svg.get(2).map(|(n, _)| n.as_str()), Some("icon.svg"));
         let manifest: serde_json::Value = serde_json::from_slice(&file(&svg, 1)).unwrap_or_default();
         assert_eq!(at(&manifest, "/icons/0/type"), "image/svg+xml");
+
+        let worker_page = page_files(&p, &Icons::Svg(b"<svg/>".to_vec()), true);
+        let index = String::from_utf8_lossy(&file(&worker_page, 0)).to_string();
+        assert!(
+            index.contains(
+                "globalThis.__remedyWebGlWorker = new URL('./remedy-webgl-worker.js', import.meta.url).href;"
+            ),
+            "{index}"
+        );
+        assert!(!index.contains('@'), "every placeholder filled: {index}");
     }
 
     #[test]
@@ -508,11 +648,12 @@ mod tests {
 
     #[test]
     fn options_and_lock_versions_read_back() {
-        let args: Vec<String> =
-            ["--target", "web", "--example", "web-demo", "--dev"].map(String::from).to_vec();
+        let args: Vec<String> = ["--target", "web", "--example", "web-demo", "--dev", "--webgl-worker"]
+            .map(String::from)
+            .to_vec();
         let o = Options::parse(&args);
         assert_eq!(o.example.as_deref(), Some("web-demo"));
-        assert!(o.dev && o.out.is_none());
+        assert!(o.dev && o.webgl_worker && o.out.is_none());
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         assert!(locked_version(&root, "toml").is_some(), "the workspace lock is found from a member");
         assert_eq!(locked_version(&root, "no-such-package-anywhere"), None);
