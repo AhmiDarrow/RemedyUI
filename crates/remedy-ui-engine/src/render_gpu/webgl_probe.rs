@@ -16,52 +16,38 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
-/// The worker: makes a WebGL2 context on a 1×1 offscreen canvas and says whether it could;
-/// `"unknown"` where workers have no WebGL2 to ask (Safari before 17), which says nothing
-/// about the page's own.
-const WORKER: &str = "let r = 'unknown'; try { if (self.WebGL2RenderingContext && self.OffscreenCanvas) { \
-const gl = new OffscreenCanvas(1, 1).getContext('webgl2'); r = !!gl; \
-if (gl) { const l = gl.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } } } catch (e) {} postMessage(r);";
-
-/// What a probe found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Probe {
-    /// The worker made a context: the browser's GL is up, and the page's own is made at once.
-    Ready,
-    /// The browser makes no WebGL2 context.
-    Unusable,
-    /// A worker could not tell (no WebGL2 in workers, or the page's content security policy
-    /// forbids `blob:` workers): the rung asks on the page's thread, as it always did.
-    Unknown,
-}
+/// The worker confirms that WebGL2 is ready on a 1x1 offscreen canvas.
+const WORKER: &str = "let ready = false; try { if (self.WebGL2RenderingContext && self.OffscreenCanvas) { \
+const gl = new OffscreenCanvas(1, 1).getContext('webgl2'); ready = !!gl; \
+if (gl) { const l = gl.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } } catch (e) {} postMessage(ready);";
 
 thread_local! {
-    /// The answer, once known: the browser's GL does not go away while the page lives.
-    static KNOWN: RefCell<Option<Probe>> = const { RefCell::new(None) };
+    /// The result of the worker probe for this page.
+    static KNOWN: RefCell<Option<bool>> = const { RefCell::new(None) };
 }
 
-/// Whether the page's WebGL2 context can be made without stalling it. The first call waits
-/// (without blocking) for the browser to start its GL; later calls answer at once.
-pub(crate) async fn webgl2() -> Probe {
-    if let Some(p) = KNOWN.with_borrow(|k| *k) {
-        return p;
+/// True only when a worker has started WebGL2. When a worker cannot confirm it (for
+/// example, a policy blocks blob workers), keep drawing on the CPU.
+pub(crate) async fn webgl2_ready() -> bool {
+    if let Some(ready) = KNOWN.with_borrow(|k| *k) {
+        return ready;
     }
-    let p = probe().await;
-    KNOWN.with_borrow_mut(|k| *k = Some(p));
-    p
+    let ready = probe().await;
+    KNOWN.with_borrow_mut(|k| *k = Some(ready));
+    ready
 }
 
-async fn probe() -> Probe {
+async fn probe() -> bool {
     let opts = web_sys::BlobPropertyBag::new();
     opts.set_type("text/javascript");
     let parts = js_sys::Array::of1(&JsValue::from_str(WORKER));
     let Ok(blob) = web_sys::Blob::new_with_str_sequence_and_options(&parts, &opts) else {
-        return Probe::Unknown;
+        return false;
     };
-    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else { return Probe::Unknown };
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else { return false };
     let Ok(worker) = web_sys::Worker::new(&url) else {
         let _ = web_sys::Url::revoke_object_url(&url);
-        return Probe::Unknown;
+        return false;
     };
     // Resolves with the worker's answer, or `null` if it could not start.
     let w = worker.clone();
@@ -79,9 +65,5 @@ async fn probe() -> Probe {
     let got = JsFuture::from(answer).await.unwrap_or(JsValue::NULL);
     worker.terminate();
     let _ = web_sys::Url::revoke_object_url(&url);
-    match got.as_bool() {
-        Some(true) => Probe::Ready,
-        Some(false) => Probe::Unusable,
-        None => Probe::Unknown,
-    }
+    got.as_bool() == Some(true)
 }
