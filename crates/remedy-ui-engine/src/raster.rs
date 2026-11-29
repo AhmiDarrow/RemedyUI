@@ -2,7 +2,7 @@
 //! On freestanding targets it uses an allocator and software math, with no worker threads.
 
 use kurbo::{BezPath, Rect, RoundedRect, RoundedRectRadii, Shape};
-pub use vello_cpu::{Image, ImageSource, Pixmap, RenderContext, Resources, kurbo, peniko};
+pub use vello_cpu::{Image, ImageSource, Pixmap, RenderContext, Resources, Tint, TintMode, kurbo, peniko};
 
 /// Converts a rectangle with fitted physical corner radii into the path the CPU
 /// renderer fills or clips against.
