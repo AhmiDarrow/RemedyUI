@@ -157,12 +157,12 @@ fn window(id: usize, x: usize, y: usize) -> Option<()> {
             2 if event.number("a")? != 0 => {
                 let px = event.field("b")?.parse::<i32>().ok()? as f32;
                 let py = event.field("c")?.parse::<i32>().ok()? as f32;
-                if let Some(target) = window.tree.hit_test(Point::new(px, py)) {
-                    if window.tree.focus(target).ok()? {
-                        window.adjust(target, Adjust::Pointer(px))?;
-                        dragging = Some(target);
-                        dirty = true;
-                    }
+                if let Some(target) = window.tree.hit_test(Point::new(px, py))
+                    && window.tree.focus(target).ok()?
+                {
+                    window.adjust(target, Adjust::Pointer(px))?;
+                    dragging = Some(target);
+                    dirty = true;
                 }
             }
             2 => dragging = None,
