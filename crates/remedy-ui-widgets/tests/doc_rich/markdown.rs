@@ -107,8 +107,9 @@ fn tight_plain_list_items_keep_the_text_and_skip_the_body_wrapper() {
         assert!(find(item, "md_item_body").is_empty());
         assert!(texts(item).iter().any(|text| text == expected));
     }
-    assert_eq!(with_role(&items[2], Role::Link).len(), 1);
-    assert_eq!(find(&items[2], "md_item_body").len(), 1);
+    let Some(link_item) = items.last() else { unreachable!("the linked list item") };
+    assert_eq!(with_role(link_item, Role::Link).len(), 1);
+    assert_eq!(find(link_item, "md_item_body").len(), 1);
     assert_eq!(find(&doc, "md_marker").iter().map(name).collect::<Vec<_>>(), ["8.", "9.", "10."]);
 }
 
@@ -117,7 +118,11 @@ fn tight_plain_list_does_not_add_gaps_between_line_boxes() {
     let gap = |source: &str| {
         let (_ui, doc, _) = shown(source);
         let items = with_role(&doc, Role::ListItem);
-        items[1].bounds().unwrap().min.y - items[0].bounds().unwrap().max.y
+        let [first, second] = items.as_slice() else { unreachable!("two list items") };
+        let (Some(first), Some(second)) = (first.bounds(), second.bounds()) else {
+            unreachable!("both items were laid out")
+        };
+        second.min.y - first.max.y
     };
     assert!(gap("1. First\n2. Second\n").abs() < 0.01);
     assert!(gap("1. First\n2. **Second**\n") > 0.0);
