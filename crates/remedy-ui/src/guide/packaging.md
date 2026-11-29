@@ -105,11 +105,16 @@ relaunch_after_update = true
 # Files are plain names and keys sit under Software\; the app's data is never touched.
 # If it put its shortcut in a Start menu folder (Tauri's NSIS `startMenuFolder`), name that
 # one folder: setup removes "<name>.lnk" in it, then the folder only if that left it empty.
+# If the old app's Tauri updater installs this setup (it runs `<setup> /P /R /UPDATE /ARGS`,
+# which Inno Setup does not know), `tauri_updater = true` makes that launch silent: setup
+# starts itself again with /VERYSILENT and the first copy ends. With relaunch_after_update the
+# new app then starts.
 [windows.replaces]
 uninstall_key = "Notes"
 files = ["notes.exe", "uninstall.exe"]
 registry = ['Software\Maker\Notes']
 start_menu_folder = "Maker"
+tauri_updater = true
 
 [linux]
 # Optional: files and folders installed beside the program (in `bin/`).
