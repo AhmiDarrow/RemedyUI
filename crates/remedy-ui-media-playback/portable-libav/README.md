@@ -2,8 +2,8 @@
 
 This directory builds a decoder library for H.264, AAC, and MP3 from FFmpeg
 9.1. The same C calls work from a native program and an Emscripten worker. The
-browser player can use the shim as its elementary decoder through an opt-in
-worker. The default playback backends remain available.
+Rust player can use the shim through the opt-in `portable-libav` feature, which
+uses a worker on the web. The default playback backends remain available.
 
 ## Build
 
@@ -70,3 +70,22 @@ Other pixel or audio layouts return `RU_AV_UNSUPPORTED`. The browser adapter
 keeps the audio device as its playback clock. It waits for the decoded audio
 format before opening the audio sink, and reports later audio format changes
 as errors.
+
+## Native player
+
+Enable `remedy-ui/portable-libav` and pass a host from
+`remedy_ui::playback::portable_native_host` to `Player::open` or `Player::empty`.
+The constructor accepts the absolute path to a trusted library built from
+the matching shim. Loading a native library runs code, so the application
+must control which library it installs and loads.
+
+The selected host uses the bundled decoders for HLS, the same Rust HLS
+reader as the default host, and the platform's HTTP transport and audio
+output. The decoder reports the first decoded PCM format before the player
+opens its audio device. Other media continue through the platform host.
+
+```sh
+REMEDY_TEST_PORTABLE_LIBAV=/path/to/native-out/libremedy_avcodec.so \
+  cargo test -p remedy-ui-media-playback --features portable-libav --test hls \
+    portable_host_decodes_hls_and_restarts_after_seek -- --ignored
+```

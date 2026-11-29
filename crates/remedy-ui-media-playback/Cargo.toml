@@ -27,6 +27,7 @@ media-session = ["remedy-ui-platform/services-desktop"]
 ## `Player::set_keep_awake`: the screen held on while video plays, through the desktop
 ## services' power inhibit (Windows, macOS, Linux, Android, a browser's Screen Wake Lock).
 keep-awake = ["remedy-ui-platform/services-desktop"]
+## Independent software decoders for HLS. The application supplies the decoder shim.
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = [
@@ -55,7 +56,7 @@ windows = { version = "=0.62.2", features = [
 # GStreamer (Linux) and the NDK's media and audio libraries (Android) are the system's own,
 # opened at run time: nothing is linked or bundled, and a machine without them gets a clear
 # `Unsupported` rather than an app that will not start.
-[target.'cfg(any(target_os = "android", all(unix, not(any(target_os = "macos", target_os = "ios")))))'.dependencies]
+[target.'cfg(any(windows, all(unix, not(target_os = "ios"))))'.dependencies]
 libloading = { version = "=0.8.9" }
 
 # A browser page: its WebCodecs decoders and WebAudio, and the web bridge's file store for

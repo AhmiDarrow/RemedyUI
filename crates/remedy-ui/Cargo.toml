@@ -88,6 +88,7 @@ markup = ["widgets", "remedy-ui-widgets/rui"]
 ## platform's decoders, kept in sync by the sound clock, with the `player` widget and
 ## captions. Wire its full-screen request to `Window::set_fullscreen`.
 playback = ["widgets", "video", "dep:remedy-ui-media-playback"]
+portable-libav = ["playback", "remedy-ui-media-playback/portable-libav"]
 ## Terminals (`remedy_ui::term`): VT and xterm emulation with scrollback, selection, links,
 ## input methods and true color; the app keeps the PTY.
 term = ["widgets", "dep:remedy-ui-widgets-term"]
