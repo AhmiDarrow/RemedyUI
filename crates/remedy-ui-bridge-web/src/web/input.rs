@@ -111,11 +111,16 @@ fn pointer(w: &Rc<Win>, e: &web_sys::PointerEvent, phase: PointerPhase) {
 /// Makes the window the one the keyboard talks to, unless focus is already inside it (the
 /// hidden text field keeps it while a field edits).
 fn take_focus(w: &Win) {
-    let inside = dom::active_element().is_some_and(|a| w.frame.contains(Some(&a)));
-    if !inside {
-        let target = w.aria.focused_element().unwrap_or_else(|| w.surface.clone());
+    let inside = || dom::active_element().is_some_and(|a| w.frame.contains(Some(&a)));
+    if !inside() {
         w.aria.moving_focus.set(true);
-        dom::focus(&target);
+        if let Some(target) = w.aria.focused_element() {
+            dom::focus(&target);
+        }
+        // On the first press the mirror's focus can be a plain, unfocusable root.
+        if !inside() {
+            dom::focus(&w.surface);
+        }
         w.aria.moving_focus.set(false);
     }
 }
