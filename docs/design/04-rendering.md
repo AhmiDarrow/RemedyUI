@@ -219,8 +219,8 @@ a tested tolerance.
    minutes to do, so the WebGL2 rung first has a worker make a context on an
    `OffscreenCanvas` and waits for it without blocking: the window draws on the CPU renderer
    meanwhile and moves to the GPU once the browser's GL answers (the page's own context is
-   then made at once). A browser whose workers cannot tell asks on the page's thread as
-   before.
+   then made at once). If the worker cannot confirm WebGL2, the window stays on the CPU.
+   This also covers pages whose content security policy blocks blob workers.
 2. **Which renderer a window uses.** By default (`RendererChoice::Auto`) a window starts on
    the CPU renderer, which costs no GPU driver memory, and moves to the GPU once its frames
    take longer than 6 ms on average; heavy content (a Prism effect over its cost threshold)
