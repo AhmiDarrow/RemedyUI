@@ -377,6 +377,38 @@ impl Placement {
     }
 }
 
+/// Opens a mirror link's address in a new tab. The address is the link's own (`#/settings`,
+/// a path under the router's base, `https://…`), so it opens as the browser would open the
+/// `<a href>`: the app's own pages as they are, another site's without a way back into this
+/// page, and nothing that is neither.
+fn open_link(href: &str) {
+    let Some(w) = web_sys::window() else { return };
+    if href.starts_with(['#', '/']) && !href.starts_with("//") {
+        let _ = w.open_with_url_and_target(href, "_blank");
+    } else if remedy_ui_core::host::is_openable_url(href) {
+        let _ = w.open_with_url_and_target_and_features(href, "_blank", "noopener,noreferrer");
+    }
+}
+
+/// The address of the app's link an event happened on (a mirror `<a href>`), if any.
+fn link_href(target: Option<web_sys::EventTarget>) -> Option<String> {
+    let el = target?.dyn_into::<web_sys::Element>().ok()?;
+    el.closest("a[href]").ok()??.get_attribute("href")
+}
+
+/// The node an event happened on (its element or one inside it).
+fn node_of(target: Option<web_sys::EventTarget>) -> Option<NodeId> {
+    let el = target?.dyn_into::<web_sys::Element>().ok()?;
+    let node = el.closest("[data-node]").ok()??;
+    node.get_attribute("data-node")?.parse::<u64>().ok().map(NodeId)
+}
+
+fn action(window: WindowId, target: NodeId, action: Action) {
+    let tree = super::driver().and_then(|d| d.window(window)).map_or(TreeId::ROOT, |w| w.aria.tree.get());
+    let request = ActionRequest { action, target_tree: tree, target_node: target, data: None };
+    post(HostEvent::Accessibility(window, AccessibilityEvent::Action(request)));
+}
+
 #[cfg(test)]
 mod tests {
     use remedy_ui_core::host::accesskit::{Role, TreeInfo};
@@ -423,36 +455,4 @@ mod tests {
         assert_eq!(el.get_attribute("aria-label").as_deref(), Some("Item"));
         assert_eq!(mirror.focused_element().as_ref(), Some(&el));
     }
-}
-
-/// Opens a mirror link's address in a new tab. The address is the link's own (`#/settings`,
-/// a path under the router's base, `https://…`), so it opens as the browser would open the
-/// `<a href>`: the app's own pages as they are, another site's without a way back into this
-/// page, and nothing that is neither.
-fn open_link(href: &str) {
-    let Some(w) = web_sys::window() else { return };
-    if href.starts_with(['#', '/']) && !href.starts_with("//") {
-        let _ = w.open_with_url_and_target(href, "_blank");
-    } else if remedy_ui_core::host::is_openable_url(href) {
-        let _ = w.open_with_url_and_target_and_features(href, "_blank", "noopener,noreferrer");
-    }
-}
-
-/// The address of the app's link an event happened on (a mirror `<a href>`), if any.
-fn link_href(target: Option<web_sys::EventTarget>) -> Option<String> {
-    let el = target?.dyn_into::<web_sys::Element>().ok()?;
-    el.closest("a[href]").ok()??.get_attribute("href")
-}
-
-/// The node an event happened on (its element or one inside it).
-fn node_of(target: Option<web_sys::EventTarget>) -> Option<NodeId> {
-    let el = target?.dyn_into::<web_sys::Element>().ok()?;
-    let node = el.closest("[data-node]").ok()??;
-    node.get_attribute("data-node")?.parse::<u64>().ok().map(NodeId)
-}
-
-fn action(window: WindowId, target: NodeId, action: Action) {
-    let tree = super::driver().and_then(|d| d.window(window)).map_or(TreeId::ROOT, |w| w.aria.tree.get());
-    let request = ActionRequest { action, target_tree: tree, target_node: target, data: None };
-    post(HostEvent::Accessibility(window, AccessibilityEvent::Action(request)));
 }
