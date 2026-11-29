@@ -4,6 +4,7 @@ use super::error::ReactiveError;
 use super::runtime::Runtime;
 use spin::Once;
 
+#[cfg(target_os = "none")]
 #[allow(unsafe_code)]
 mod ffi;
 
