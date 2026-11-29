@@ -8,8 +8,54 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-11-29
+
+### Changed
+
+- Browser CPU rendering reuses pixel buffers and converts premultiplied alpha faster while
+  preserving the same output pixels. CPU compositing also skips repeated processing of
+  dirty regions in scenes without backdrop filters.
+
 ### Fixed
 
+- Browser work queued before an app exits is discarded. A stale callback can no longer
+  throw after the app closes or disrupt a restart.
+- Isolated media decoding accounts for helper launch latency separately from processing
+  time. Slow launches get more wall-clock time without increasing the decoder's CPU budget.
+
+## [1.3.0] - 2026-11-29
+
+### Added
+
+- **Rendering statistics.** The performance overlay and `Ui::last_rendering_stats` report
+  tiles rastered, reused, and left pending, plus the time spent rastering.
+- **Optional WebGL rendering in a browser worker.** Package web apps with
+  `cargo remedy package --target web --webgl-worker` to run WebGL compositing in a dedicated worker.
+- **`[windows.replaces] tauri_updater = true`: an update from a Tauri app installs silently.** A Tauri updater runs the downloaded setup as `<setup> /P /R /UPDATE /ARGS ...` and quits; Inno Setup knows none of those switches, so the person saw the wizard. With this set, setup started that way starts itself again with `/VERYSILENT` and the first copy ends without a word; with `relaunch_after_update` the new app then starts. Any other launch is unchanged.
+
+### Changed
+
+- **Smoother scrolling and zoom.** Tile planning reuses cached work as content moves.
+  Tables mount visible rows first after large jumps. Document previews stay visible while
+  sharp tiles arrive and upload over several frames.
+- **Less work on the browser's main thread.** CPU canvas drawing reuses upload buffers,
+  and accessibility geometry updates touch fewer DOM nodes.
+- **CPU raster worker pool.** The vendored CPU renderer uses standard-library workers
+  for native parallel drawing.
+
+### Fixed
+
+- **Browser input and rendering.** The first pointer press brings keyboard focus into the app.
+  Focus survives accessibility mirror updates and character shortcuts work when the browser
+  returns focus to the page. Closed windows cancel their pending frames.
+- **Browser GPU startup.** The CPU canvas keeps drawing while the GPU initializes.
+  Startup failures are reported so the app can keep presenting on the CPU.
+- **Faster Firefox rendering startup.** Browser surfaces with the same pixel format as the
+  compositor reuse its GPU renderer and pipelines.
+- **Tile bounds and transparent video.** Invalid tile coordinates are bounded and transparent
+  holes in opaque GPU windows stay transparent.
+- **Media playback on macOS.** HTTP and file reads for HLS respect the configured byte limit.
+- **Markdown layout.** Tight lists keep their configured line height.
 - **`[windows.replaces]` can remove a shortcut from a Start menu folder.** An earlier installer that used one (Tauri's NSIS `startMenuFolder`) left a broken shortcut behind. Name the folder as `start_menu_folder`: setup removes the app's shortcut in it, and the folder only if that leaves it empty.
 - **A slow frame never turns the graphics card off.** 1.2.0 still counted a second slow present in a run as a hang, and apps that load a long first view (a chat with its history) hit that seconds after start, then drew on the software adapter. A present that returns is now always a slow frame: its record is withdrawn, the device stays, and the frame is written to `render_gpu::health::SLOW_FILE` (`gpu-slow.txt` in the health folder) with how long it took. Only a present that never returns is recorded as a hang.
 - **Windows never draw on a software adapter.** WARP or llvmpipe run the GPU code path on every core (nine busy cores for an idle window on Windows); app windows now skip that rung and fall back to the CPU renderer, which redraws only what changed. `LadderOptions::default` keeps the software rung for code that wants a device anyway.

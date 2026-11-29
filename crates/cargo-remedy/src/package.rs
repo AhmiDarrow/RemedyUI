@@ -248,6 +248,7 @@ fn replaces_icons(p: &Project, exe_name: &str) -> String {
 /// per-machine MSI build with `msiexec`, then removes only the per-user build's named files,
 /// its shortcuts and keys. The app's data lives elsewhere and is never touched. Setup stops,
 /// with the old install still working, if the program stays open or the MSI uninstall fails.
+/// With `tauri_updater`, a launch by the old app's Tauri updater installs silently.
 fn replaces_code(p: &Project) -> String {
     let Some(r) = &p.windows_replaces else { return String::new() };
     const CODE: &str = r#"[Code]
@@ -278,8 +279,48 @@ begin
       end;
 end;
 
-function InitializeSetup(): Boolean;
+// Run by a Tauri updater: `<setup> /P /R /UPDATE /ARGS <app args>` (passive; `/S` when
+// quiet). Only what comes before /ARGS is the updater's.
+function StartedByTauriUpdater(): Boolean;
+var
+  I: Integer;
+  Update, Quiet: Boolean;
 begin
+  Update := False;
+  Quiet := False;
+  I := 1;
+  while (I <= ParamCount) and (CompareText(ParamStr(I), '/ARGS') <> 0) do
+  begin
+    if CompareText(ParamStr(I), '/UPDATE') = 0 then
+      Update := True
+    else if (CompareText(ParamStr(I), '/P') = 0) or (CompareText(ParamStr(I), '/S') = 0) then
+      Quiet := True;
+    I := I + 1;
+  end;
+  Result := Update and Quiet;
+end;
+
+function InitializeSetup(): Boolean;
+var
+  Me: String;
+  Code: Integer;
+begin
+  // Inno Setup has no way to turn silent once it runs, and knows none of those switches, so
+  // it ends here without a word and a hidden PowerShell starts it again very silently. The
+  // setup file stays locked until this copy has exited: PowerShell waits for that (at most a
+  // minute). If PowerShell cannot start, the wizard runs as before.
+  Me := ExpandConstant('{srcexe}');
+  StringChangeEx(Me, '''', '''''', True);
+  if (@TAURI_UPDATER@) and StartedByTauriUpdater()
+    and Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -WindowStyle Hidden -Command "$f = ''' + Me + '''; '
+      + 'for ($i = 0; $i -lt 300; $i++) { try { [IO.File]::OpenRead($f).Close(); break } catch { Start-Sleep -Milliseconds 200 } }; '
+      + 'Start-Process -FilePath $f -ArgumentList ''/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER''"',
+      '', SW_HIDE, ewNoWait, Code) then
+  begin
+    Result := False;
+    Exit;
+  end;
   if RegQueryStringValue(HKCU, OldUninstallKey, 'InstallLocation', OldDir) then
     OldDir := RemoveBackslashUnlessRoot(RemoveQuotes(OldDir))
   else
@@ -367,6 +408,7 @@ begin
         .collect();
     CODE.replace("@KEY@", &r.uninstall_key)
         .replace("@MSI_WANTED@", if r.msi_name.is_some() { "True" } else { "False" })
+        .replace("@TAURI_UPDATER@", if r.tauri_updater { "True" } else { "False" })
         .replace("@MSI@", r.msi_name.as_deref().unwrap_or(""))
         .replace("@MUTEX_WANTED@", if r.mutex.is_some() { "True" } else { "False" })
         .replace("@MUTEX@", r.mutex.as_deref().unwrap_or(""))
@@ -730,6 +772,7 @@ mod tests {
             mutex: Some("notes-running".into()),
             msi_name: Some("Notes".into()),
             start_menu_folder: Some("Maker Apps".into()),
+            tauri_updater: false,
         });
         let iss =
             inno_script(&p, Path::new("C:/x/notes.exe"), Path::new("C:/x/app.ico"), Path::new("C:/out"), "n");
@@ -746,6 +789,7 @@ mod tests {
             r"DeleteFile(ExpandConstant('{userprograms}') + '\Maker Apps\Notes.lnk');",
             r"RemoveDir(ExpandConstant('{userprograms}') + '\Maker Apps');",
             r#"Name: "{autodesktop}\Notes"; Filename: "{app}\notes.exe"; Check: HadOldDesktopIcon"#,
+            "if (False) and StartedByTauriUpdater()",
         ] {
             assert!(iss.contains(want), "{want}\n{iss}");
         }
@@ -756,5 +800,35 @@ mod tests {
         let iss =
             inno_script(&p, Path::new("C:/x/notes.exe"), Path::new("C:/x/app.ico"), Path::new("C:/out"), "n");
         assert!(!iss.contains("Maker Apps") && !iss.contains("@DELETE"), "only when named: {iss}");
+    }
+
+    #[test]
+    fn a_tauri_updater_launch_installs_silently_and_reopens() {
+        let mut p = project();
+        p.windows_relaunch_silent = true;
+        p.windows_replaces = Some(crate::project::Replaces {
+            uninstall_key: "Notes".into(),
+            files: vec!["notes.exe".into()],
+            registry: Vec::new(),
+            mutex: None,
+            msi_name: None,
+            start_menu_folder: None,
+            tauri_updater: true,
+        });
+        let iss =
+            inno_script(&p, Path::new("C:/x/notes.exe"), Path::new("C:/x/app.ico"), Path::new("C:/out"), "n");
+        for want in [
+            "if (True) and StartedByTauriUpdater()",
+            "Me := ExpandConstant('{srcexe}');",
+            "[IO.File]::OpenRead($f).Close(); break",
+            "Start-Process -FilePath $f -ArgumentList ''/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER''",
+            "CompareText(ParamStr(I), '/ARGS') <> 0",
+            "CompareText(ParamStr(I), '/UPDATE') = 0",
+            // The silent run starts the app afterwards.
+            "Flags: nowait postinstall\n",
+        ] {
+            assert!(iss.contains(want), "{want}\n{iss}");
+        }
+        assert!(!iss.contains('@'), "every placeholder is filled: {iss}");
     }
 }

@@ -6,6 +6,7 @@
 
 /// An sRGB color with straight alpha, each channel 0.0 to 1.0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "geometry-serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Color {
     /// Red, sRGB-encoded.
     pub r: f32,

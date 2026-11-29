@@ -8,7 +8,7 @@ use remedy_ui_core::input::ScrollPhysics;
 use remedy_ui_core::{Color, CornerRadii, Point, Rect, Size, Vec2};
 use remedy_ui_engine::compositor::{Compositor, Layer, LayerId, LayerTree};
 use remedy_ui_engine::paint::{
-    Blend, Brush, DisplayList, GlyphRun, Image, Item, Path, Sampling, Stop, Stroke,
+    Affine, Blend, Brush, DisplayList, GlyphRun, Image, Item, Path, Sampling, Stop, Stroke,
 };
 use remedy_ui_engine::render_cpu::{CpuCompositor, CpuRenderer, Frame};
 use remedy_ui_engine::render_gpu::*;
@@ -549,6 +549,83 @@ fn small_tiles_rastered_together_match_the_cpu_every_frame() {
         assert!(differing(&a, &b, 8) * 1000 <= (w * h) as usize, "frame {frame}");
     }
     assert!(g.renderer().context().take_errors().is_empty());
+}
+
+#[test]
+fn adjacent_image_tiles_match_a_single_draw_across_tile_edges() {
+    let (w, h) = (384, 320);
+    let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
+    let mut list = DisplayList::new();
+    list.push(Item::Image {
+        image: Image::new(
+            2,
+            2,
+            Arc::from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]),
+        ),
+        rect: bounds,
+        radii: CornerRadii::ZERO,
+        sampling: Sampling::Linear,
+    });
+    list.fill_rounded(
+        Rect::new(161.5, 192.5, 304.0, 291.0),
+        CornerRadii::all(18.0),
+        Brush::Solid(Color::rgba8(30, 40, 50, 150)),
+    );
+    let mut renderer = gpu();
+    let mut gpu =
+        GpuCompositor::new(GpuRenderer::new(renderer.context().clone(), None), LadderOptions::default());
+    let reference = renderer.render(&list, w, h, 1.0, Color::BLACK);
+    let mut compositor = Compositor::new(w, h, 1.0, ScrollPhysics::CLAMPED);
+    compositor.commit(LayerTree::new(vec![Layer::new(LayerId(1), bounds, list)]));
+    let plan = compositor.frame(Duration::ZERO);
+    assert_eq!(plan.raster.len(), 4);
+    let (Ok(a), Ok(b)) = (reference, gpu.present_to_frame(&plan, w, h, Color::BLACK)) else {
+        unreachable!("both GPU paths present")
+    };
+    assert_eq!(differing(&a, &b, 2), 0, "the tile boundaries preserve sampling and blending");
+    assert!(renderer.context().take_errors().is_empty());
+}
+
+#[test]
+fn pixel_aligned_image_clip_matches_a_layer_clip() {
+    let clip = Rect::new(11.0, 9.0, 25.0, 31.0);
+    let image = Item::Image {
+        image: Image::new(
+            2,
+            2,
+            Arc::from([255, 0, 0, 255, 0, 128, 0, 128, 0, 0, 255, 255, 128, 128, 128, 128]),
+        ),
+        rect: Rect::new(1.0, 3.0, 37.0, 40.0),
+        radii: CornerRadii::ZERO,
+        sampling: Sampling::Linear,
+    };
+    let list = |direct: bool| {
+        let mut list = DisplayList::new();
+        list.push_clip(clip, CornerRadii::ZERO);
+        if !direct {
+            list.push(Item::PushTransform(Affine::IDENTITY));
+        }
+        list.push(image.clone());
+        if !direct {
+            list.push(Item::PopTransform);
+        }
+        list.pop_clip();
+        list
+    };
+    let (direct, layer) = (list(true), list(false));
+    let (w, h) = (48, 48);
+    let mut cpu = CpuRenderer::new();
+    let mut gpu = gpu();
+    let (Ok(a), Ok(b)) =
+        (cpu.render(&direct, w, h, 1.0, Color::BLACK), cpu.render(&layer, w, h, 1.0, Color::BLACK))
+    else {
+        unreachable!("both CPU paths render")
+    };
+    assert_eq!(differing(&a, &b, 1), 0);
+    let a = gpu.render(&direct, w, h, 1.0, Color::BLACK);
+    let b = gpu.render(&layer, w, h, 1.0, Color::BLACK);
+    let (Ok(a), Ok(b)) = (a, b) else { unreachable!("both GPU paths render") };
+    assert_eq!(differing(&a, &b, 1), 0);
 }
 
 /// Text turned 90° and 30°: the GPU draws the turned glyphs as the CPU reference does (one
