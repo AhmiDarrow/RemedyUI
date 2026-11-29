@@ -23,6 +23,13 @@ use crate::convert;
 struct Entry {
     el: HtmlElement,
     node: Node,
+    placement: Option<Placement>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Placement {
+    Flow,
+    Absolute { x: f64, y: f64, width: f64, height: f64 },
 }
 
 /// One window's mirror.
@@ -124,6 +131,7 @@ impl Mirror {
     /// Applies an update: new and changed nodes, their children's order, nodes no longer in
     /// the tree, and the focus.
     pub(crate) fn update(&self, update: TreeUpdate) {
+        let root_changed = update.tree.as_ref().is_some_and(|info| self.root.get() != Some(info.root));
         if let Some(info) = &update.tree {
             self.root.set(Some(info.root));
             self.tree.set(update.tree_id);
@@ -133,40 +141,62 @@ impl Mirror {
         let inside = super::driver()
             .and_then(|d| d.window(self.window))
             .is_some_and(|w| dom::active_element().is_some_and(|a| w.frame.contains(Some(&a))));
-        let mut changed: Vec<NodeId> = Vec::with_capacity(update.nodes.len());
+        let mut reordered = Vec::new();
+        let mut reposition = root_changed;
         {
             let mut nodes = self.nodes.borrow_mut();
             for (id, node) in update.nodes {
                 // A link is a real `<a href>`, so the browser opens it in a new tab.
                 let tag = if node.url().is_some() { "A" } else { "DIV" };
                 match nodes.get_mut(&id) {
-                    Some(e) if e.el.tag_name() == tag => {
-                        apply(&e.el, &node, id);
+                    Some(e) if e.node.url().is_some() == node.url().is_some() => {
+                        if e.node.children() != node.children() {
+                            reordered.push(id);
+                            reposition = true;
+                        }
+                        if e.node.bounds() != node.bounds() {
+                            reposition = true;
+                            // Bounds alone do not change any role, text or other DOM attribute.
+                            if let Some(bounds) = node.bounds() {
+                                e.node.set_bounds(bounds);
+                            } else {
+                                e.node.clear_bounds();
+                            }
+                        }
+                        if e.node != node {
+                            apply(&e.el, &node, id);
+                        }
                         e.node = node;
                     }
                     old => {
                         let Some(el) = dom::element::<HtmlElement>(&tag.to_ascii_lowercase()) else {
                             continue;
                         };
-                        dom::style(&el, &[("position", "absolute"), ("margin", "0"), ("padding", "0")]);
+                        dom::style(&el, &[("margin", "0"), ("padding", "0")]);
                         let _ = el.set_attribute("data-node", &id.0.to_string());
                         apply(&el, &node, id);
                         if let Some(old) = old {
                             // It became a link or stopped being one: same place, new tag.
                             let _ = old.el.replace_with_with_node_1(&el);
                         }
-                        nodes.insert(id, Entry { el, node });
+                        nodes.insert(id, Entry { el, node, placement: None });
+                        reordered.push(id);
+                        reposition = true;
                     }
                 }
-                changed.push(id);
             }
         }
-        self.arrange(&changed);
-        self.prune();
+        if root_changed || !reordered.is_empty() {
+            self.arrange(&reordered);
+            self.prune();
+        }
+        if reposition {
+            self.place_tree();
+        }
         self.set_focus(update.focus, inside);
     }
 
-    /// Puts each changed node's children in its element, in order, and places them.
+    /// Puts each changed node's children in its element, in order.
     fn arrange(&self, changed: &[NodeId]) {
         let nodes = self.nodes.borrow();
         if let Some(root) = self.root.get().and_then(|r| nodes.get(&r))
@@ -189,37 +219,27 @@ impl Mirror {
                 }
             }
         }
-        // Positions are relative to the nearest ancestor with bounds (nodes without bounds
-        // are not positioned, so their children measure from further up).
-        let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
-        for (id, e) in nodes.iter() {
-            for c in e.node.children() {
-                parents.insert(*c, *id);
+    }
+
+    /// Carry the nearest positioned ancestor's origin down the tree. A static
+    /// intermediary's children still measure from that positioned ancestor.
+    fn place_tree(&self) {
+        let Some(root) = self.root.get() else { return };
+        let mut nodes = self.nodes.borrow_mut();
+        let mut pending = vec![(root, None)];
+        let mut seen = HashSet::with_capacity(nodes.len());
+        while let Some((id, parent)) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
             }
-        }
-        let origin = |id: NodeId| {
-            let mut at = parents.get(&id).copied();
-            let mut hops = 0usize;
-            while let Some(p) = at {
-                if let Some(b) = nodes.get(&p).and_then(|e| e.node.bounds()) {
-                    return Some(b);
-                }
-                hops += 1;
-                if hops > nodes.len() {
-                    break;
-                }
-                at = parents.get(&p).copied();
+            let Some(e) = nodes.get_mut(&id) else { continue };
+            let bounds = e.node.bounds();
+            let placement = Placement::relative(bounds, parent);
+            if e.placement != Some(placement) {
+                placement.apply(&e.el, e.placement);
+                e.placement = Some(placement);
             }
-            None
-        };
-        for id in changed {
-            let Some(e) = nodes.get(id) else { continue };
-            place(&e.el, e.node.bounds(), origin(*id));
-            for c in e.node.children() {
-                if let Some(ce) = nodes.get(c) {
-                    place(&ce.el, ce.node.bounds(), origin(*c));
-                }
-            }
+            pending.extend(e.node.children().iter().map(|&child| (child, bounds.or(parent))));
         }
     }
 
@@ -308,23 +328,87 @@ fn apply(el: &HtmlElement, node: &Node, _id: NodeId) {
     }
 }
 
-/// Lays an element over where its node is drawn, relative to its parent's box.
-fn place(el: &HtmlElement, bounds: Option<Rect>, parent: Option<Rect>) {
-    let Some(b) = bounds else {
-        dom::style(el, &[("position", "static"), ("width", "auto"), ("height", "auto")]);
-        return;
-    };
-    let (px, py) = parent.map_or((0.0, 0.0), |p| (p.x0, p.y0));
-    dom::style(
-        el,
-        &[
-            ("position", "absolute"),
-            ("left", &format!("{}px", b.x0 - px)),
-            ("top", &format!("{}px", b.y0 - py)),
-            ("width", &format!("{}px", (b.x1 - b.x0).max(0.0))),
-            ("height", &format!("{}px", (b.y1 - b.y0).max(0.0))),
-        ],
-    );
+impl Placement {
+    fn relative(bounds: Option<Rect>, parent: Option<Rect>) -> Self {
+        let Some(b) = bounds else { return Self::Flow };
+        let (px, py) = parent.map_or((0.0, 0.0), |p| (p.x0, p.y0));
+        Self::Absolute {
+            x: b.x0 - px,
+            y: b.y0 - py,
+            width: (b.x1 - b.x0).max(0.0),
+            height: (b.y1 - b.y0).max(0.0),
+        }
+    }
+
+    fn apply(self, el: &HtmlElement, previous: Option<Self>) {
+        let Self::Absolute { x, y, width, height } = self else {
+            dom::style(el, &[("position", "static"), ("width", "auto"), ("height", "auto")]);
+            return;
+        };
+        let style = el.style();
+        let previous = match previous {
+            Some(Self::Absolute { x, y, width, height }) => [Some(x), Some(y), Some(width), Some(height)],
+            _ => {
+                let _ = style.set_property("position", "absolute");
+                [None; 4]
+            }
+        };
+        for ((name, value), old) in
+            [("left", x), ("top", y), ("width", width), ("height", height)].into_iter().zip(previous)
+        {
+            if old != Some(value) {
+                let _ = style.set_property(name, &format!("{value}px"));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use remedy_ui_core::host::accesskit::{Role, TreeInfo};
+    use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
+
+    use super::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    #[wasm_bindgen_test]
+    fn moving_an_ancestor_repositions_unchanged_descendants_through_static_nodes() {
+        let mirror = Mirror::new(
+            dom::element::<HtmlElement>("div").unwrap_or_else(|| unreachable!("test mirror root")),
+            WindowId(1),
+        );
+        let (root_id, group_id, item_id) = (NodeId(1), NodeId(2), NodeId(3));
+        let mut root = Node::new(Role::Window);
+        root.set_bounds(Rect::new(0.0, 20.0, 100.0, 120.0));
+        root.set_children(vec![group_id]);
+        let mut group = Node::new(Role::Group);
+        group.set_children(vec![item_id]);
+        let mut item = Node::new(Role::Button);
+        item.set_label("Item");
+        item.set_bounds(Rect::new(10.0, 30.0, 50.0, 60.0));
+
+        mirror.update(TreeUpdate {
+            nodes: vec![(root_id, root.clone()), (group_id, group), (item_id, item)],
+            tree: Some(TreeInfo::new(root_id)),
+            tree_id: TreeId::ROOT,
+            focus: item_id,
+        });
+        let el = mirror.focused_element().unwrap_or_else(|| unreachable!("mirrored button"));
+        assert_eq!(el.style().get_property_value("top").ok().as_deref(), Some("10px"));
+        assert_eq!(el.parent_element().and_then(|p| p.get_attribute("data-node")).as_deref(), Some("2"));
+
+        root.set_bounds(Rect::new(0.0, 15.0, 100.0, 115.0));
+        mirror.update(TreeUpdate {
+            nodes: vec![(root_id, root)],
+            tree: None,
+            tree_id: TreeId::ROOT,
+            focus: item_id,
+        });
+        assert_eq!(el.style().get_property_value("top").ok().as_deref(), Some("15px"));
+        assert_eq!(el.get_attribute("aria-label").as_deref(), Some("Item"));
+        assert_eq!(mirror.focused_element().as_ref(), Some(&el));
+    }
 }
 
 /// Opens a mirror link's address in a new tab. The address is the link's own (`#/settings`,
