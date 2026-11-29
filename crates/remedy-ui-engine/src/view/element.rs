@@ -3419,8 +3419,8 @@ impl El {
     }
 
     /// With `on`, the element's box is a window onto what is under the app's window: it is
-    /// cleared to transparent (inside its corners) where its own painting would go, and
-    /// what is drawn after it (its children, siblings over it) draws over. A page's own
+    /// cleared to transparent inside its corners and its background is skipped. Its
+    /// border, custom drawing, children and later siblings can draw over it. A page's own
     /// `<video>` placed under the canvas shows there, decoded and composited by the
     /// browser as on any page, with nothing redrawn per frame. Holes clear the window's
     /// picture only outside group opacity and filters around the element.

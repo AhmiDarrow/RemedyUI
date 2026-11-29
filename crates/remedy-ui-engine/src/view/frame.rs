@@ -191,15 +191,19 @@ fn record(
     let rect = Rect::from_origin_size(Point::ZERO, size);
     let radii = corners(s, rtl);
     // The box's own drawing on the device grid, as browsers draw backgrounds and borders.
-    if s.background.a > 0.0 {
-        list.fill_rounded(boxed, radii, Brush::Solid(s.background));
-    }
-    // The last layer is the lowest, as CSS stacks `background-image`.
-    for g in s.background_layers.iter().rev() {
-        let brush = gradient_brush(g, boxed.size(), theme);
-        list.push(Item::PushTransform(Affine::translate(boxed.min.to_vec2())));
-        list.fill_rounded(Rect::from_origin_size(Point::ZERO, boxed.size()), radii, brush);
-        list.push(Item::PopTransform);
+    // A see-through element leaves a hole in the composite. Its drawing is
+    // recorded in the inner layer, where a background would fill the hole again.
+    if !d.see_through {
+        if s.background.a > 0.0 {
+            list.fill_rounded(boxed, radii, Brush::Solid(s.background));
+        }
+        // The last layer is the lowest, as CSS stacks `background-image`.
+        for g in s.background_layers.iter().rev() {
+            let brush = gradient_brush(g, boxed.size(), theme);
+            list.push(Item::PushTransform(Affine::translate(boxed.min.to_vec2())));
+            list.fill_rounded(Rect::from_origin_size(Point::ZERO, boxed.size()), radii, brush);
+            list.push(Item::PopTransform);
+        }
     }
     if s.has_border_sides() {
         side_borders(&mut list, boxed, radii, s, rtl, scale);
