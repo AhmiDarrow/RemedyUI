@@ -72,9 +72,14 @@ if [ -n "$portable" ]; then
     "$adb" push "$(host "$crate/tests/fixtures/hls/mp3")" "$device/fixtures/" >/dev/null
     decoder_env="REMEDY_TEST_PORTABLE_LIBAV=$device/libremedy_avcodec.so"
 fi
-set +e
-out="$("$adb" shell "cd $device && $decoder_env CLASSPATH=$device/classes.dex app_process / HlsCheck \
-    $device/libandroid_hls_check.so $device/fixtures $device/k.p12 android 2>&1" | tr -d '\r')"
-set -e
-echo "$out"
-echo "$out" | grep -q "hls-https-check: PASSED"
+if ! out="$("$adb" shell "cd $device && $decoder_env CLASSPATH=$device/classes.dex app_process / HlsCheck \
+    $device/libandroid_hls_check.so $device/fixtures $device/k.p12 android 2>&1")"; then
+    printf '%s\n' "$out"
+    exit 1
+fi
+out=$(printf '%s\n' "$out" | tr -d '\r')
+printf '%s\n' "$out"
+grep -Fxq 'hls-https-check: PASSED' <<<"$out"
+if [ -n "$portable" ]; then
+    grep -Eq '^hls-https-check: portable: .+, player replay after seek ok$' <<<"$out"
+fi
