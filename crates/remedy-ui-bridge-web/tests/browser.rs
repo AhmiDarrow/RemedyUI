@@ -161,7 +161,13 @@ export function recordOpens() {
   window.__opened = [];
   if (window.__realOpen) return;
   window.__realOpen = window.open.bind(window);
-  window.open = (...a) => { const w = window.__realOpen(...a); window.__opened.push(w); return w; };
+  window.open = (url, ...args) => {
+    // Opening the harness URL would start a second copy of this test suite in the tab.
+    const route = new URL(url, location.href);
+    const w = window.__realOpen(`about:blank${route.hash}`, ...args);
+    window.__opened.push(w);
+    return w;
+  };
 }
 export function openedHashes() {
   return (window.__opened || []).map(w => { try { return w ? w.location.hash : 'blocked'; } catch (e) { return 'other'; } }).join(' ');
