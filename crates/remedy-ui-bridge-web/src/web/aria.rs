@@ -175,7 +175,9 @@ impl Mirror {
                         let Some(el) = dom::element::<HtmlElement>(&tag.to_ascii_lowercase()) else {
                             continue;
                         };
-                        dom::style(&el, &[("margin", "0"), ("padding", "0")]);
+                        // The canvas draws the focus ring. Keep browser focus on the mirror
+                        // without letting the browser paint a second ring over it.
+                        dom::style(&el, &[("margin", "0"), ("padding", "0"), ("outline", "none")]);
                         let _ = el.set_attribute("data-node", &id.0.to_string());
                         apply(&el, &node, id);
                         if let Some(old) = old {
