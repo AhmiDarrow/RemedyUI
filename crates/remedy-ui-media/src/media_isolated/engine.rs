@@ -43,8 +43,17 @@ const CALIBRATION_SIDE: u32 = 256;
 struct Costs {
     /// Starting a helper, until it says it is shut in.
     spawn: Duration,
+    /// The fixed request allowance, taken from the fastest warm calibration decode.
+    request_overhead: Duration,
     /// Seconds per unit of work (a byte read or a pixel decoded or written).
     per_unit: f64,
+}
+
+impl Costs {
+    fn request_budget(&self, units: u64, slack: u32) -> Duration {
+        let work = Duration::try_from_secs_f64(self.per_unit * units as f64).unwrap_or(Duration::MAX);
+        self.request_overhead.saturating_add(work).saturating_mul(slack)
+    }
 }
 
 struct Helper {
@@ -161,7 +170,7 @@ fn start(engine: &Arc<Engine>) -> Result<Vec<Layer>, EnableError> {
         best = best.min(t.elapsed());
     }
     let per_unit = best.as_secs_f64() / units(png.len(), px, px).max(1) as f64;
-    let _ = engine.costs.set(Costs { spawn, per_unit });
+    let _ = engine.costs.set(Costs { spawn, request_overhead: best, per_unit });
     engine.give_back(helper);
     Ok(engine.layers.get().cloned().unwrap_or_default())
 }
@@ -234,9 +243,7 @@ impl Engine {
     /// The time a request of `units` may take: unbounded only while the machine is being
     /// timed (on a picture the app made itself).
     fn budget(&self, units: u64) -> Option<Duration> {
-        let c = self.costs.get()?;
-        let work = Duration::try_from_secs_f64(c.per_unit * units as f64).unwrap_or(Duration::MAX);
-        Some(c.spawn.saturating_add(work).saturating_mul(slack()))
+        self.costs.get().map(|c| c.request_budget(units, slack()))
     }
 
     /// How long a helper that has stopped answering gets to finish ending (as long as
@@ -504,10 +511,21 @@ impl Router for Route {
 
 #[cfg(test)]
 mod tests {
+    use super::{Costs, Duration};
+
     #[test]
     fn a_region_the_app_could_not_hold_is_refused() {
         assert!(super::out_region(16).is_some_and(|s| s.len() == 64));
         assert!(super::out_region(u64::MAX / 8).is_none(), "more bytes than an allocation can have");
         assert!(super::out_region(u64::MAX).is_none(), "the byte count overflows");
+    }
+
+    #[test]
+    fn warm_request_budget_excludes_startup_delay() {
+        for spawn in [Duration::from_millis(5), Duration::from_secs(60)] {
+            let costs = Costs { spawn, request_overhead: Duration::from_millis(2), per_unit: 0.000_125 };
+            assert_eq!(costs.request_budget(0, 4), Duration::from_millis(8));
+            assert_eq!(costs.request_budget(24, 4), Duration::from_millis(20));
+        }
     }
 }
