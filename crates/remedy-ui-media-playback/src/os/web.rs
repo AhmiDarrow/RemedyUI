@@ -45,6 +45,9 @@ use crate::mp4::{self, Kind, Mp4};
 // HLS: the crate's reader, fetched by the page and decoded by these WebCodecs decoders.
 #[path = "web_hls.rs"]
 mod hls_web;
+#[cfg(feature = "portable-libav")]
+#[path = "web_portable.rs"]
+mod portable;
 
 // Pages without WebCodecs: a hidden media element, HLS through Media Source Extensions.
 #[path = "web_mse.rs"]
@@ -1166,6 +1169,8 @@ impl Drop for WebAudio {
 struct WebHost {
     /// Plays through the media element rather than WebCodecs.
     element: bool,
+    #[cfg(feature = "portable-libav")]
+    portable: Option<String>,
 }
 
 impl WebHost {
@@ -1192,6 +1197,10 @@ fn read_file(path: &std::path::Path) -> Result<Vec<u8>, MediaError> {
 
 impl MediaHost for WebHost {
     fn name(&self) -> &str {
+        #[cfg(feature = "portable-libav")]
+        if self.portable.is_some() {
+            return "portable software codecs and WebAudio";
+        }
         if self.element {
             "the browser's media element (Media Source Extensions)"
         } else {
@@ -1200,6 +1209,15 @@ impl MediaHost for WebHost {
     }
 
     fn open(&self, source: &MediaSource) -> Result<Box<dyn Decoder>, MediaError> {
+        #[cfg(feature = "portable-libav")]
+        if let Some(worker) = &self.portable {
+            return match source {
+                MediaSource::Url(url) if crate::hls::is_hls(source) => {
+                    Ok(Box::new(hls_web::HlsDecoder::open_portable(url, Rc::default(), worker.clone())))
+                }
+                _ => Err(MediaError::Unsupported("the portable browser decoder opens HLS URLs".into())),
+            };
+        }
         if self.element {
             return WebHost::open_element(source);
         }
@@ -1233,7 +1251,14 @@ impl MediaHost for WebHost {
     }
 
     fn opens_bytes(&self) -> bool {
-        true
+        #[cfg(feature = "portable-libav")]
+        {
+            self.portable.is_none()
+        }
+        #[cfg(not(feature = "portable-libav"))]
+        {
+            true
+        }
     }
 
     fn audio_input(&self, format: AudioFormat) -> Result<Box<dyn AudioInput>, MediaError> {
@@ -1271,6 +1296,13 @@ fn firefox() -> bool {
 }
 
 pub(crate) fn host(backend: crate::WebBackend) -> Result<Arc<dyn MediaHost>, MediaError> {
+    #[cfg(feature = "portable-libav")]
+    if backend == crate::WebBackend::Portable {
+        let worker = portable::worker_url().ok_or_else(|| {
+            MediaError::Unsupported("the page did not package the portable codec worker".into())
+        })?;
+        return Ok(Arc::new(WebHost { element: false, portable: Some(worker) }));
+    }
     let element = match backend {
         crate::WebBackend::WebCodecs => false,
         crate::WebBackend::MediaSource => true,
@@ -1291,7 +1323,11 @@ pub(crate) fn host(backend: crate::WebBackend) -> Result<Arc<dyn MediaHost>, Med
             "this browser has no WebCodecs decoders (browsers offer them only to secure pages)".into(),
         ));
     }
-    Ok(Arc::new(WebHost { element }))
+    Ok(Arc::new(WebHost {
+        element,
+        #[cfg(feature = "portable-libav")]
+        portable: None,
+    }))
 }
 
 /// The audio worklet that hands the microphone's sound to the page: interleaved frames, about

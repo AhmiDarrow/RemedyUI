@@ -303,7 +303,9 @@ impl Reader {
 pub(super) struct HlsDecoder {
     out: Shared,
     reader: Rc<RefCell<Reader>>,
-    el: Option<WebElementary>,
+    el: Option<Box<dyn PageElementary>>,
+    #[cfg(feature = "portable-libav")]
+    worker: Option<String>,
     /// A unit taken from the reader while its decoder was busy.
     pending: Option<Unit>,
     ending: bool,
@@ -312,6 +314,49 @@ pub(super) struct HlsDecoder {
 
 // SAFETY: as for the MP4 decoder: one thread in a page without shared memory.
 unsafe impl Send for HlsDecoder {}
+
+trait PageElementary: Elementary {
+    fn busy(&self, unit: &Unit) -> bool;
+    fn drained(&self, out: &Shared) -> bool;
+    fn ready(&self) -> bool {
+        true
+    }
+    fn can_end(&self) -> bool {
+        true
+    }
+    fn advance(&mut self) -> Result<(), MediaError> {
+        Ok(())
+    }
+}
+
+impl PageElementary for WebElementary {
+    fn busy(&self, unit: &Unit) -> bool {
+        WebElementary::busy(self, unit)
+    }
+    fn drained(&self, _: &Shared) -> bool {
+        WebElementary::drained(self)
+    }
+}
+
+#[cfg(feature = "portable-libav")]
+impl PageElementary for super::portable::PortableElementary {
+    fn busy(&self, _: &Unit) -> bool {
+        self.busy()
+    }
+    fn drained(&self, out: &Shared) -> bool {
+        let out = out.borrow();
+        out.flushed && out.queue.is_empty()
+    }
+    fn ready(&self) -> bool {
+        self.ready()
+    }
+    fn can_end(&self) -> bool {
+        !self.busy()
+    }
+    fn advance(&mut self) -> Result<(), MediaError> {
+        self.advance()
+    }
+}
 
 /// Waits `d` on the page's timer.
 async fn sleep(d: Duration) {
@@ -400,10 +445,41 @@ async fn fetch_all(url: &str) -> Result<Vec<u8>, MediaError> {
 impl HlsDecoder {
     pub(super) fn open(url: &str, out: Shared) -> HlsDecoder {
         let reader = Reader::new(url);
-        let mut dec =
-            HlsDecoder { out, reader, el: None, pending: None, ending: false, info: MediaInfo::default() };
+        let mut dec = HlsDecoder {
+            out,
+            reader,
+            el: None,
+            pending: None,
+            ending: false,
+            info: MediaInfo::default(),
+            #[cfg(feature = "portable-libav")]
+            worker: None,
+        };
         dec.fetch();
         dec
+    }
+
+    #[cfg(feature = "portable-libav")]
+    pub(super) fn open_portable(url: &str, out: Shared, worker: String) -> Self {
+        let mut decoder = Self::open(url, out);
+        decoder.worker = Some(worker);
+        decoder
+    }
+
+    fn refresh_info(&mut self) {
+        let Some(el) = &self.el else { return };
+        self.info = self.reader.borrow().hls.info();
+        if let Some(audio) = el.audio_format() {
+            self.info.audio = Some(audio);
+        }
+    }
+
+    fn elementary(&self) -> Result<Box<dyn PageElementary>, MediaError> {
+        #[cfg(feature = "portable-libav")]
+        if let Some(url) = &self.worker {
+            return Ok(Box::new(super::portable::PortableElementary::new(self.out.clone(), url)?));
+        }
+        Ok(Box::new(WebElementary::new(self.out.clone())))
     }
 
     /// Starts fetching what the reader wants next ([`fetch_next`]).
@@ -423,16 +499,14 @@ impl HlsDecoder {
         if self.el.is_none() {
             let r = self.reader.borrow();
             if r.hls.started() {
-                let mut el = WebElementary::new(self.out.clone());
+                let mut el = self.elementary()?;
                 el.configure(r.hls.video(), r.hls.audio())?;
                 self.el = Some(el);
             }
         }
-        if self.el.is_some() {
-            // A growing playlist's length grows.
-            self.info = self.reader.borrow().hls.info();
-        }
+        self.refresh_info();
         if let Some(el) = self.el.as_mut() {
+            el.advance()?;
             loop {
                 let unit = match self.pending.take() {
                     Some(u) => u,
@@ -447,7 +521,7 @@ impl HlsDecoder {
                 }
                 el.push(unit)?;
             }
-            if self.pending.is_none() && !self.ending && self.reader.borrow().hls.ended() {
+            if self.pending.is_none() && !self.ending && el.can_end() && self.reader.borrow().hls.ended() {
                 self.ending = true;
                 el.end()?;
             }
@@ -464,13 +538,13 @@ impl Decoder for HlsDecoder {
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), MediaError>> {
         self.out.borrow_mut().waker = Some(cx.waker().clone());
-        if let Err(e) = self.pump() {
-            return Poll::Ready(Err(e));
-        }
         if let Some(e) = self.out.borrow_mut().error.take() {
             return Poll::Ready(Err(e));
         }
-        if self.el.is_some() { Poll::Ready(Ok(())) } else { Poll::Pending }
+        if let Err(e) = self.pump() {
+            return Poll::Ready(Err(e));
+        }
+        if self.el.as_ref().is_some_and(|el| el.ready()) { Poll::Ready(Ok(())) } else { Poll::Pending }
     }
 
     fn read(&mut self) -> Result<Option<Sample>, MediaError> {
@@ -497,7 +571,7 @@ impl Decoder for HlsDecoder {
             Some(el) => match el.pull() {
                 Ok(Some(s)) => Poll::Ready(Ok(Some(s))),
                 Err(e) => Poll::Ready(Err(e)),
-                Ok(None) if self.ending && el.drained() => Poll::Ready(Ok(None)),
+                Ok(None) if self.ending && el.drained(&self.out) => Poll::Ready(Ok(None)),
                 Ok(None) => Poll::Pending,
             },
             None => Poll::Pending,
@@ -517,9 +591,7 @@ impl Decoder for HlsDecoder {
     /// Also keeps the fetches going while nothing is read (paused), so a growing playlist
     /// is asked again and its length grows.
     fn buffered(&mut self) -> Option<Vec<std::ops::Range<Duration>>> {
-        if self.el.is_some() {
-            self.info = self.reader.borrow().hls.info();
-        }
+        self.refresh_info();
         self.fetch();
         Some(self.reader.borrow().hls.buffered())
     }
