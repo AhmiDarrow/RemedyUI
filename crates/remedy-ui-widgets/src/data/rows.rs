@@ -10,6 +10,9 @@ use remedy_ui_engine::view::{El, Ui};
 /// How far beyond the viewport tall rows (poster cards) stay built on each side.
 const OVERSCAN_PX: f32 = 400.0;
 
+/// Speculative rows on either side when the requested viewport cannot reuse a mounted row.
+const JUMP_OVERSCAN_ROWS: usize = 2;
+
 /// Builds the element for row `i`.
 pub(crate) type RowBuilder = Rc<dyn Fn(usize) -> El>;
 
@@ -81,8 +84,16 @@ impl Rows {
     /// already built.
     pub(crate) fn show(&mut self, offset_y: f32, viewport_h: f32) {
         let over = self.overscan.min(((OVERSCAN_PX / self.row_height).ceil() as usize).max(1));
-        let first = self.index_at(offset_y).saturating_sub(over);
-        let last = (self.index_at(offset_y + viewport_h.max(self.row_height)) + 1 + over).min(self.count);
+        let visible_first = self.index_at(offset_y);
+        let visible_last = self.index_at(offset_y + viewport_h.max(self.row_height)).saturating_add(1);
+        let jumped = self.mounted.first_key_value().zip(self.mounted.last_key_value()).is_some_and(
+            |((&old_first, _), (&old_last, _))| visible_last <= old_first || visible_first > old_last,
+        );
+        // All visible rows are new after a jump. Build them and a smaller buffer
+        // now, then use normal overscan again once scrolling stays nearby.
+        let over = if jumped { over.min(JUMP_OVERSCAN_ROWS) } else { over };
+        let first = visible_first.saturating_sub(over);
+        let last = visible_last.saturating_add(over).min(self.count);
         let first = first.min(last);
         self.mounted.retain(|&i, el| {
             let keep = (first..last).contains(&i);
