@@ -16,7 +16,7 @@ default = []
 geometry-serde = ["dep:serde", "serde/derive"]
 reactive-persist = ["dep:serde", "dep:serde_json", "dep:wasm-bindgen", "dep:web-sys"]
 
-[dependencies]
+[target.'cfg(not(target_os = "none"))'.dependencies]
 accesskit = { version = "=0.25.2" }
 raw-window-handle = { version = "=0.6.2" }
 serde = { version = "=1.0.229", optional = true }
@@ -36,7 +36,7 @@ wasm-bindgen = { version = "=0.2.130", optional = true }
 web-sys = { version = "=0.3.107", features = ["DomException", "Storage", "Window"], optional = true }
 web-time = { version = "=1.1.0" }
 
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+[target.'cfg(all(not(target_os = "none"), not(all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies]
 cpu-time = { version = "=1.0.0" }
 
 [[test]]
