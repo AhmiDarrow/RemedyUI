@@ -490,6 +490,7 @@ impl GpuCompositor {
     ) -> Result<Presented, GpuError> {
         // Watched: a present that hangs lets the device go (see `health`), and the next frame
         // finds it lost and recovers down the ladder.
+        self.last_raster_time = None;
         let _surface = remedy_ui_core::phase!("gpu_surface_frame").entered();
         let watchdog = self.watchdog().clone();
         let done = watchdog.watch(|| self.present_to_surface_unwatched(plan, surface, background));

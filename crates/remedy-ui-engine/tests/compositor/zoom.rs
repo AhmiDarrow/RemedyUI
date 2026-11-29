@@ -52,6 +52,7 @@ fn zooming_shows_old_tiles_scaled_while_new_ones_raster_within_the_budget() {
     assert!(p.animating, "frames keep coming until the zoom is rastered");
     let old = stand_ins(&p, 64);
     assert!(!old.is_empty(), "tiles of the old scale stand in");
+    assert_eq!(c.last_reused_tiles(), old.len());
     assert!(p.released.is_empty(), "the old tiles stay while they stand in");
     // Stand-ins draw only where a new tile is missing: never over the one rastered.
     let done = p.raster.first().map(|r| r.rect).unwrap_or(Rect::ZERO);

@@ -489,6 +489,7 @@ pub struct Compositor {
     overrides: HashMap<LayerId, Overrides>,
     grids: HashMap<LayerId, LayerTiles>,
     budget: RasterBudget,
+    reused_tiles: usize,
     drawn: HashMap<LayerId, Drawn>,
     scroll_hits: Vec<(LayerId, Rect, f32)>,
     released: Vec<(LayerId, TileKey)>,
@@ -550,6 +551,7 @@ struct Walk<'a> {
     looping: bool,
     /// Prefetch tiles at a new scale left for a later frame.
     deferred: usize,
+    reused_tiles: usize,
     /// What reads beyond where it draws: glass (its box in device pixels and how far past it
     /// it reads) and filter groups (their region, and 0). Damage in what one reads damages all
     /// of it.
@@ -586,6 +588,7 @@ impl Compositor {
             overrides: HashMap::new(),
             grids: HashMap::new(),
             budget: RasterBudget::default(),
+            reused_tiles: 0,
             drawn: HashMap::new(),
             scroll_hits: Vec::new(),
             released: Vec::new(),
@@ -918,7 +921,7 @@ impl Compositor {
             }
             let g = &mut lt.current;
             let wanted = &g.wanted;
-            let gone: Vec<Cell> = g.valid.keys().filter(|k| !wanted.contains(k)).copied().collect();
+            let gone: Vec<Cell> = g.valid.keys().filter(|k| !wanted.contains(**k)).copied().collect();
             for c in gone {
                 g.valid.remove(&c);
                 self.released.push((*id, g.key(c)));
@@ -943,6 +946,12 @@ impl Compositor {
     /// The zoom raster budget and the cost it has measured.
     pub fn raster_budget(&self) -> RasterBudget {
         self.budget
+    }
+
+    /// Cached tile draws in the latest frame plan, including older-scale stand-ins.
+    /// A tile drawn in multiple pieces counts once per draw.
+    pub fn last_reused_tiles(&self) -> usize {
+        self.reused_tiles
     }
 
     /// Plans the frame for presentation time `now`: steps scroll physics, samples
@@ -1034,6 +1043,7 @@ impl Compositor {
             spent: 0,
             replaced: Damage::new(),
             deferred: 0,
+            reused_tiles: 0,
             loop_t,
             looping: false,
             backdrops: Vec::new(),
@@ -1048,7 +1058,10 @@ impl Compositor {
             let within = Within { transform: base, static_scale: self.scale, opacity: 1.0, clip: viewport };
             self.walk(root, within, &mut walk);
         }
-        let Walk { drawn, hits, mut replaced, deferred, looping, backdrops, bars, changed, .. } = walk;
+        let Walk {
+            drawn, hits, mut replaced, deferred, looping, backdrops, bars, changed, reused_tiles, ..
+        } = walk;
+        self.reused_tiles = reused_tiles;
         // Scroll bars that moved, faded, showed or went are damage where they were and are.
         for (id, now_bar) in &bars {
             if self.bars.get(id) != Some(now_bar) {
@@ -1462,23 +1475,24 @@ impl Compositor {
             visible
         };
         let px = tile_pixels(raster_scale);
-        let shown: std::collections::HashSet<Cell> = grid.cells_in(visible).into_iter().collect();
-        grid.wanted = grid.cells_in(prefetch).into_iter().collect();
-        let mut cells: Vec<Cell> = grid.wanted.iter().copied().collect();
-        // While older scales stand in, the budget goes to what is on screen, nearest the
-        // middle of it first; otherwise in grid order.
+        let shown = grid.cells_in(visible);
+        grid.wanted = grid.cells_in(prefetch);
+        // During zoom, budget visible work nearest the viewport center first.
+        // Otherwise, use the grid's existing row order without collecting or sorting.
         let zooming = !older.is_empty();
-        if zooming {
+        let mut zoom_cells = Vec::new();
+        let row_order = if zooming {
+            zoom_cells.extend(grid.wanted.cells());
             let mid = visible.center();
-            let far = |c: &Cell| {
-                let r = grid.tile_rect(*c, extent);
-                let (dx, dy) = (r.center().x - mid.x, r.center().y - mid.y);
-                (!shown.contains(c), (dx * dx + dy * dy).to_bits())
-            };
-            cells.sort_by_key(far);
+            zoom_cells.sort_by_cached_key(|&cell| {
+                let center = grid.tile_rect(cell, extent).center();
+                let (dx, dy) = (center.x - mid.x, center.y - mid.y);
+                (!shown.contains(cell), (dx * dx + dy * dy).to_bits())
+            });
+            Default::default()
         } else {
-            cells.sort_by_key(|&(c, r)| (r, c));
-        }
+            grid.wanted
+        };
         // Older grids nearest the new scale stand in best.
         let target = raster_scale.max(f32::MIN_POSITIVE).log2();
         older.sort_by(|a, b| {
@@ -1487,12 +1501,12 @@ impl Compositor {
             da.total_cmp(&db)
         });
         let mut used = vec![false; older.len()];
-        for cell in cells {
+        for cell in zoom_cells.into_iter().chain(row_order.cells()) {
             let rect = grid.tile_rect(cell, extent);
             if rect.is_empty() {
                 continue;
             }
-            let is_visible = shown.contains(&cell);
+            let is_visible = shown.contains(cell);
             let ready = grid.valid.get(&cell) == Some(&layer.content_version);
             if !ready {
                 let width = ((rect.width() * raster_scale).ceil() as u32).clamp(1, px);
@@ -1541,6 +1555,7 @@ impl Compositor {
                         for c in covering {
                             let tile = g.tile_rect(c, extent);
                             let Some(area) = tile.intersect(rect).filter(|a| !a.is_empty()) else { continue };
+                            w.reused_tiles += 1;
                             w.plan.ops.push(CompositeOp::Tile {
                                 layer: layer.id,
                                 key: g.key(c),
@@ -1558,6 +1573,7 @@ impl Compositor {
                 }
             }
             if is_visible {
+                w.reused_tiles += usize::from(ready);
                 w.plan.ops.push(CompositeOp::Tile {
                     layer: layer.id,
                     key: grid.key(cell),

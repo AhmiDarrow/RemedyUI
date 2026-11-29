@@ -41,6 +41,20 @@ pub struct FrameStats {
     pub semantics: bool,
 }
 
+/// Tile work for the last frame drawn by the window's renderer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RenderingStats {
+    /// Visible and prefetch tiles rastered this frame.
+    pub rastered_tiles: usize,
+    /// Cached tile draws, including pieces drawn from older-scale tiles.
+    pub reused_tiles: usize,
+    /// Visible tiles still waiting for raster at the current scale.
+    pub pending_tiles: usize,
+    /// Elapsed time inside tile raster. On GPU this is host-side time, including submission.
+    pub raster_time: std::time::Duration,
+}
+
 #[derive(Default)]
 pub(crate) struct FrameState {
     lists: HashMap<LayerId, (Arc<DisplayList>, u64)>,
