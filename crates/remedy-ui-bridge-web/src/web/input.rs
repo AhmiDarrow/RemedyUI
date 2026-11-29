@@ -111,11 +111,16 @@ fn pointer(w: &Rc<Win>, e: &web_sys::PointerEvent, phase: PointerPhase) {
 /// Makes the window the one the keyboard talks to, unless focus is already inside it (the
 /// hidden text field keeps it while a field edits).
 fn take_focus(w: &Win) {
-    let inside = dom::active_element().is_some_and(|a| w.frame.contains(Some(&a)));
-    if !inside {
-        let target = w.aria.focused_element().unwrap_or_else(|| w.surface.clone());
+    let inside = || dom::active_element().is_some_and(|a| w.frame.contains(Some(&a)));
+    if !inside() {
         w.aria.moving_focus.set(true);
-        dom::focus(&target);
+        if let Some(target) = w.aria.focused_element() {
+            dom::focus(&target);
+        }
+        // On the first press the mirror's focus can be a plain, unfocusable root.
+        if !inside() {
+            dom::focus(&w.surface);
+        }
         w.aria.moving_focus.set(false);
     }
 }
@@ -258,6 +263,48 @@ fn schedule_paste_fallback(window: WindowId) {
 fn set_focused(w: &Win, on: bool) {
     if w.focused.replace(on) != on {
         post(HostEvent::Focused(w.id, on));
+    }
+}
+
+fn is_page_background(element: &web_sys::Element) -> bool {
+    matches!(element.tag_name().as_str(), "BODY" | "HTML")
+}
+
+fn install_background_keys(d: &Rc<Driver>, win: &web_sys::Window, doc: &web_sys::Document) {
+    let owner = Rc::new(std::cell::Cell::new(None::<WindowId>));
+    for kind in ["pointerdown", "focusin"] {
+        let owner = owner.clone();
+        d.add_global(Listener::with_capture(doc, kind, true, move |e| {
+            let Some(target) = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
+                return;
+            };
+            // Focus can fall to the page when the app removes its focused element.
+            // A pointer press on the page itself still leaves the app.
+            if kind == "focusin" && is_page_background(&target) {
+                return;
+            }
+            owner.set(driver().and_then(|d| {
+                d.windows().into_iter().find(|w| w.frame.contains(Some(&target))).map(|w| w.id)
+            }));
+        }));
+    }
+    for (kind, pressed) in [("keydown", true), ("keyup", false)] {
+        let owner = owner.clone();
+        d.add_global(Listener::new(win, kind, move |e| {
+            let Some(e) = e.dyn_ref::<web_sys::KeyboardEvent>() else { return };
+            if e.default_prevented() || e.ctrl_key() || e.alt_key() || e.meta_key() || e.is_composing()
+                || !matches!(convert::key(&e.key()), remedy_ui_core::input::Key::Character(_))
+                || !e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()).as_ref().is_some_and(is_page_background)
+                || !dom::active_element().as_ref().is_some_and(is_page_background)
+            {
+                return;
+            }
+            if let Some(w) = owner.get().and_then(|id| driver()?.window(id))
+                && w.visible.get() && !w.minimized.get() && !w.text.active()
+            {
+                key(&w, e, pressed);
+            }
+        }));
     }
 }
 
@@ -418,6 +465,7 @@ pub(crate) fn attach(_d: &Rc<Driver>, w: &Rc<Win>) {
 /// Listeners for the page as a whole: the physical Ctrl key, focus, visibility, the page
 /// lifecycle, full screen and the visual viewport.
 pub(crate) fn install_globals(d: &Rc<Driver>, win: &web_sys::Window, doc: &web_sys::Document) {
+    install_background_keys(d, win, doc);
     let ctrl = |pressed: bool| {
         move |e: web_sys::Event| {
             if e.dyn_ref::<web_sys::KeyboardEvent>().is_some_and(|k| k.key() == "Control")

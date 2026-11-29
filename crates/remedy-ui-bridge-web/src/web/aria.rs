@@ -138,9 +138,12 @@ impl Mirror {
         }
         // Asked before pruning: a removed node that had focus (a menu entry closing) leaves the
         // page's focus on the body, and it must still come back to the window.
-        let inside = super::driver()
-            .and_then(|d| d.window(self.window))
-            .is_some_and(|w| dom::active_element().is_some_and(|a| w.frame.contains(Some(&a))));
+        let window = super::driver().and_then(|d| d.window(self.window));
+        let active = window.as_ref().and_then(|_| dom::active_element());
+        let inside = window
+            .as_ref()
+            .is_some_and(|w| active.as_ref().is_some_and(|a| w.frame.contains(Some(a))));
+        let mirror_had_focus = active.as_ref().is_some_and(|a| self.root_el.contains(Some(a)));
         let mut reordered = Vec::new();
         let mut reposition = root_changed;
         {
@@ -172,7 +175,7 @@ impl Mirror {
                         let Some(el) = dom::element::<HtmlElement>(&tag.to_ascii_lowercase()) else {
                             continue;
                         };
-                        dom::style(&el, &[("margin", "0"), ("padding", "0")]);
+                        dom::style(&el, &[("margin", "0"), ("padding", "0"), ("outline", "none")]);
                         let _ = el.set_attribute("data-node", &id.0.to_string());
                         apply(&el, &node, id);
                         if let Some(old) = old {
@@ -194,7 +197,17 @@ impl Mirror {
             self.place_tree();
         }
         self.set_focus(update.focus, inside);
-    }
+        // Replacing, removing or reparenting the focused mirror node can leave the page's
+        // body focused, even if the engine's focus id did not change. Keep keys in the app.
+        if let Some(w) = window
+            && mirror_had_focus
+            && !w.text.active()
+            && dom::active_element().is_none_or(|a| matches!(a.tag_name().as_str(), "BODY" | "HTML"))
+        {
+            self.moving_focus.set(true);
+            dom::focus(&w.surface);
+            self.moving_focus.set(false);
+        }    }
 
     /// Puts each changed node's children in its element, in order.
     fn arrange(&self, changed: &[NodeId]) {
