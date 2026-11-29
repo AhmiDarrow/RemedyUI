@@ -41,6 +41,18 @@ remedy lab run slider463 raw -- -CanvasElf $elf -CanvasCase $case
 
 The fixture checks six pixels on each of three frames. Right advances the value from 25 to 50, then a pointer click sets it to 75. The samples verify each new thumb position, the exposed track, and the growing fill.
 
+## Run the outline label
+
+Build with `--features label` and link the ELF as above. The app shapes “office AV” at 28 pixels using the bundled Remedy Sans UI Regular font (SIL Open Font License 1.1). It draws grayscale glyph masks with the desktop text rasterizer. Press A to move “AV” to the start of the label and Escape to close.
+
+Set `$elf` to the linked ELF and `$case` to the absolute path of `examples/remedyos-canvas/label-case.json`, then run from the RemedyOS checkout:
+
+```powershell
+remedy lab run native-label raw -- -CanvasElf $elf -CanvasCase $case
+```
+
+The fixture samples twelve pixels per frame. Ten positions exchange foreground and background when the words swap. The host oracle compares the layout dimensions, positioned mask origins and every grayscale coverage byte against a full desktop paragraph. Run it from the engine checkout with `cargo test -p remedy-ui-text --test label`.
+
 ## Run the retained tree
 
 Build with `--features retained` and link with the RemedyOS native CRT. The example creates two slider nodes in a RemedyUI `Tree`. The painted controls subscribe to node-scoped signals. Arrow keys adjust the focused slider, Tab moves focus and a click hit-tests and focuses the targeted slider. Escape closes the window and disposes both node scopes.
