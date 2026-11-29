@@ -201,6 +201,7 @@ const SIDEWAYS: &[(&str, &str, &str)] = &[
 /// Where unsafe code may be, as folders under `crates/`: whole crates that talk to a platform,
 /// and the modules of merged crates that do. Inside them it sits in one `os` or `ffi` module.
 const UNSAFE_BOUNDARY: &[&str] = &[
+    "remedy-ui-core/src/reactive/embedded/",
     "remedy-ui-engine/src/render_gpu/",
     "remedy-ui-engine/examples/render_gpu/",
     "remedy-ui-engine/tests/render_gpu/",
