@@ -4272,6 +4272,7 @@ dependencies = [
  "icu_locale_core",
  "icu_normalizer",
  "icu_segmenter",
+ "libm",
  "minisign",
  "minisign-verify",
  "objc2 0.6.5",
