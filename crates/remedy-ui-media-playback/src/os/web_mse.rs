@@ -116,6 +116,9 @@ fn in_pip(video: &JsValue) -> bool {
 
 /// What the element's events share with the decoder and the playout.
 struct State {
+    /// Stable picture identity so the surface can distinguish a replacement element
+    /// from a new frame of the same element.
+    page_frame: Option<Arc<ElementFrame>>,
     video: JsValue,
     /// Pictures shown since the decoder last read.
     frames: VecDeque<Sample>,
@@ -192,6 +195,9 @@ fn place_element(video: &JsValue, at: Option<remedy_ui_engine::paint::PagePlacem
     let doc = get(&js_sys::global(), "document");
     let style = get(video, "style");
     let Some(at) = at else {
+        if !get(video, "isConnected").is_truthy() {
+            return;
+        }
         if get(&style, "cssText").as_string().as_deref() != Some(HIDDEN) {
             set(&style, "cssText", HIDDEN);
             let _ = call(&get(&doc, "body"), "appendChild", std::slice::from_ref(video));
@@ -199,8 +205,7 @@ fn place_element(video: &JsValue, at: Option<remedy_ui_engine::paint::PagePlacem
         return;
     };
     // shortcut: the first window's canvas; a page with several windows shows it in that one.
-    let Ok(canvas) = call(&doc, "querySelector", &["[data-remedy-window] canvas[data-raw-handle]".into()])
-    else {
+    let Ok(canvas) = call(&doc, "querySelector", &["[data-remedy-window] canvas".into()]) else {
         return;
     };
     let surface = get(&canvas, "parentElement");
@@ -301,7 +306,10 @@ fn shown(s: &Shared, at: f64) {
     }
     // The element itself, on either renderer: a surface has the page show it, and nothing
     // copies its pixels per frame.
-    let frame = Arc::new(ElementFrame { video: st.video.clone(), width: w, height: h });
+    if st.page_frame.as_ref().is_none_or(|frame| (frame.width, frame.height) != (w, h)) {
+        st.page_frame = Some(Arc::new(ElementFrame { video: st.video.clone(), width: w, height: h }));
+    }
+    let Some(frame) = st.page_frame.clone() else { return };
     let picture = Picture::on_gpu(w, h, YuvMatrix::Bt709, false, frame);
     let at = duration(at.max(st.floor));
     st.frames.push_back(Sample::Video { at, duration: None, picture });
@@ -543,6 +551,7 @@ impl ElementDecoder {
             frames: VecDeque::new(),
             waker: None,
             error: None,
+            page_frame: None,
             ended: false,
             meta: false,
             playing: false,
@@ -566,8 +575,18 @@ impl ElementDecoder {
                 st.fail(e);
             }),
         ];
-        for name in ["timeupdate", "progress", "waiting", "playing", "canplay", "durationchange"] {
+        for name in ["timeupdate", "progress", "waiting", "playing", "canplay", "durationchange", "seeked"] {
             listeners.push(on(name, |_| {}));
+        }
+        // Firefox can withhold frame callbacks while the new element is hidden.
+        // Give the surface the element and its dimensions from media events so
+        // it can place it before waiting for the browser to present a frame.
+        for name in ["loadedmetadata", "loadeddata", "resize", "seeked"] {
+            let s = s.clone();
+            listeners.push(Listener::on(&video, name, move |_| {
+                let at = num(&s.borrow().video, "currentTime");
+                shown(&s, at);
+            }));
         }
         // Into or out of its picture-in-picture window: the picture again, which wakes the
         // player to say so.
@@ -578,24 +597,6 @@ impl ElementDecoder {
                 shown(&s, t);
             }));
         }
-        // Without frame callbacks a seek while paused shows its frame once it lands (where
-        // there are, the callback brings it: drawn at `seeked` it may still be the old one).
-        let paused_frame = s.clone();
-        let rvfc = get(&video, "requestVideoFrameCallback").is_function();
-        listeners.push(Listener::on(&video, "seeked", move |_| {
-            if rvfc {
-                paused_frame.borrow_mut().wake();
-                return;
-            }
-            let (paused, t) = {
-                let st = paused_frame.borrow();
-                (get(&st.video, "paused").is_truthy(), num(&st.video, "currentTime"))
-            };
-            if paused {
-                shown(&paused_frame, t);
-            }
-            paused_frame.borrow_mut().wake();
-        }));
         let frames = Frames::start(&s);
         Ok(ElementDecoder {
             s,
