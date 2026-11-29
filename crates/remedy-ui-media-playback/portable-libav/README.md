@@ -14,10 +14,16 @@ signature before extracting it. The SHA-256 of the verified xz archive is
 
 Run from this directory with a POSIX shell and GNU make. Native mode needs the
 target's C compiler. For a Windows DLL, use MinGW-w64 and MSYS2 GNU make in
-an MSYS2 shell. Wasm mode needs Emscripten 4.0.21 on the shell's path.
+an MSYS2 shell. Android mode needs `ANDROID_NDK_HOME` set to the NDK.
+Use `TARGET` to select `aarch64-linux-android` (default),
+`armv7-linux-androideabi`, or `x86_64-linux-android`. Set `ANDROID_API`
+to the app's minimum Android API level if it differs from 26. Build one
+`libremedy_avcodec.so` per ABI you package. Wasm mode needs Emscripten
+4.0.21 on the shell's path.
 
 ```sh
 sh build.sh native /path/to/ffmpeg-9.1 /path/to/native-out
+sh build.sh android /path/to/ffmpeg-9.1 /path/to/arm64-v8a-out
 sh build.sh wasm /path/to/ffmpeg-9.1 /path/to/wasm-out
 python3 smoke.py --native /path/to/native-out/libremedy_avcodec.so
 python3 smoke.py --packets /path/to/packets.json
@@ -67,4 +73,14 @@ opens its audio device. Other media continue through the platform host.
 REMEDY_TEST_PORTABLE_LIBAV=/path/to/native-out/libremedy_avcodec.so \
   cargo test -p remedy-ui-media-playback --features portable-libav --test hls \
     portable_host_decodes_hls_and_restarts_after_seek -- --ignored
+```
+
+On a connected Android device or emulator, set `TARGET` to match the device
+ABI and run the HTTPS HLS check from this directory. The check verifies H.264
+I420 output, AAC and MP3 PCM output, and playback through the Rust player
+before and after seeking.
+
+```sh
+TARGET=x86_64-linux-android REMEDY_TEST_PORTABLE_LIBAV=/path/to/libremedy_avcodec.so \
+  bash ../tools/android-hls-check.sh
 ```

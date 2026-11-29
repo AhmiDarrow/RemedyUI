@@ -9,6 +9,8 @@
 # Settings (environment): ANDROID_HOME (required), ANDROID_NDK_HOME, TARGET
 # (x86_64-linux-android, default, or aarch64-linux-android), PROFILE (dev, default, or
 # release), TARGET_API (default 35). Needs a JDK. Exits non-zero when a check fails.
+# For the portable decoder check, set REMEDY_TEST_PORTABLE_LIBAV to the locally built
+# Android decoder shim for this TARGET. ANDROID_SERIAL selects a single device.
 set -euo pipefail
 
 crate="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,7 +25,12 @@ tools="$sdk/build-tools/$(ls "$sdk/build-tools" | sort -V | tail -n 1)"
 jar="$sdk/platforms/android-$api/android.jar"
 [ -f "$jar" ] || jar="$(ls -d "$sdk"/platforms/android-*/android.jar | sort -V | tail -n 1)"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
-device=/data/local/tmp/remedy-hls-check
+portable=${REMEDY_TEST_PORTABLE_LIBAV:-}
+features=()
+if [ -n "$portable" ]; then
+    [ -f "$portable" ] || { echo "Android decoder shim missing: $portable" >&2; exit 2; }
+    features=(--features portable-libav)
+fi
 
 exe() { if [ -f "$1.exe" ]; then echo "$1.exe"; elif [ -f "$1.bat" ]; then echo "$1.bat"; else echo "$1"; fi; }
 host_tag=$(ls "$ndk/toolchains/llvm/prebuilt" | head -n 1)
@@ -34,7 +41,7 @@ upper=$(echo "$target" | tr 'a-z-' 'A-Z_')
 lower=$(echo "$target" | tr '-' '_')
 export "CARGO_TARGET_${upper}_LINKER=$clang" "CC_${lower}=$clang" "AR_${lower}=$(exe "$bin/llvm-ar")"
 
-(cd "$root" && cargo build -p remedy-ui-media-playback --example android-hls-check --target "$target" --profile "$profile")
+(cd "$root" && cargo build -p remedy-ui-media-playback --example android-hls-check --target "$target" --profile "$profile" "${features[@]}")
 dir="$profile"
 [ "$profile" = dev ] && dir=debug
 
@@ -53,13 +60,26 @@ adb="$(exe "$sdk/platform-tools/adb")"
 # the host's paths are converted here.
 export MSYS_NO_PATHCONV=1
 host() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
-"$adb" shell "rm -rf $device && mkdir -p $device/fixtures"
+device=$("$adb" shell "mktemp -d /data/local/tmp/remedy-hls-check-XXXXXX" | tr -d '\r')
+[[ "$device" =~ ^/data/local/tmp/remedy-hls-check-[[:alnum:]]{6}$ ]] || exit 1
+trap 'rm -rf "$work"; "$adb" shell "rm -rf $device" >/dev/null' EXIT
+"$adb" shell "mkdir -p $device/fixtures"
 for f in classes.dex k.p12 libandroid_hls_check.so; do "$adb" push "$(host "$work/$f")" "$device/" >/dev/null; done
 "$adb" push "$(host "$crate/tests/fixtures/hls/aac")" "$device/fixtures/" >/dev/null
-set +e
-out="$("$adb" shell "cd $device && CLASSPATH=$device/classes.dex app_process / HlsCheck \
-    $device/libandroid_hls_check.so $device/fixtures $device/k.p12 android 2>&1" | tr -d '\r')"
-set -e
-"$adb" shell "rm -rf $device"
-echo "$out"
-echo "$out" | grep -q "hls-https-check: PASSED"
+decoder_env=
+if [ -n "$portable" ]; then
+    "$adb" push "$(host "$portable")" "$device/libremedy_avcodec.so" >/dev/null
+    "$adb" push "$(host "$crate/tests/fixtures/hls/mp3")" "$device/fixtures/" >/dev/null
+    decoder_env="REMEDY_TEST_PORTABLE_LIBAV=$device/libremedy_avcodec.so"
+fi
+if ! out="$("$adb" shell "cd $device && $decoder_env CLASSPATH=$device/classes.dex app_process / HlsCheck \
+    $device/libandroid_hls_check.so $device/fixtures $device/k.p12 android 2>&1")"; then
+    printf '%s\n' "$out"
+    exit 1
+fi
+out=$(printf '%s\n' "$out" | tr -d '\r')
+printf '%s\n' "$out"
+grep -Fxq 'hls-https-check: PASSED' <<<"$out"
+if [ -n "$portable" ]; then
+    grep -Eq '^hls-https-check: portable: .+, player replay after seek ok$' <<<"$out"
+fi
