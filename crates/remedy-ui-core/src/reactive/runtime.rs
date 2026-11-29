@@ -14,14 +14,23 @@
 //! The runtime never holds a borrow of its node arena while app code runs, so app code may
 //! read and write signals freely from inside memos and effects.
 
-use std::any::Any;
-use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
-use std::panic::{AssertUnwindSafe, Location, catch_unwind};
-use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use alloc::borrow::Cow;
+use alloc::boxed::Box;
+use alloc::collections::VecDeque;
+#[cfg(target_os = "none")]
+use alloc::collections::{BTreeMap as NodeMap, BTreeSet as NodeSet};
+use alloc::rc::Rc;
+use alloc::sync::Arc;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::any::Any;
+use core::cell::{Cell, RefCell};
+use core::panic::Location;
+use core::sync::atomic::{AtomicU32, Ordering};
+#[cfg(not(target_os = "none"))]
+use std::collections::{HashMap as NodeMap, HashSet as NodeSet};
+#[cfg(not(target_os = "none"))]
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{Arena, Id};
 
@@ -70,7 +79,7 @@ pub(crate) struct Node {
     owned: Vec<NodeId>,
     cleanups: Vec<Box<dyn FnOnce()>>,
     /// Values this node provides to what it owns ([`crate::reactive::provide_context`]), by type.
-    contexts: Vec<(std::any::TypeId, Rc<dyn Any>)>,
+    contexts: Vec<(core::any::TypeId, Rc<dyn Any>)>,
     pub(crate) created_at: &'static Location<'static>,
 }
 
@@ -87,14 +96,14 @@ pub(crate) struct Runtime {
     memo_runs: Cell<u64>,
     runaway_effects: Cell<u64>,
     /// Debug names, for the nodes that were given one.
-    names: RefCell<HashMap<NodeId, Cow<'static, str>>>,
+    names: RefCell<NodeMap<NodeId, Cow<'static, str>>>,
     /// True while a `debug::Tracing` guard lives: causes are recorded.
     tracing: Cell<bool>,
     /// The live tracing guards, with their hooks.
     watchers: RefCell<Vec<(u64, Option<Hook>)>>,
     next_watcher: Cell<u64>,
     /// Why each marked node will re-run (only while tracing).
-    causes: RefCell<HashMap<NodeId, Vec<Cause>>>,
+    causes: RefCell<NodeMap<NodeId, Vec<Cause>>>,
     /// The recorded runs in progress, innermost last (only while tracing).
     running_updates: RefCell<Vec<Rc<Update>>>,
     update_seq: Cell<u64>,
@@ -142,14 +151,26 @@ const RUNAWAY_RUNS: u32 = 10_000;
 
 static NEXT_RUNTIME: AtomicU32 = AtomicU32::new(1);
 
+#[allow(clippy::panic, reason = "a runtime identity must never alias a previously issued handle")]
+fn next_runtime_id() -> u32 {
+    NEXT_RUNTIME
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .unwrap_or_else(|_| panic!("reactive runtime identities exhausted"))
+}
+
+#[cfg(not(target_os = "none"))]
 thread_local! {
     static RUNTIME: Runtime = Runtime::new();
 }
 
 /// Runs `f` with this thread's runtime.
+#[cfg(not(target_os = "none"))]
 pub(crate) fn with_rt<R>(f: impl FnOnce(&Runtime) -> R) -> Result<R, ReactiveError> {
     RUNTIME.try_with(f).map_err(|_| ReactiveError::RuntimeGone)
 }
+
+#[cfg(target_os = "none")]
+pub(super) use super::embedded::{with_rt, with_stack};
 
 /// Restores a `Cell` when dropped, so a panic in app code cannot leave the runtime with the
 /// wrong observer, owner or flags.
@@ -176,9 +197,9 @@ impl Drop for Runtime {
 }
 
 impl Runtime {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Runtime {
-            id: NEXT_RUNTIME.fetch_add(1, Ordering::Relaxed),
+            id: next_runtime_id(),
             nodes: RefCell::new(Arena::new()),
             observer: Cell::new(None),
             owner: Cell::new(None),
@@ -189,11 +210,11 @@ impl Runtime {
             effect_runs: Cell::new(0),
             memo_runs: Cell::new(0),
             runaway_effects: Cell::new(0),
-            names: RefCell::new(HashMap::new()),
+            names: RefCell::new(NodeMap::new()),
             tracing: Cell::new(false),
             watchers: RefCell::new(Vec::new()),
             next_watcher: Cell::new(1),
-            causes: RefCell::new(HashMap::new()),
+            causes: RefCell::new(NodeMap::new()),
             running_updates: RefCell::new(Vec::new()),
             update_seq: Cell::new(0),
             panic_handlers: RefCell::new(Vec::new()),
@@ -238,7 +259,7 @@ impl Runtime {
             Ok(id) => id,
             // Four billion live nodes: memory is long gone before this. Treat it like an
             // allocation failure, which aborts in Rust too.
-            Err(_) => std::process::abort(),
+            Err(_) => alloc::alloc::handle_alloc_error(core::alloc::Layout::new::<Node>()),
         };
         if let Some(owner) = owner
             && let Some(o) = nodes.get_mut(owner)
@@ -298,7 +319,7 @@ impl Runtime {
                 continue;
             }
             let owned = match self.nodes.borrow_mut().get_mut(id) {
-                Some(n) => std::mem::take(&mut n.owned),
+                Some(n) => core::mem::take(&mut n.owned),
                 None => continue,
             };
             stack.push((id, true));
@@ -340,7 +361,7 @@ impl Runtime {
 
     fn run_cleanups(&self, id: NodeId) {
         let cleanups = match self.nodes.borrow_mut().get_mut(id) {
-            Some(n) => std::mem::take(&mut n.cleanups),
+            Some(n) => core::mem::take(&mut n.cleanups),
             None => return,
         };
         for f in cleanups.into_iter().rev() {
@@ -355,7 +376,7 @@ impl Runtime {
             Some(n) => {
                 // What it provided is provided again by the run that follows.
                 n.contexts.clear();
-                std::mem::take(&mut n.owned)
+                core::mem::take(&mut n.owned)
             }
             None => return,
         };
@@ -387,7 +408,7 @@ impl Runtime {
     }
 
     /// Makes `id` provide `value` (replacing what it provided of the same type).
-    pub(crate) fn provide(&self, id: NodeId, ty: std::any::TypeId, value: Rc<dyn Any>) -> bool {
+    pub(crate) fn provide(&self, id: NodeId, ty: core::any::TypeId, value: Rc<dyn Any>) -> bool {
         match self.nodes.borrow_mut().get_mut(id) {
             Some(n) => {
                 match n.contexts.iter_mut().find(|(t, _)| *t == ty) {
@@ -405,7 +426,7 @@ impl Runtime {
     pub(crate) fn context(
         &self,
         start: Option<NodeId>,
-        ty: std::any::TypeId,
+        ty: core::any::TypeId,
         own: bool,
     ) -> Option<Rc<dyn Any>> {
         let nodes = self.nodes.borrow();
@@ -596,7 +617,7 @@ impl Runtime {
         // The node is marked clean *before* it runs, so a write it makes to something it
         // reads marks it dirty again and queues another run instead of being lost.
         let dirty = match self.nodes.borrow_mut().get_mut(id) {
-            Some(n) => std::mem::replace(&mut n.state, State::Clean) == State::Dirty,
+            Some(n) => core::mem::replace(&mut n.state, State::Clean) == State::Dirty,
             None => return Err(ReactiveError::Disposed),
         };
         if dirty {
@@ -614,7 +635,7 @@ impl Runtime {
         // where `f` (a paint closure, say) reads signals.
         let taken = self.nodes.borrow_mut().get_mut(id).map(|n| {
             n.state = State::Clean;
-            std::mem::take(&mut n.sources)
+            core::mem::take(&mut n.sources)
         });
         let Some(old) = taken else { return untracked(self, f) };
         if self.tracing.get() {
@@ -650,7 +671,7 @@ impl Runtime {
         let old_sources = match self.nodes.borrow_mut().get_mut(id) {
             Some(n) => {
                 n.running = true;
-                std::mem::take(&mut n.sources)
+                core::mem::take(&mut n.sources)
             }
             None => return Err(ReactiveError::Disposed),
         };
@@ -698,7 +719,7 @@ impl Runtime {
                 }
                 let unfinished = Unfinished(self, id);
                 let next = compute(prev.as_deref());
-                std::mem::forget(unfinished);
+                core::mem::forget(unfinished);
                 let changed = match &prev {
                     Some(p) => !equal(p.as_ref(), next.as_ref()),
                     None => true,
@@ -718,10 +739,17 @@ impl Runtime {
                 self.effect_runs.set(self.effect_runs.get() + 1);
                 // An effect that sets a signal it reads marks itself again; the flush loop
                 // runs it once more after this run, never recursively.
+                #[cfg(target_os = "none")]
+                {
+                    let mut effect = f.try_borrow_mut().map_err(|_| ReactiveError::Cycle)?;
+                    effect();
+                }
+                #[cfg(not(target_os = "none"))]
                 let caught = match f.try_borrow_mut() {
                     Ok(mut f) => catch_unwind(AssertUnwindSafe(&mut *f)).err(),
                     Err(_) => return Err(ReactiveError::Cycle),
                 };
+                #[cfg(not(target_os = "none"))]
                 if let Some(payload) = caught {
                     self.contain(id, payload);
                 }
@@ -733,6 +761,7 @@ impl Runtime {
 
     /// Hands an effect's panic to the nearest [`crate::reactive::ErrorSink`] its owners provide, then
     /// to the thread's panic handlers; with neither, the panic goes on unwinding.
+    #[cfg(not(target_os = "none"))]
     fn contain(&self, id: NodeId, payload: Box<dyn Any + Send>) {
         let caught = crate::reactive::Caught {
             message: crate::reactive::panic_message(payload.as_ref()),
@@ -740,7 +769,7 @@ impl Runtime {
             created_at: self.created_at(id),
         };
         let sink = self
-            .context(Some(id), std::any::TypeId::of::<crate::reactive::ErrorSink>(), false)
+            .context(Some(id), core::any::TypeId::of::<crate::reactive::ErrorSink>(), false)
             .and_then(|v| v.downcast_ref::<crate::reactive::ErrorSink>().cloned());
         if let Some(sink) = sink {
             sink.report(caught);
@@ -794,8 +823,9 @@ impl Runtime {
             return;
         }
         let _f = swap(&self.flushing, true);
+        #[cfg(not(target_os = "none"))]
         let _span = crate::phase!("binds").entered();
-        let mut runs: std::collections::HashMap<NodeId, u32> = std::collections::HashMap::new();
+        let mut runs: NodeMap<NodeId, u32> = NodeMap::new();
         loop {
             let next = self.pending.borrow_mut().pop_front();
             let Some(id) = next else { break };
@@ -912,7 +942,7 @@ impl Runtime {
     pub(crate) fn dependents(&self, k: NodeKey) -> Vec<NodeKey> {
         let nodes = self.nodes.borrow();
         let start = from_key(k);
-        let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
+        let mut seen: NodeSet<NodeId> = NodeSet::new();
         let mut out = Vec::new();
         let mut queue: VecDeque<NodeId> =
             nodes.get(start).map(|n| n.subscribers.clone()).unwrap_or_default().into();

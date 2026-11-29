@@ -13,6 +13,7 @@ categories.workspace = true
 
 [features]
 default = []
+embedded-reactive = ["dep:spin"]
 geometry-serde = ["dep:serde", "serde/derive"]
 reactive-persist = ["dep:serde", "dep:serde_json", "dep:wasm-bindgen", "dep:web-sys"]
 
@@ -25,7 +26,11 @@ stacker = { version = "=0.1.25" }
 taffy = { version = "=0.15.1", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size"] }
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 
+[target.'cfg(target_os = "none")'.dependencies]
+spin = { version = "=0.9.9", default-features = false, features = ["mutex", "spin_mutex", "once"], optional = true }
+
 [dev-dependencies]
+spin = { version = "=0.9.9", default-features = false, features = ["once"] }
 accesskit_consumer = { version = "=0.39.2" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154" }

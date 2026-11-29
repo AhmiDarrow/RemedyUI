@@ -186,3 +186,24 @@ fn dropped_readers_stop_holding_operations() -> Result<(), ReactiveError> {
     assert!(matches!(d.first(), Some(VecDiff::Replace(items)) if items.len() == 10_000));
     Ok(())
 }
+
+#[test]
+fn shutdown_releases_wake_handler_even_when_it_owns_a_waker() -> Result<(), String> {
+    let held = Arc::new(());
+    let released = Arc::downgrade(&held);
+    let external = std::thread::spawn(move || {
+        let queue = waker()?;
+        let cycle = queue.clone();
+        set_wake_handler(move || {
+            let _ = &held;
+            let _ = cycle.is_closed();
+        })?;
+        Ok::<_, ReactiveError>(queue)
+    })
+    .join()
+    .map_err(|_| "UI thread panicked")?
+    .map_err(|e| e.to_string())?;
+    assert!(external.is_closed());
+    assert!(released.upgrade().is_none());
+    Ok(())
+}
