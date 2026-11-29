@@ -51,7 +51,7 @@ pub mod color_matrix;
 pub mod edition;
 #[cfg(not(target_os = "none"))]
 pub mod exec;
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "embedded-tree"))]
 pub mod geometry;
 #[cfg(not(target_os = "none"))]
 pub mod scrollbar;
@@ -72,7 +72,7 @@ pub use color::Color;
 pub use color_matrix::ColorMatrix;
 #[cfg(not(target_os = "none"))]
 pub use edition::{Edition, ParseEditionError};
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "embedded-tree"))]
 pub use geometry::{CornerRadii, Insets, Point, Rect, Size, Vec2};
 #[cfg(not(target_os = "none"))]
 pub use scrollbar::{ScrollbarColor, ScrollbarVisibility, ScrollbarWidth};
@@ -97,5 +97,5 @@ pub mod reactive;
 pub mod style;
 #[cfg(not(target_os = "none"))]
 pub mod testing;
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "embedded-tree"))]
 pub mod tree;
