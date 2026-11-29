@@ -104,6 +104,57 @@ pub unsafe extern "C" fn rui_shell_render_v2(
     words: usize,
     stride: usize,
 ) -> i32 {
+    if bar.is_null() || !bar.is_aligned() {
+        return 0;
+    }
+    let full = unsafe { *bar };
+    if !full.valid(2) {
+        return 0;
+    }
+    unsafe {
+        rui_shell_render_view_v2(
+            ctx,
+            bar,
+            items,
+            pool,
+            pool_len,
+            RuiShellView { x: 0, y: 0, w: full.width, h: full.height },
+            pixels,
+            words,
+            stride,
+        )
+    }
+}
+
+/// A bounded rectangle in the original panel's logical coordinates.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RuiShellView {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+const _: () = assert!(mem::size_of::<RuiShellView>() == 16);
+
+/// Renders a viewport of a logical panel into a tile-sized XRGB surface.
+/// Labels, wrapping, and borders use the full panel's coordinates.
+///
+/// # Safety
+/// The caller must uphold the same memory and ownership requirements as for full-panel rendering.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rui_shell_render_view_v2(
+    ctx: *mut Renderer,
+    bar: *const RuiShellBar,
+    items: *const RuiShellItemV2,
+    pool: *const u8,
+    pool_len: usize,
+    view: RuiShellView,
+    pixels: *mut u32,
+    words: usize,
+    stride: usize,
+) -> i32 {
     if ctx.is_null()
         || !ctx.is_aligned()
         || bar.is_null()
@@ -114,7 +165,15 @@ pub unsafe extern "C" fn rui_shell_render_v2(
         return 0;
     }
     let bar = unsafe { *bar };
-    let Some(needed) = bar.output_len(2, words, stride) else {
+    if !(1..=8192).contains(&bar.width)
+        || !(1..=4096).contains(&bar.height)
+        || view.x.checked_add(view.w).is_none_or(|r| r > bar.width)
+        || view.y.checked_add(view.h).is_none_or(|b| b > bar.height)
+    {
+        return 0;
+    }
+    let tile = RuiShellBar { width: view.w, height: view.h, ..bar };
+    let Some(needed) = tile.output_len(2, words, stride) else {
         return 0;
     };
     let Some(pool) = (unsafe { text_pool(pool, pool_len) }) else {
@@ -136,7 +195,13 @@ pub unsafe extern "C" fn rui_shell_render_v2(
         records.push((*item, Cow::Borrowed(text)));
     }
     let dest = unsafe { slice::from_raw_parts_mut(pixels, needed) };
-    i32::from(unsafe { &mut *ctx }.paint(bar, records.into_iter(), dest, stride))
+    i32::from(unsafe { &mut *ctx }.paint_view(
+        bar,
+        [view.x, view.y, view.w, view.h],
+        records.into_iter(),
+        dest,
+        stride,
+    ))
 }
 
 /// Returns the required logical caret-stop count, or -1 for invalid input. If the supplied
@@ -337,5 +402,86 @@ mod tests {
         assert_eq!(f.stops(&empty, b"", &mut short), 1);
         assert_eq!(short[0].byte, 0);
         assert!(short[0].h > 0);
+    }
+    #[test]
+    fn cropped_view_preserves_glyphs_edges_and_stride() {
+        let ctx = Fixture::new();
+        let item = edit(5);
+        let mut full = vec![0; 180 * 86];
+        assert_eq!(ctx.draw(&item, b"Hello", &mut full), 1);
+        for view in [RuiShellView { x: 0, y: 0, w: 31, h: 86 }, RuiShellView { x: 31, y: 11, w: 149, h: 75 }]
+        {
+            let stride = view.w as usize + 3;
+            let mut tile = vec![0xabcdef01; stride * view.h as usize];
+            assert_eq!(
+                unsafe {
+                    rui_shell_render_view_v2(
+                        ctx.0,
+                        &bar(),
+                        &item,
+                        b"Hello".as_ptr(),
+                        5,
+                        view,
+                        tile.as_mut_ptr(),
+                        tile.len(),
+                        stride,
+                    )
+                },
+                1
+            );
+            for (dy, row) in tile.chunks_exact(stride).enumerate() {
+                let start = (dy + view.y as usize) * 180 + view.x as usize;
+                for (&pixel, &reference) in row[..view.w as usize].iter().zip(&full[start..]) {
+                    for shift in [0, 8, 16] {
+                        assert!(((pixel >> shift) & 255u32).abs_diff((reference >> shift) & 255u32) <= 1);
+                    }
+                }
+                assert_eq!(&row[view.w as usize..], &[0xabcdef01; 3]);
+            }
+        }
+        let large = RuiShellBar { width: 3840, height: 2160, count: 0, ..bar() };
+        let mut tiny = [0; 4];
+        for (x, result) in [(3838, 1), (3839, 0), (u32::MAX, 0)] {
+            let view = RuiShellView { x, y: 2158, w: 2, h: 2 };
+            assert_eq!(
+                unsafe {
+                    rui_shell_render_view_v2(
+                        ctx.0,
+                        &large,
+                        ptr::null(),
+                        ptr::null(),
+                        0,
+                        view,
+                        tiny.as_mut_ptr(),
+                        4,
+                        2,
+                    )
+                },
+                result
+            );
+        }
+        assert_eq!(tiny, [large.panel, large.border, large.border, large.border]);
+    }
+
+    #[test]
+    fn supplied_font_owns_bytes_and_changes_glyphs_and_metrics() {
+        let mut bytes =
+            include_bytes!("../../../crates/remedy-ui-fonts/fonts/AhmiPixel-Regular.ttf").to_vec();
+        let alt = Fixture(unsafe { crate::rui_shell_create_with_font(bytes.as_ptr(), bytes.len()) });
+        assert!(!alt.0.is_null());
+        bytes.fill(0);
+        assert!(unsafe { crate::rui_shell_create_with_font(bytes.as_ptr(), bytes.len()) }.is_null());
+        drop(bytes);
+        let default = Fixture::new();
+        let text = b"Wide!";
+        let item = edit(text.len());
+        let (mut pixels_a, mut pixels_b) = (vec![0; 180 * 86], vec![0; 180 * 86]);
+        assert_eq!(alt.draw(&item, text, &mut pixels_a), 1);
+        assert_eq!(default.draw(&item, text, &mut pixels_b), 1);
+        assert_ne!(pixels_a, pixels_b);
+        let (mut stops_a, mut stops_b) = ([RuiShellStop::default(); 6], [RuiShellStop::default(); 6]);
+        assert_eq!(alt.stops(&item, text, &mut stops_a), 6);
+        assert_eq!(default.stops(&item, text, &mut stops_b), 6);
+        assert_ne!(stops_a[5].x, stops_b[5].x);
     }
 }
