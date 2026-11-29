@@ -43,3 +43,9 @@ The same handle accepts an ordered array of up to 256 RuiSceneOp records through
 All shapes use local x, y, w and h. Rectangles use arg0 for corner radius. Rings use arg0 for inward stroke width. Lines start at x,y, use w,h as signed endpoint offsets and arg0 as stroke width. Ellipses fit their bounds. Vertical gradients and circular radial gradients use five equally spaced ARGB stops. Grid draws a w-by-h rectangle at each positive step from x,y to the viewport edge, with arg0 and arg1 specifying horizontal and vertical spacing. Text uses a byte range into the UTF-8 pool and arg0 as pixel size, and aligns left and vertically centered in the supplied bounds.
 
 The maximum area is 2,097,152 pixels. Width is limited to 8,192 and height to 4,096. Hosts can retain separate handles for repeatedly drawn sizes.
+
+## Panel viewports and host fonts
+
+Use `rui_shell_render_view_v2` to rasterize one tile of a panel up to 8192 × 4096 pixels. The view is a positive, fully contained rectangle. Each output tile retains the full-frame limits of 8192 × 1024 and 2,097,152 pixels. Pass the original records and logical panel dimensions for each tile. Glyph placement, wrapping, controls and panel borders stay in panel coordinates. The output buffer starts at the tile's upper-left pixel.
+
+`rui_shell_create_with_font` copies the supplied TrueType or OpenType bytes (up to 8 MiB) into the shaping context. Its labels, vector text and caret measurements use the selected family. A null return indicates invalid input. The original constructor still selects the bundled Remedy Sans UI. Launchers and application items both accept `RUI_SHELL_EXTERNAL_ICON` for host-provided artwork.

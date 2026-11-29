@@ -26,8 +26,17 @@ pub struct LabelFont {
 impl LabelFont {
     /// Registers a bundled font in an isolated collection. No system fonts are consulted.
     pub fn from_static(data: &'static [u8]) -> Option<Self> {
+        Self::from_blob(Blob::new(Arc::new(data)))
+    }
+
+    /// Registers owned font bytes, retaining them for the lifetime of the shaping context.
+    pub fn from_owned(data: alloc::vec::Vec<u8>) -> Option<Self> {
+        Self::from_blob(Blob::new(Arc::new(data)))
+    }
+
+    fn from_blob(blob: Blob<u8>) -> Option<Self> {
         let mut collection = Collection::new(CollectionOptions { shared: false, system_fonts: false });
-        let faces = collection.register_fonts(Blob::new(Arc::new(data)), None);
+        let faces = collection.register_fonts(blob, None);
         let family = String::from(collection.family_name(faces.first()?.0)?);
         let fonts = FontContext { collection, source_cache: Default::default() };
         Some(Self { fonts, layouts: LayoutContext::new(), family })
