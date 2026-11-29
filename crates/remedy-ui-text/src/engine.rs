@@ -16,7 +16,9 @@ use parley::{
 use remedy_ui_core::{Color, Point, Rect};
 
 use crate::rich::RichText;
+use crate::shape::{break_lines, finish_layout, positioned_glyphs};
 use crate::style::{Align, Direction, LineHeight, SpanBackground, TextStyle, finite_px};
+use crate::{PositionedGlyph, RunFont};
 
 /// A font could not be added.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -945,7 +947,6 @@ impl TextEngine {
                 vertical_align: Default::default(),
             });
         }
-        let mut layout = b.build(content);
         let alignment = match (options.align, options.container) {
             (Align::Start, Direction::Ltr) | (Align::End, Direction::Rtl) => Alignment::Left,
             (Align::Start, Direction::Rtl) | (Align::End, Direction::Ltr) => Alignment::Right,
@@ -957,8 +958,7 @@ impl TextEngine {
             _ => Alignment::Start,
         };
         // Parley aligns while it breaks lines: set the alignment first.
-        layout.set_alignment(alignment, AlignmentOptions::default());
-        break_lines(&mut layout, options.max_width.map(|w| w * scale), y0);
+        let layout = finish_layout(b, content, alignment, options.max_width.map(|w| w * scale), y0);
         Piece { layout, run_styles, align: alignment, wrap: options.max_width, scale, y0, pad: None }
     }
 }
@@ -1122,48 +1122,6 @@ pub struct LineInfo {
     pub left: f32,
 }
 
-/// A positioned glyph.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PositionedGlyph {
-    /// Glyph id in its font.
-    pub id: u32,
-    /// Position of the glyph origin (on the baseline), from the paragraph's top-left.
-    pub x: f32,
-    /// Baseline position.
-    pub y: f32,
-}
-
-/// The font a run is drawn with: the font file's bytes (shared, not copied), the face
-/// index within it, and a stable id for caches.
-#[derive(Clone)]
-pub struct RunFont {
-    data: Blob<u8>,
-    index: u32,
-}
-
-impl RunFont {
-    /// The font file's bytes.
-    pub fn bytes(&self) -> &[u8] {
-        self.data.data()
-    }
-
-    /// The face index within a collection file (0 for a single font).
-    pub fn index(&self) -> u32 {
-        self.index
-    }
-
-    /// An id that is the same for the same font bytes, for glyph caches.
-    pub fn id(&self) -> u64 {
-        self.data.id()
-    }
-}
-
-impl std::fmt::Debug for RunFont {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "RunFont(id {}, face {}, {} bytes)", self.id(), self.index, self.bytes().len())
-    }
-}
-
 /// A run of glyphs in one font, size and style.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -1228,15 +1186,6 @@ pub(crate) struct Piece {
     /// Set when horizontal padding was inserted before shaping. Maps the shaped text back
     /// to the text the piece was asked to lay out.
     pad: Option<crate::span_pad::PadMap>,
-}
-
-/// Breaks `layout`'s lines at `max_advance`, its first line's top at `y0`: parley rounds each
-/// line's top from the sum of the unrounded heights above it, so a piece laid out from the
-/// sum the lines before it reach is placed exactly where a whole layout places it.
-fn break_lines(layout: &mut Layout<u32>, max_advance: Option<f32>, y0: f64) {
-    let mut lines = layout.break_lines();
-    lines.state_mut().set_line_y(y0);
-    lines.break_remaining(max_advance.unwrap_or(f32::MAX));
 }
 
 /// A usable device scale: positive and finite, else 1.
@@ -1431,10 +1380,7 @@ impl Piece {
                 let middle = if metrics.x_height > 0.0 { metrics.x_height / 2.0 } else { size * 0.25 };
                 let underline = style.underline.as_ref().map(|d| bar(below, d));
                 let strikethrough = style.strikethrough.as_ref().map(|d| bar(middle, d));
-                let glyphs: Vec<PositionedGlyph> = run
-                    .positioned_glyphs()
-                    .map(|g| PositionedGlyph { id: g.id, x: g.x / s, y: g.y / s })
-                    .collect();
+                let glyphs: Vec<_> = positioned_glyphs(&run, s).collect();
                 // Clusters in visual order carry their glyphs, in the same order the run
                 // positions them; only those of this glyph run's text belong to it.
                 let mut advances = Vec::with_capacity(glyphs.len());

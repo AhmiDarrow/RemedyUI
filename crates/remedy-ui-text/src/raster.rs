@@ -9,16 +9,24 @@
 //! Color fonts (COLRv0/v1, CBDT/CBLC and sbix) have no useful outline: they are painted by
 //! [`crate::color_glyph`] into a premultiplied RGBA [`GlyphImage`].
 
-use std::collections::HashMap;
+use alloc::{vec, vec::Vec};
+#[cfg(target_os = "none")]
+use core_maths::CoreFloat;
+#[cfg(target_os = "none")]
+use hashbrown::{HashMap, hash_map::Entry};
+#[cfg(not(target_os = "none"))]
+use std::collections::{HashMap, hash_map::Entry};
 
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, HintingInstance, HintingOptions, OutlinePen, SmoothMode, Target};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
+#[cfg(not(target_os = "none"))]
 use remedy_ui_core::Color;
 
+use crate::RunFont;
+#[cfg(not(target_os = "none"))]
 use crate::color_glyph;
-use crate::engine::RunFont;
 
 /// How outlines are fitted to the pixel grid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -119,8 +127,8 @@ pub struct GlyphRasterizer {
     instances: HashMap<InstanceKey, HintingInstance>,
 }
 
-impl std::fmt::Debug for GlyphRasterizer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for GlyphRasterizer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "GlyphRasterizer({} hinting instances)", self.instances.len())
     }
 }
@@ -141,6 +149,7 @@ impl GlyphRasterizer {
     /// subpixel bin's offset. Color glyphs are painted first (the foreground is black when
     /// the glyph asks for the text color). Returns `None` for a glyph with no outline and no
     /// color image (a space) or a font that cannot be read.
+    #[cfg(not(target_os = "none"))]
     pub fn rasterize(
         &mut self,
         font: &RunFont,
@@ -156,6 +165,7 @@ impl GlyphRasterizer {
     /// [`Self::rasterize`], passing `foreground` to color glyphs that use the text color
     /// (COLR palette index `0xFFFF`).
     #[allow(clippy::too_many_arguments, reason = "the glyph, its size, bin, hinting, antialiasing and color")]
+    #[cfg(not(target_os = "none"))]
     pub fn rasterize_foreground(
         &mut self,
         font: &RunFont,
@@ -170,6 +180,20 @@ impl GlyphRasterizer {
         if let Some(img) = color_glyph::rasterize(&font_ref, glyph, size, foreground) {
             return Some(img);
         }
+        self.outline_image(font, &font_ref, glyph, size, bin, hinting, aa)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the font, parsed face and device raster settings")]
+    pub(crate) fn outline_image(
+        &mut self,
+        font: &RunFont,
+        font_ref: &FontRef<'_>,
+        glyph: u32,
+        size: f32,
+        bin: u8,
+        hinting: Hinting,
+        aa: Antialias,
+    ) -> Option<GlyphImage> {
         let outlines = font_ref.outline_glyphs();
         let outline = outlines.get(GlyphId::new(glyph))?;
         let lcd = matches!(aa, Antialias::Lcd { .. });
@@ -181,8 +205,8 @@ impl GlyphRasterizer {
                 let key =
                     InstanceKey { font: font.id(), face: font.index(), size_64: size_64(size), hinting, lcd };
                 let instance = match self.instances.entry(key) {
-                    std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(v) => {
+                    Entry::Occupied(o) => o.into_mut(),
+                    Entry::Vacant(v) => {
                         let mode = match (hinting, lcd) {
                             (Hinting::Light, _) => SmoothMode::Light,
                             (_, true) => SmoothMode::Lcd,
@@ -215,6 +239,7 @@ impl GlyphRasterizer {
     /// pixel of `size`) and the origin moved by `offset` (the fraction of a device pixel the
     /// origin falls at). For runs drawn turned, skewed, mirrored or stretched unevenly; hinting
     /// grid-fits to axes that are not the device's there, so it is off. Grayscale.
+    #[cfg(not(target_os = "none"))]
     pub fn rasterize_transformed(
         &mut self,
         font: &RunFont,
@@ -228,6 +253,7 @@ impl GlyphRasterizer {
 
     /// [`Self::rasterize_transformed`], passing `foreground` to color glyphs that use the
     /// text color.
+    #[cfg(not(target_os = "none"))]
     pub fn rasterize_transformed_foreground(
         &mut self,
         font: &RunFont,
@@ -258,6 +284,7 @@ impl GlyphRasterizer {
     }
 
     /// True when `glyph` of `font` should be painted as a color image (COLR, CBDT or sbix).
+    #[cfg(not(target_os = "none"))]
     pub fn is_color_glyph(font: &RunFont, glyph: u32) -> bool {
         FontRef::from_index(font.bytes(), font.index())
             .ok()
