@@ -45,6 +45,13 @@ enum Drag {
 /// (left, top, width, height), and the listeners following the pointer.
 type DragState = (Drag, f64, f64, [f64; 4], Vec<Listener>);
 
+/// Browser-owned pixel storage for repeated uploads of a damage rectangle.
+struct CpuUpload {
+    size: (u32, u32),
+    data: js_sys::Uint8ClampedArray,
+    image: web_sys::ImageData,
+}
+
 /// One window.
 pub(crate) struct Win {
     pub(crate) id: WindowId,
@@ -62,6 +69,8 @@ pub(crate) struct Win {
     gpu_transferred: Cell<bool>,
     ctx2d: RefCell<Option<web_sys::CanvasRenderingContext2d>>,
     straight_pixels: RefCell<Vec<u8>>,
+    // Scrolling often updates two rectangles. Keep at most two canvas buffers per window.
+    cpu_uploads: RefCell<[Option<CpuUpload>; 2]>,
     pub(crate) canvas_id: u32,
     pub(crate) text: text::TextInput,
     pub(crate) aria: aria::Mirror,
@@ -271,6 +280,7 @@ impl Win {
                 gpu_transferred: Cell::new(false),
                 ctx2d: RefCell::new(None),
                 straight_pixels: RefCell::new(Vec::new()),
+                cpu_uploads: RefCell::new(Default::default()),
                 canvas_id,
                 text,
                 aria,
@@ -407,6 +417,9 @@ impl Win {
         if old == (w, h, scale) {
             return;
         }
+        if (old.0, old.1) != (w, h) {
+            self.cpu_uploads.take();
+        }
         self.size.set((w, h, scale));
         // Once transferred, width and height belong to the worker's OffscreenCanvas.
         let gpu = (!self.gpu_transferred.get()).then_some(&self.gpu);
@@ -454,6 +467,9 @@ impl Win {
 
     /// Shows the canvas of the renderer drawing now.
     pub(crate) fn show_renderer(&self, gpu: bool) {
+        if gpu {
+            self.cpu_uploads.take();
+        }
         dom::style(&self.gpu, &[("display", if gpu { "block" } else { "none" })]);
         dom::style(&self.cpu, &[("display", if gpu { "none" } else { "block" })]);
     }
@@ -472,6 +488,7 @@ impl Win {
             // A frame drawn for another size (the window changed meanwhile): draw it whole.
             self.cpu.set_width(pixels.width);
             self.cpu.set_height(pixels.height);
+            self.cpu_uploads.take();
             return self.put(pixels, &[]);
         }
         self.put(pixels, damage)
@@ -480,9 +497,29 @@ impl Win {
     fn put(&self, pixels: Pixels<'_>, damage: &[remedy_ui_core::Rect]) -> Result<(), Unsupported> {
         let ctx = self.context()?;
         let mut straight = self.straight_pixels.borrow_mut();
-        for rect in convert::damage_rects(damage, pixels.width, pixels.height) {
+        let rects = convert::damage_rects(damage, pixels.width, pixels.height);
+        let mut uploads = self.cpu_uploads.borrow_mut();
+        let reuse = rects.len() <= uploads.len();
+        for (index, rect) in rects.into_iter().enumerate() {
             convert::straight_rgba_into(pixels.data, pixels.width, rect, &mut straight);
             let (x, y, w, h) = rect;
+            if let Some(cached) = uploads.get_mut(index)
+                && reuse
+            {
+                let upload = match cached.as_ref() {
+                    Some(upload) if upload.size == (w, h) => upload,
+                    _ => {
+                        let data = js_sys::Uint8ClampedArray::new_with_length(straight.len() as u32);
+                        let image = web_sys::ImageData::new_with_js_u8_clamped_array_and_sh(&data, w, h)
+                            .map_err(|e| Unsupported::new("CPU presents", format!("{e:?}")))?;
+                        cached.insert(CpuUpload { size: (w, h), data, image })
+                    }
+                };
+                upload.data.copy_from(&straight);
+                ctx.put_image_data(&upload.image, f64::from(x), f64::from(y))
+                    .map_err(|e| Unsupported::new("CPU presents", format!("{e:?}")))?;
+                continue;
+            }
             let image = web_sys::ImageData::new_with_u8_clamped_array_and_sh(Clamped(&straight), w, h)
                 .map_err(|e| Unsupported::new("CPU presents", format!("{e:?}")))?;
             ctx.put_image_data(&image, f64::from(x), f64::from(y))
