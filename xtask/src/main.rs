@@ -201,6 +201,7 @@ const SIDEWAYS: &[(&str, &str, &str)] = &[
 /// Where unsafe code may be, as folders under `crates/`: whole crates that talk to a platform,
 /// and the modules of merged crates that do. Inside them it sits in one `os` or `ffi` module.
 const UNSAFE_BOUNDARY: &[&str] = &[
+    "remedy-ui-core/src/reactive/embedded/",
     "remedy-ui-engine/src/render_gpu/",
     "remedy-ui-engine/examples/render_gpu/",
     "remedy-ui-engine/tests/render_gpu/",
@@ -257,16 +258,21 @@ struct Package {
 /// (`cargo install cargo-semver-checks --version 0.51.0 --locked`).
 const SEMVER_CHECKS_VERSION: &str = "0.51.0";
 
-fn packages() -> Result<Vec<Package>, String> {
-    let out = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-        .args(["metadata", "--format-version", "1", "--no-deps"])
+fn metadata(args: &[&str]) -> Result<serde_json::Value, String> {
+    let out = cargo_cmd()
+        .args(["metadata", "--format-version", "1"])
+        .args(args)
+        .current_dir(repo_root())
         .output()
         .map_err(|e| format!("could not run cargo metadata: {e}"))?;
     if !out.status.success() {
         return Err(format!("cargo metadata failed: {}", String::from_utf8_lossy(&out.stderr)));
     }
-    let json: serde_json::Value =
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("cargo metadata output: {e}"))?;
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("cargo metadata output: {e}"))
+}
+
+fn packages() -> Result<Vec<Package>, String> {
+    let json = metadata(&["--no-deps"])?;
     let list = json.get("packages").and_then(|p| p.as_array()).ok_or("cargo metadata has no packages")?;
     let mut pkgs = Vec::new();
     for p in list {
@@ -444,6 +450,37 @@ fn cargo_cmd() -> Command {
     Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
 }
 
+/// Enforces the feature scope of the HarfRust dependency policy in supply-chain/config.toml.
+fn check_spin_once(graph: &serde_json::Value) -> Result<(), String> {
+    let packages =
+        graph.get("packages").and_then(|value| value.as_array()).ok_or("cargo metadata has no packages")?;
+    let nodes = graph
+        .pointer("/resolve/nodes")
+        .and_then(|value| value.as_array())
+        .ok_or("cargo metadata has no resolved nodes")?;
+    for package in packages.iter().filter(|p| {
+        p.get("name").and_then(|value| value.as_str()) == Some("spin")
+            && p.get("version").and_then(|value| value.as_str()) == Some("0.12.3")
+    }) {
+        let id = package.get("id").ok_or("spin 0.12.3 has no package ID")?;
+        let node = nodes
+            .iter()
+            .find(|node| node.get("id") == Some(id))
+            .ok_or("cargo metadata has no resolved node for spin 0.12.3")?;
+        let features = node
+            .get("features")
+            .and_then(|value| value.as_array())
+            .ok_or("spin 0.12.3 has no feature list")?;
+        if !matches!(features.as_slice(), [feature] if feature == "once") {
+            return Err(format!(
+                "the spin 0.12.3 audit requires only the once feature, found {:?}",
+                features
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Every dependency must be audited or exempted in `supply-chain/` (docs/dependencies.md).
 /// `--locked` uses the committed `imports.lock`, so the check reads no network. Machines
 /// without cargo-vet skip it and say so; it is not a pass.
@@ -599,6 +636,10 @@ fn main() -> ExitCode {
     check_unsafe(&pkgs, &mut problems);
     check_metadata(&pkgs, &mut problems);
     check_docs_index(&mut problems);
+    if let Err(problem) = metadata(&["--locked", "--all-features"]).and_then(|graph| check_spin_once(&graph))
+    {
+        problems.push(problem);
+    }
     check_vet(&mut problems);
     if problems.is_empty() {
         println!(
@@ -617,6 +658,18 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spin_audit_rejects_additional_features() {
+        let graph = |features: &[&str]| {
+            serde_json::json!({
+                "packages": [{"name": "spin", "version": "0.12.3", "id": "spin-0.12.3"}],
+                "resolve": {"nodes": [{"id": "spin-0.12.3", "features": features}]},
+            })
+        };
+        assert!(check_spin_once(&graph(&["once"])).is_ok());
+        assert!(check_spin_once(&graph(&["once", "rwlock"])).is_err());
+    }
 
     fn pkg(name: &str, deps: &[&str]) -> Package {
         Package {

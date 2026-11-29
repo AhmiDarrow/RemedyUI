@@ -11,7 +11,8 @@ const FONT: &[u8] = include_bytes!("../../crates/remedy-ui-fonts/fonts/RemedySan
 fn draw(scene: &mut RenderContext, label: &Label, raster: &mut GlyphRasterizer) {
     label.draw(raster, |x, y, glyph| {
         let mut image = Pixmap::new(glyph.width as u16, glyph.height as u16);
-        for (v, pixel) in glyph.data.iter().zip(image.data_as_u8_slice_mut().chunks_exact_mut(4)) {
+        let (pixels, _) = image.data_as_u8_slice_mut().as_chunks_mut::<4>();
+        for (v, pixel) in glyph.data.iter().zip(pixels) {
             pixel.fill(*v);
         }
         let (x, y) = (f64::from(x) + 16.0, f64::from(y) + 24.0);
