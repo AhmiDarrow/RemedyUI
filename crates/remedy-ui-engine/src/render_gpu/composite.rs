@@ -14,6 +14,11 @@ use vello_gpu::{ImageSource, Scene, TextureId, TextureRegion};
 use crate::render_gpu::renderer::size16;
 use crate::render_gpu::{GpuContext, GpuError, GpuRenderer, LadderOptions};
 
+#[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+mod worker;
+#[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+pub use worker::WorkerWebGl;
+
 /// A window's rastered tiles. Each window keeps its own: layer ids are per window.
 #[derive(Default)]
 pub(crate) struct TileSet(pub(crate) HashMap<(LayerId, TileKey), Tile>);

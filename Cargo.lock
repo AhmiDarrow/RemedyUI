@@ -4075,6 +4075,7 @@ dependencies = [
  "remedy-ui-text",
  "remedy-ui-widgets",
  "remedy-vello-cpu",
+ "serde",
  "serde_json",
  "stacker",
  "unic-langid",
