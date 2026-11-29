@@ -147,6 +147,22 @@ pub fn platform_host_with(backend: WebBackend) -> Result<Arc<dyn MediaHost>, Med
     os::platform_host(backend)
 }
 
+/// Creates a platform media host that uses the RemedyUI portable codec library for HLS.
+/// Other media sources, networking, and audio output still use the platform host.
+/// Pass this host to [`Player::open`] or [`Player::empty`].
+///
+/// # Safety
+///
+/// `library` must be the absolute path to a trusted native build of the matching
+/// `portable-libav` shim. Loading a native library can run arbitrary code.
+#[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
+#[allow(unsafe_code)]
+pub unsafe fn portable_native_host(library: &std::path::Path) -> Result<Arc<dyn MediaHost>, MediaError> {
+    // SAFETY: the caller promises a trusted shim with our ABI.
+    let lib = unsafe { os::portable_libav::Library::load(library)? };
+    os::native_host(os::NativeHlsCodec::Portable(lib))
+}
+
 /// Which of a browser's ways to play media a page uses ([`PlayerOptions::web_backend`]).
 /// Elsewhere there is one way, and this makes no difference.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

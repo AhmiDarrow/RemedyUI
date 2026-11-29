@@ -110,6 +110,10 @@ pub(crate) trait Elementary: Send {
     fn audio_format(&self) -> Option<AudioFormat> {
         None
     }
+    /// This decoder only learns the effective audio format from its first decoded frame.
+    fn probe_audio(&self) -> bool {
+        false
+    }
 }
 
 /// A host's decoders between streams: the last stream's, handed back when it is dropped and
@@ -890,6 +894,8 @@ pub(crate) struct HlsDecoder {
     /// no longer wanted (a seek came meanwhile).
     in_flight: Option<Want>,
     es: Box<dyn Elementary>,
+    /// A bounded prefix decoded before the sound device opened to learn its format.
+    primed: std::collections::VecDeque<Sample>,
     info: MediaInfo,
     /// The decoders have been told no more units follow.
     ended: bool,
@@ -963,6 +969,42 @@ impl HlsDecoder {
         }
     }
 
+    fn prime_audio(&mut self) -> Result<(), MediaError> {
+        if !self.es.probe_audio() {
+            return Ok(());
+        }
+        const MAX_PRIME_BYTES: usize = 64 << 20;
+        const MAX_PRIME_TIME: Duration = Duration::from_secs(5);
+        let start = std::time::Instant::now();
+        let mut held = 0usize;
+        while self.es.audio_format().is_none() {
+            if self.stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(MediaError::Decode("closed while opening".into()));
+            }
+            if start.elapsed() >= MAX_PRIME_TIME || held >= MAX_PRIME_BYTES {
+                return Err(MediaError::Decode(
+                    "could not determine the HLS audio format while opening".into(),
+                ));
+            }
+            match self.step() {
+                Poll::Pending => {}
+                Poll::Ready(Ok(Some(sample))) => {
+                    held = held.saturating_add(match &sample {
+                        Sample::Video { picture, .. } => picture.bytes(),
+                        Sample::Audio { samples, .. } => std::mem::size_of_val(samples.as_slice()),
+                        Sample::Text { text, .. } => text.len(),
+                    });
+                    self.primed.push_back(sample);
+                }
+                Poll::Ready(Ok(None)) => {
+                    return Err(MediaError::Format("HLS held no decodable audio".into()));
+                }
+                Poll::Ready(Err(error)) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     /// The next sample, or `Pending` after waiting at most [`WAIT_SLICE`] for a fetch (the
     /// caller asks again, and a seek in between is taken at once).
     fn step(&mut self) -> Poll<Result<Option<Sample>, MediaError>> {
@@ -1031,6 +1073,9 @@ impl Decoder for HlsDecoder {
     }
 
     fn read(&mut self) -> Result<Option<Sample>, MediaError> {
+        if let Some(sample) = self.primed.pop_front() {
+            return Ok(Some(sample));
+        }
         loop {
             if let Poll::Ready(r) = self.step() {
                 return r;
@@ -1039,6 +1084,9 @@ impl Decoder for HlsDecoder {
     }
 
     fn poll_read(&mut self, cx: &mut Context<'_>) -> Poll<Result<Option<Sample>, MediaError>> {
+        if let Some(sample) = self.primed.pop_front() {
+            return Poll::Ready(Ok(Some(sample)));
+        }
         let polled = self.step();
         if polled.is_pending() {
             // Asked again at once: the wait was a slice, so a seek is not held up behind it.
@@ -1048,6 +1096,7 @@ impl Decoder for HlsDecoder {
     }
 
     fn seek(&mut self, to: Duration) -> Result<(), MediaError> {
+        self.primed.clear();
         self.hls.seek(to);
         self.ended = false;
         self.es.flush()
@@ -1141,6 +1190,7 @@ fn open_with(
         done,
         in_flight: None,
         es: Box::new(()),
+        primed: Default::default(),
         info,
         ended: false,
         clock,
@@ -1192,6 +1242,7 @@ fn open_with(
         }
     };
     d.spare = spare.map(std::sync::Arc::downgrade);
+    d.prime_audio()?;
     d.refresh_info();
     Ok(d)
 }
