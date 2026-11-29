@@ -51,6 +51,8 @@ pub struct Options {
     pub example: Option<String>,
     /// A debug build (quicker to make, larger and slower) instead of a release.
     pub dev: bool,
+    /// Optional app Cargo features to enable in the web build.
+    pub features: Option<String>,
     /// Build and include the dedicated renderer for WebGL.
     pub webgl_worker: bool,
     /// Directory containing the prebuilt portable decoder worker and its Wasm module.
@@ -63,6 +65,11 @@ pub struct Options {
 impl Options {
     /// Reads the web packaging options.
     pub fn parse(args: &[String]) -> Result<Options, String> {
+        let features = crate::flag_value(args, "--features")
+            .filter(|value| !value.is_empty() && !value.starts_with("--"));
+        if features.is_none() && args.iter().any(|arg| arg == "--features") {
+            return Err("--features requires a Cargo feature list".into());
+        }
         let portable_codecs = crate::flag_value(args, "--portable-codecs")
             .filter(|value| !value.is_empty() && !value.starts_with("--"))
             .map(PathBuf::from);
@@ -72,6 +79,7 @@ impl Options {
         Ok(Options {
             example: crate::flag_value(args, "--example"),
             dev: args.iter().any(|a| a == "--dev"),
+            features,
             webgl_worker: args.iter().any(|a| a == "--webgl-worker"),
             portable_codecs,
             out: crate::flag_value(args, "--out").map(PathBuf::from),
@@ -105,6 +113,9 @@ pub fn package(
         Some(e) => build.args(["--example", e]),
         None => build.args(["--bin", &p.bin]),
     };
+    if let Some(features) = &opts.features {
+        build.args(["--features", features]);
+    }
     if p.uses_remedy_ui {
         let features = if opts.webgl_worker { "remedy-ui/webgl-worker" } else { "remedy-ui/web" };
         build.args(["--features", features]);
@@ -711,6 +722,8 @@ mod tests {
             "--webgl-worker",
             "--portable-codecs",
             "codec",
+            "--features",
+            "portable-codecs",
         ]
         .map(String::from)
         .to_vec();
@@ -718,6 +731,7 @@ mod tests {
         assert_eq!(o.example.as_deref(), Some("web-demo"));
         assert!(o.dev && o.webgl_worker && o.out.is_none());
         assert_eq!(o.portable_codecs, Some(PathBuf::from("codec")));
+        assert_eq!(o.features.as_deref(), Some("portable-codecs"));
         assert!(Options::parse(&["--portable-codecs".into(), "--dev".into()]).is_err());
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         assert!(locked_version(&root, "toml").is_some(), "the workspace lock is found from a member");
