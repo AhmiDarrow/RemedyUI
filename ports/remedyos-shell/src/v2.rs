@@ -165,8 +165,7 @@ pub unsafe extern "C" fn rui_shell_render_view_v2(
         return 0;
     }
     let bar = unsafe { *bar };
-    if !(1..=8192).contains(&bar.width)
-        || !(1..=4096).contains(&bar.height)
+    if !bar.logical_valid(2)
         || view.x.checked_add(view.w).is_none_or(|r| r > bar.width)
         || view.y.checked_add(view.h).is_none_or(|b| b > bar.height)
     {
@@ -231,7 +230,7 @@ pub unsafe extern "C" fn rui_shell_stops_v2(
     }
     let bar = unsafe { *bar };
     let item = unsafe { *item };
-    if !bar.valid(2) || item.flags & EDIT == 0 {
+    if !bar.logical_valid(2) || item.flags & EDIT == 0 {
         return -1;
     }
     let Some(pool) = (unsafe { text_pool(pool, pool_len) }) else { return -1 };
@@ -440,6 +439,14 @@ mod tests {
             }
         }
         let large = RuiShellBar { width: 3840, height: 2160, count: 0, ..bar() };
+        let text = b"Hello";
+        let logical = RuiShellBar { count: 1, ..large };
+        let mut stops = [RuiShellStop::default(); 6];
+        assert_eq!(
+            unsafe { rui_shell_stops_v2(ctx.0, &logical, &item, text.as_ptr(), 5, stops.as_mut_ptr(), 6) },
+            6
+        );
+        assert_eq!(stops.last().unwrap().byte, 5);
         let mut tiny = [0; 4];
         for (x, result) in [(3838, 1), (3839, 0), (u32::MAX, 0)] {
             let view = RuiShellView { x, y: 2158, w: 2, h: 2 };
