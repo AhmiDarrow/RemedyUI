@@ -1571,7 +1571,11 @@ impl Ui {
         self.wake_parked();
         for (id, callback, size) in resized {
             // Earlier callbacks may have removed the element or replaced its handler.
-            let attached = self.0.borrow().els.get(&id)
+            let attached = self
+                .0
+                .borrow()
+                .els
+                .get(&id)
                 .and_then(|element| element.on_resize.as_ref())
                 .is_some_and(|current| Rc::ptr_eq(current, &callback));
             if attached {
