@@ -76,8 +76,9 @@ REMEDY_TEST_PORTABLE_LIBAV=/path/to/native-out/libremedy_avcodec.so \
 ```
 
 On a connected Android device or emulator, set `TARGET` to match the device
-ABI and run the HTTPS HLS check from this directory. The check verifies I420
-and PCM output and playback through the Rust player before and after seeking.
+ABI and run the HTTPS HLS check from this directory. The check verifies H.264
+I420 output, AAC and MP3 PCM output, and playback through the Rust player
+before and after seeking.
 
 ```sh
 TARGET=x86_64-linux-android REMEDY_TEST_PORTABLE_LIBAV=/path/to/libremedy_avcodec.so \
