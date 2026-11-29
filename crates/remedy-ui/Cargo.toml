@@ -148,6 +148,7 @@ headless = ["remedy-ui-platform/bridge-headless"]
 ## `wasm32-unknown-unknown`, where `AppConfig::web` says where it mounts. On other targets,
 ## only the module's types (`WebConfig`, `Mount`) and its documentation, with no web code.
 web = ["dep:remedy-ui-bridge-web"]
+webgl-worker = ["web", "gpu", "remedy-ui-engine/webgl-worker"]
 ## Every optional part of the engine. `web-embed-fonts` is not one: it changes where a page's
 ## fonts come from.
 full = ["gpu", "complex-scripts", "devtools", "system-fonts", "script-fonts", "cjk-fonts", "language-names", "widgets", "forms", "nav", "data", "viz", "image", "svg", "anim", "video", "code", "term", "rich", "pages", "spell", "board", "script-lua", "script-wasm", "agents", "markup", "i18n", "net", "update", "headless", "playback", "webview", "gpu-embed", "music", "extra", "stage", "effects", "customize", "web", "macros", "isolated", "webstorage", "desktop", "media-session", "keep-awake"]

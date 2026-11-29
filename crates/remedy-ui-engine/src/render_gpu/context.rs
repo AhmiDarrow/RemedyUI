@@ -235,6 +235,34 @@ impl GpuContext {
             }
             (false, _) => (None, None),
         };
+        Self::open_device(instance, surface.as_ref(), bound_canvas, rung, high_performance).await
+    }
+
+    /// Opens the WebGL context on a canvas owned by the caller's browser worker.
+    ///
+    /// The canvas and its surface stay on that worker. Callers provide a canvas
+    /// transferred before a rendering context was created on the main thread.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    pub async fn for_worker_webgl(
+        canvas: web_sys::OffscreenCanvas,
+    ) -> Result<(Self, wgpu::Surface<'static>), GpuError> {
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        descriptor.backends = wgpu::Backends::GL;
+        let instance = wgpu::Instance::new(descriptor);
+        let surface = instance
+            .create_surface(wgpu::SurfaceTarget::OffscreenCanvas(canvas))
+            .map_err(|error| GpuError::Surface(error.to_string()))?;
+        let context = Self::open_device(instance, Some(&surface), None, Rung::Gl, true).await?;
+        Ok((context, surface))
+    }
+
+    async fn open_device(
+        instance: wgpu::Instance,
+        surface: Option<&wgpu::Surface<'_>>,
+        bound_canvas: Option<u32>,
+        rung: Rung,
+        high_performance: bool,
+    ) -> Result<Self, GpuError> {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: if high_performance {
@@ -243,12 +271,11 @@ impl GpuContext {
                     wgpu::PowerPreference::LowPower
                 },
                 force_fallback_adapter: rung == Rung::Software,
-                compatible_surface: surface.as_ref(),
+                compatible_surface: surface,
                 ..Default::default()
             })
             .await
             .map_err(|_| GpuError::NoAdapter)?;
-        drop(surface);
         // Timestamps are asked for where the adapter has them: devtools traces put the GPU's
         // measured frame time on their timeline (nothing is written unless a trace records).
         // NV12 textures let decoded pictures be sampled where the decoder left them.

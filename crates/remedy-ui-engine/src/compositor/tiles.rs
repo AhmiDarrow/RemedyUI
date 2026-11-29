@@ -11,6 +11,7 @@ use remedy_ui_core::{Point, Rect};
 /// Tiles of one layer at two scales are different tiles: while a zoom re-rasters at the new
 /// scale, tiles of the old scale stay alive and stand in for the ones not rastered yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "web-worker-transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct TileKey {
     /// Column (may be negative for content left of the origin, such as a shadow).
     pub col: i32,
