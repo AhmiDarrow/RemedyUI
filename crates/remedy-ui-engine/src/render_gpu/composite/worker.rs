@@ -92,9 +92,10 @@ impl WorkerWebGl {
             (tile.texture.width(), tile.texture.height()) == (upload.width, upload.height)
         }) {
             let texture = compositor.renderer.create_target(upload.width, upload.height)?;
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let id = TextureId(compositor.next_id);
             compositor.next_id += 1;
-            compositor.tiles.0.insert(key, Tile { texture, id });
+            compositor.tiles.0.insert(key, Tile { texture, view, id });
         }
         let tile = compositor.tiles.0.get(&key).ok_or(GpuError::BadSize)?;
         compositor.renderer.context().queue.write_texture(
