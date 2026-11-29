@@ -3663,10 +3663,13 @@ impl Runner {
                 Some(Present::Cpu(cpu)) => {
                     let started = remedy_ui_core::time::Instant::now();
                     if changed && let Ok((frame, damage)) = cpu.present_frame_with_damage(&plan, pw, ph, background) {
-                        let pixels = Pixels { width: pw, height: ph, data: &frame.pixels };
-                        let present = remedy_ui_core::phase!("present").entered();
-                        let _ = host.present_pixels(w.host, pixels, damage);
-                        drop(present);
+                        // A tile-cache update can leave the retained frame unchanged. Bridges
+                        // may interpret an empty rectangle list as a request to copy every pixel.
+                        if !damage.is_empty() {
+                            let pixels = Pixels { width: pw, height: ph, data: &frame.pixels };
+                            let _present = remedy_ui_core::phase!("present").entered();
+                            let _ = host.present_pixels(w.host, pixels, damage);
+                        }
                         // What rastering cost here sizes the next zoom's per-frame budget.
                         let (px, took) = cpu.last_raster();
                         if let Some(c) = w.comp.as_mut() {
