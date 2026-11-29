@@ -15,6 +15,44 @@ use std::time::Duration;
 
 use remedy_ui_media_playback::*;
 
+#[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
+#[test]
+#[ignore = "requires a native build of the decoder shim and the platform HTTP backend"]
+#[allow(unsafe_code)]
+fn portable_host_decodes_hls_and_restarts_after_seek() {
+    let library = std::env::var_os("REMEDY_TEST_PORTABLE_LIBAV")
+        .unwrap_or_else(|| unreachable!("point REMEDY_TEST_PORTABLE_LIBAV at the trusted decoder shim"));
+    // SAFETY: this opt-in test uses a shim built expressly for the test from the matching source.
+    let host = unsafe { portable_native_host(std::path::Path::new(&library)) }
+        .unwrap_or_else(|error| unreachable!("load the portable HLS host: {error}"));
+    let (url, _) = serve_dir("aac", None);
+    let mut decoder = host
+        .open(&MediaSource::url(url))
+        .unwrap_or_else(|error| unreachable!("open HLS through the portable host: {error}"));
+    let format = decoder.info().audio.unwrap_or_else(|| unreachable!("audio known when the decoder opens"));
+    let mut pictures = 0;
+    let mut audio = 0;
+    while let Some(sample) = decoder.read().unwrap_or_else(|error| unreachable!("decoding: {error}")) {
+        match sample {
+            Sample::Video { picture, .. } => {
+                assert_eq!(picture.format, PixelFormat::I420);
+                assert!(!picture.data.is_empty());
+                pictures += 1;
+            }
+            Sample::Audio { samples, .. } => {
+                assert!(!samples.is_empty());
+                assert_eq!(samples.len() % usize::from(format.channels), 0);
+                audio += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((pictures, audio), (75, 142));
+    decoder.seek(Duration::ZERO).unwrap_or_else(|error| unreachable!("seeking: {error}"));
+    let sample = decoder.read().unwrap_or_else(|error| unreachable!("decoding after seek: {error}"));
+    assert!(sample.is_some_and(|sample| sample.at() < Duration::from_millis(100)));
+}
+
 /// The files served, by path; the playlist can be changed while it is served.
 type Files = Arc<Mutex<HashMap<String, Vec<u8>>>>;
 

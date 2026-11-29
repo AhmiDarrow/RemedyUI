@@ -115,24 +115,61 @@ pub(crate) fn process_threads() -> Vec<(String, String)> {
     }
 }
 
-pub(crate) fn platform_host(backend: crate::WebBackend) -> Result<Arc<dyn MediaHost>, MediaError> {
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let _ = backend;
+#[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
+pub(crate) mod portable_libav;
+
+#[cfg(any(windows, all(unix, not(target_os = "ios"))))]
+#[derive(Default)]
+pub(crate) enum NativeHlsCodec {
+    #[default]
+    Platform,
+    #[cfg(feature = "portable-libav")]
+    Portable(Arc<portable_libav::Library>),
+}
+
+#[cfg(any(windows, all(unix, not(target_os = "ios"))))]
+impl NativeHlsCodec {
+    fn open(
+        &self,
+        url: &str,
+        fetch: Box<dyn crate::hls::Fetch>,
+        spare: &crate::hls::Spare,
+        platform: impl FnOnce() -> Result<Box<dyn crate::hls::Elementary>, MediaError>,
+    ) -> Result<Box<dyn crate::Decoder>, MediaError> {
+        crate::hls::open(url, fetch, spare, || match self {
+            Self::Platform => platform(),
+            #[cfg(feature = "portable-libav")]
+            Self::Portable(library) => Ok(Box::new(portable_libav::PortableElementary::new(library.clone()))),
+        })
+    }
+}
+
+#[cfg(any(windows, all(unix, not(target_os = "ios"))))]
+pub(crate) fn native_host(codec: NativeHlsCodec) -> Result<Arc<dyn MediaHost>, MediaError> {
     #[cfg(windows)]
     {
-        windows::host()
+        windows::host(codec)
     }
     #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
     {
-        gstreamer::host()
+        gstreamer::host(codec)
     }
     #[cfg(target_os = "macos")]
     {
-        macos::host()
+        macos::host(codec)
     }
     #[cfg(target_os = "android")]
     {
-        android::host()
+        android::host(codec)
+    }
+}
+
+pub(crate) fn platform_host(backend: crate::WebBackend) -> Result<Arc<dyn MediaHost>, MediaError> {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let _ = backend;
+    #[cfg(any(windows, all(unix, not(target_os = "ios"))))]
+    {
+        native_host(NativeHlsCodec::default())
     }
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     {
