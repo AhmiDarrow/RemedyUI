@@ -8,14 +8,7 @@ use remedy_ui_core::{CornerRadii, Rect};
 use remedy_ui_engine::paint::Brush;
 use remedy_ui_engine::view::{El, Ui};
 
-fn snap(v: f64, min: f64, max: f64, step: f64) -> f64 {
-    // `clamp` panics on a range that is inverted or not a number: such a range holds `min` alone.
-    if min > max || min.is_nan() || max.is_nan() {
-        return min;
-    }
-    let v = v.clamp(min, max);
-    if step > 0.0 { (min + ((v - min) / step).round() * step).clamp(min, max) } else { v }
-}
+use crate::slider::{SliderKey, SliderRange, SliderStyle, snap};
 
 /// `v` as a stepper shows it: with the fraction digits `step` is written with, so a step of
 /// 0.1 reads "0.3", not the nearest binary fraction's "0.30000000000000004".
@@ -37,16 +30,12 @@ fn stepped_text(v: f64, step: f64) -> String {
 pub fn slider(ui: &Ui, label: impl Into<String>, value: Signal<f64>, min: f64, max: f64, step: f64) -> El {
     let label = label.into();
     let h = ui.theme().spacing.control_height;
-    let span = (max - min).max(f64::MIN_POSITIVE);
+    let range = SliderRange::new(min, max, step);
     let s = ui.el("slider").height(h).fill_width().focusable(true);
     let s2 = s.clone();
     let set_from_x = move |x: f32| {
         if let Some(b) = s2.bounds() {
-            let mut t = f64::from(((x - b.min.x) / b.width().max(1.0)).clamp(0.0, 1.0));
-            if s2.is_rtl() {
-                t = 1.0 - t;
-            }
-            value.set(snap(min + t * span, min, max, step));
+            value.set(range.at_x(x - b.min.x, b.width(), s2.is_rtl()));
         }
     };
     let painter_value = value;
@@ -54,32 +43,27 @@ pub fn slider(ui: &Ui, label: impl Into<String>, value: Signal<f64>, min: f64, m
     let key_el = s.clone();
     let l2 = label.clone();
     s.paint(move |cx| {
-        let t = ((painter_value.get_untracked().unwrap_or(min) - min) / span).clamp(0.0, 1.0) as f32;
         let d = cx.theme.derive();
         let token = |name: &str| cx.theme.colors.custom.get(name).copied();
-        let (track, fill) = (token("slider-track").unwrap_or(d.line), token("slider-fill"));
-        let thumb = token("slider-thumb").unwrap_or(d.text);
-        let mid = cx.size.height / 2.0;
-        let r = cx.theme.metrics.get("slider-thumb").map_or((cx.size.height * 0.3).max(5.0), |w| w / 2.0);
-        let half = cx.theme.metric("slider-track", 4.0) / 2.0;
-        let (x0, x1) = (r, cx.size.width - r);
-        let x = if cx.rtl { x1 - (x1 - x0) * t } else { x0 + (x1 - x0) * t };
-        // The filled part runs from the minimum's end to the thumb.
-        let (f0, f1) = if cx.rtl { (x, x1) } else { (x0, x) };
-        cx.list.fill_rounded(
-            Rect::new(x0, mid - half, x1, mid + half),
-            CornerRadii::all(half),
-            Brush::Solid(track),
-        );
-        cx.list.fill_rounded(
-            Rect::new(f0, mid - half, f1, mid + half),
-            CornerRadii::all(half),
-            Brush::Solid(fill.unwrap_or(cx.theme.colors.accent)),
-        );
-        cx.list.fill_rounded(
-            Rect::new(x - r, mid - r, x + r, mid + r),
-            CornerRadii::all(r),
-            Brush::Solid(thumb),
+        let style = SliderStyle {
+            track: token("slider-track").unwrap_or(d.line),
+            fill: token("slider-fill").unwrap_or(cx.theme.colors.accent),
+            thumb: token("slider-thumb").unwrap_or(d.text),
+            thumb_width: cx.theme.metrics.get("slider-thumb").copied(),
+            track_height: cx.theme.metric("slider-track", 4.0),
+        };
+        range.paint(
+            painter_value.get_untracked().unwrap_or(min),
+            cx.rtl,
+            [cx.size.width, cx.size.height],
+            style,
+            |[x0, y0, x1, y1], radius, color| {
+                cx.list.fill_rounded(
+                    Rect::new(x0, y0, x1, y1),
+                    CornerRadii::all(radius),
+                    Brush::Solid(color),
+                );
+            },
         );
     })
     .on_pointer(move |e| {
@@ -94,23 +78,18 @@ pub fn slider(ui: &Ui, label: impl Into<String>, value: Signal<f64>, min: f64, m
         if !e.pressed {
             return false;
         }
-        let step_size = if step > 0.0 { step } else { span / 100.0 };
-        let cur = value.get_untracked().unwrap_or(min);
-        let rtl = key_el.is_rtl();
-        let next = match e.key {
-            Key::ArrowUp => cur + step_size,
-            Key::ArrowDown => cur - step_size,
-            Key::ArrowRight if rtl => cur - step_size,
-            Key::ArrowLeft if rtl => cur + step_size,
-            Key::ArrowRight => cur + step_size,
-            Key::ArrowLeft => cur - step_size,
-            Key::PageUp => cur + span / 10.0,
-            Key::PageDown => cur - span / 10.0,
-            Key::Home => min,
-            Key::End => max,
+        let key = match e.key {
+            Key::ArrowUp => SliderKey::Up,
+            Key::ArrowDown => SliderKey::Down,
+            Key::ArrowLeft => SliderKey::Left,
+            Key::ArrowRight => SliderKey::Right,
+            Key::PageUp => SliderKey::PageUp,
+            Key::PageDown => SliderKey::PageDown,
+            Key::Home => SliderKey::Home,
+            Key::End => SliderKey::End,
             _ => return false,
         };
-        value.set(snap(next, min, max, step));
+        value.set(range.on_key(value.get_untracked().unwrap_or(min), key, key_el.is_rtl()));
         true
     })
     .bind(move || {

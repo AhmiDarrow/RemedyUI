@@ -2,10 +2,14 @@
 #![no_main]
 
 mod heap;
+#[cfg(feature = "slider")]
+mod slider;
+#[cfg(feature = "slider")]
+use slider::run as run_window;
 
 use core::fmt::{self, Write};
 use core::panic::PanicInfo;
-use remedy_ui_engine::raster::{Pixmap, RenderContext, Resources, kurbo, peniko, rounded_path};
+use remedy_ui_engine::raster::{Pixmap, RenderContext, Resources, kurbo, peniko};
 use remedy_ui_platform::framebuffer::RgbaFrame;
 
 const WIDTH: usize = 192;
@@ -44,14 +48,16 @@ impl Message {
         core::str::from_utf8(self.bytes.get(..self.used)?).ok()
     }
 
-    fn number(&self, key: &str) -> Option<usize> {
+    fn field(&self, key: &str) -> Option<&str> {
         self.text()?
             .split('|')
             .filter_map(|field| field.split_once('='))
-            .find(|(name, _)| *name == key)?
-            .1
-            .parse()
-            .ok()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value)
+    }
+
+    fn number(&self, key: &str) -> Option<usize> {
+        self.field(key)?.parse().ok()
     }
 }
 
@@ -70,10 +76,8 @@ fn log(args: fmt::Arguments<'_>) {
     ));
 }
 
-fn paint(addr: usize, frame: usize) -> Option<()> {
-    let mut scene = RenderContext::new(WIDTH as u16, HEIGHT as u16);
-    scene.set_paint(peniko::Color::from_rgb8(7, 27, 41));
-    scene.fill_rect(&kurbo::Rect::new(0.0, 0.0, WIDTH as f64, HEIGHT as f64));
+#[cfg(not(feature = "slider"))]
+fn draw_halves(scene: &mut RenderContext, frame: usize) {
     for half in 0..2 {
         let blue = (half == 0) == (frame == 1);
         scene.set_paint(if blue {
@@ -83,8 +87,18 @@ fn paint(addr: usize, frame: usize) -> Option<()> {
         });
         let x = (half * WIDTH / 2) as f64;
         let rect = kurbo::Rect::new(x, 0.0, x + (WIDTH / 2) as f64, HEIGHT as f64);
-        scene.fill_path(&rounded_path(rect, kurbo::RoundedRectRadii::from_single_radius(24.0)));
+        scene.fill_path(&remedy_ui_engine::raster::rounded_path(
+            rect,
+            kurbo::RoundedRectRadii::from_single_radius(24.0),
+        ));
     }
+}
+
+fn paint(addr: usize, draw: impl FnOnce(&mut RenderContext)) -> Option<()> {
+    let mut scene = RenderContext::new(WIDTH as u16, HEIGHT as u16);
+    scene.set_paint(peniko::Color::from_rgb8(7, 27, 41));
+    scene.fill_rect(&kurbo::Rect::new(0.0, 0.0, WIDTH as f64, HEIGHT as f64));
+    draw(&mut scene);
     let mut pixmap = Pixmap::new(WIDTH as u16, HEIGHT as u16);
     scene.render(&mut pixmap, &mut Resources::new());
     let pixels = RgbaFrame::new(WIDTH, HEIGHT, pixmap.data_as_u8_slice())?;
@@ -94,6 +108,7 @@ fn paint(addr: usize, frame: usize) -> Option<()> {
     Some(())
 }
 
+#[cfg(not(feature = "slider"))]
 fn wait_key(id: usize, key: usize) -> Option<()> {
     for _ in 0..2000 {
         let reply = Message::call(format_args!("REMEDY|canvas|op=event|id={id}"))?;
@@ -105,7 +120,7 @@ fn wait_key(id: usize, key: usize) -> Option<()> {
     None
 }
 
-fn present(id: usize, frame: usize) -> Option<()> {
+fn present(id: usize, draw: impl FnOnce(&mut RenderContext)) -> Option<()> {
     let shm = Message::call(format_args!("REMEDY|shm|op=create|bytes={}", WORDS * 4))?;
     let handle = shm.number("id")?;
     let result = (|| {
@@ -114,7 +129,7 @@ fn present(id: usize, frame: usize) -> Option<()> {
         if addr == 0 || !addr.is_multiple_of(align_of::<u32>()) || shm.number("bytes")? < WORDS * 4 {
             return None;
         }
-        paint(addr, frame)?;
+        paint(addr, draw)?;
         let reply = Message::call(format_args!(
             "REMEDY|canvas|op=present|id={id}|shm={handle}|gen={gen_id}|w={WIDTH}|h={HEIGHT}|stride={}",
             PITCH * 4
@@ -127,6 +142,16 @@ fn present(id: usize, frame: usize) -> Option<()> {
     result
 }
 
+#[cfg(not(feature = "slider"))]
+fn run_window(id: usize, x: usize, y: usize) -> Option<()> {
+    for (frame, key) in [(1, 30), (2, 48)] {
+        present(id, |scene| draw_halves(scene, frame))?;
+        log(format_args!("frame={frame}|x={x}|y={y}"));
+        wait_key(id, key)?;
+    }
+    Some(())
+}
+
 fn canvas() -> Option<()> {
     let window =
         Message::call(format_args!("REMEDY|canvas|op=new|w={WIDTH}|h={HEIGHT}|title=RemedyUI Canvas"))?;
@@ -134,12 +159,7 @@ fn canvas() -> Option<()> {
     let result = (|| {
         let x = window.number("x")?;
         let y = window.number("y")?;
-        for (frame, key) in [(1, 30), (2, 48)] {
-            present(id, frame)?;
-            log(format_args!("frame={frame}|x={x}|y={y}"));
-            wait_key(id, key)?;
-        }
-        Some(())
+        run_window(id, x, y)
     })();
     let closed = Message::call(format_args!("REMEDY|canvas|op=close|id={id}"))?;
     (closed.number("ok")? == 1).then_some(())?;
