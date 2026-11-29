@@ -993,11 +993,11 @@ impl Compositor {
             }
         }
         // Followers take their leaders' offsets now, so both move in this frame.
-        for (id, f) in self.follows.clone() {
+        for (id, f) in &self.follows {
             let Some((lx, ly)) = self.scrollers.get(&f.leader).map(|l| (l.x.offset, l.y.offset)) else {
                 continue;
             };
-            if let Some(s) = self.scrollers.get_mut(&id) {
+            if let Some(s) = self.scrollers.get_mut(id) {
                 if f.x {
                     s.x.offset = lx.clamp(0.0, s.x.max);
                     s.x.velocity = 0.0;
@@ -1268,7 +1268,8 @@ impl Compositor {
         let mut bounds = None;
         // A new version that changes only part of the content: tiles away from that part
         // carry over, and only it is damage.
-        let changed = self.content_change(layer, raster_scale);
+        let extent = layer.content_extent();
+        let changed = self.content_change(layer, raster_scale, extent.unwrap_or(Rect::ZERO));
         if layer.hole {
             // Cleared, never rastered: the box, inside the clip around it.
             bounds = local_to_device.apply_rect(layer.local_box()).intersect(clip).filter(|r| !r.is_empty());
@@ -1280,7 +1281,7 @@ impl Compositor {
                     radii,
                 });
             }
-        } else if let Some(extent) = layer.content_extent() {
+        } else if let Some(extent) = extent {
             let screen = clip.intersect(w.viewport);
             let inverse = content_to_device.inverse();
             let visible = screen
@@ -1376,21 +1377,21 @@ impl Compositor {
     /// Where `layer`'s content changed since it was last walked (content space; empty when
     /// it did not), carrying the tiles elsewhere over to its new version. `None` when the
     /// change is not known to be bounded: everything changed.
-    fn content_change(&mut self, layer: &Layer, raster_scale: f32) -> Option<Rect> {
-        let extent = layer.content_extent().unwrap_or(Rect::ZERO);
+    fn content_change(&mut self, layer: &Layer, raster_scale: f32, extent: Rect) -> Option<Rect> {
         let lt = self.grids.entry(layer.id).or_insert_with(|| LayerTiles::new(raster_scale));
         let (from, was, old) = lt.seen.replace((layer.content_version, extent, layer.content.clone()))?;
         if from == layer.content_version {
             return Some(Rect::ZERO);
         }
-        // A new extent clips edge tiles differently, wherever the change is. A new version
-        // of the same list asks for everything again (what it shows changed outside it).
-        if was != extent || old == layer.content {
+        // A new version of the same list asks for everything again (what it shows changed
+        // outside it). Extent changes still let interior tiles with unchanged pixels carry over.
+        if old == layer.content {
             return None;
         }
         let area = DisplayList::changed_area(&old, &layer.content)?;
-        lt.current.carry_over(from, layer.content_version, area);
-        Some(area)
+        lt.current.carry_over(from, layer.content_version, was, extent, area);
+        // Let damage use the full old and new bounds if clipping changed with the extent.
+        (was == extent).then_some(area)
     }
 
     /// Draws `layer`'s scroll bars over its content and children (inside its clip, before its

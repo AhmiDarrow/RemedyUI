@@ -206,13 +206,22 @@ fn under_glass(x: f32) -> LayerTree {
 fn damage_under_glass_matches_a_full_frame_exactly() {
     let mut comp = Compositor::new(200, 120, 1.0, ScrollPhysics::CLAMPED);
     let mut cpu = CpuCompositor::new();
+    let mut presented = vec![0; 200 * 120 * 4];
     for (k, x) in [10.0f32, 40.5, 61.0, 90.25, 120.0, 170.0].into_iter().enumerate() {
         comp.commit(under_glass(x));
         let plan = comp.frame(Duration::from_millis(16 * k as u64));
-        let partial = cpu.present(&plan, 200, 120, Color::BLACK).unwrap_or_else(|e| unreachable!("{e:?}"));
-        if k > 0 {
-            assert!(cpu.last_composited() < 200 * 120, "frame {k} composites only its damage");
+        let (partial, damage) = cpu
+            .present_frame_with_damage(&plan, 200, 120, Color::BLACK)
+            .unwrap_or_else(|e| unreachable!("{e:?}"));
+        for rect in damage {
+            for y in rect.min.y.floor() as usize..rect.max.y.ceil() as usize {
+                let row = (y * 200 + rect.min.x.floor() as usize) * 4..(y * 200 + rect.max.x.ceil() as usize) * 4;
+                let dst = presented.get_mut(row.clone()).unwrap_or_else(|| unreachable!("damage outside frame"));
+                let src = partial.pixels.get(row).unwrap_or_else(|| unreachable!("damage outside frame"));
+                dst.copy_from_slice(src);
+            }
         }
+        assert!(presented == partial.pixels, "frame {k}: uploading only the reported damage is enough");
         let mut fresh = Compositor::new(200, 120, 1.0, ScrollPhysics::CLAMPED);
         fresh.commit(under_glass(x));
         let full = CpuCompositor::new()
@@ -220,6 +229,9 @@ fn damage_under_glass_matches_a_full_frame_exactly() {
             .unwrap_or_else(|e| unreachable!("{e:?}"));
         let worst = partial.pixels.iter().zip(&full.pixels).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
         assert_eq!(worst, 0, "frame {k}: the glass over damage equals a full frame");
+        if k > 0 {
+            assert!(cpu.last_composited() < 200 * 120, "frame {k} composites only its damage");
+        }
     }
 }
 

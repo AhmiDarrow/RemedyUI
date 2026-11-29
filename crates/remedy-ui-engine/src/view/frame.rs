@@ -1906,23 +1906,38 @@ fn collect_ids(l: &Layer) -> std::collections::HashSet<LayerId> {
     out
 }
 
-fn sync_semantics(i: &mut Inner, _rects: &HashMap<ElementId, Rect>) {
+fn sync_semantics(i: &mut Inner, rects: &HashMap<ElementId, Rect>) {
     let root = i.tree.root();
-    let mut stack = vec![root];
+    let mut stack = vec![(root, Vec2::ZERO, Point::ZERO)];
     let mut seen = std::collections::HashSet::new();
-    while let Some(id) = stack.pop() {
+    while let Some((id, parent_scroll, parent_at)) = stack.pop() {
         let mut kids = i.tree.children(id);
         let Some(d) = i.els.get(&id) else { continue };
         // Hidden content leaves the accessibility tree entirely.
         kids.retain(|k| i.els.get(k).is_none_or(|kd| !kd.hidden));
         let bounds = i.tree.bounds(id).unwrap_or(Rect::ZERO);
+        let rect = rects.get(&id).copied().unwrap_or(Rect::ZERO);
+        // A scroll or layout shift moves a subtree as a unit. AccessKit composes
+        // its transforms, so only the directly moved nodes need another update.
+        let origin = if i.frame.stickies.contains_key(&id) {
+            bounds.min - parent_at
+        } else {
+            rect.min.to_vec2() - parent_scroll
+        };
         let s = composed_semantics(d, id == root, i.tree.is_focusable(id), i.pseudo);
         let key = root_key(id);
         seen.insert(key);
-        i.a11y.set(key, s.bounds(bounds));
+        // The web ARIA bridge positions its DOM mirrors from absolute node bounds.
+        let s = if cfg!(windows) { s.local_bounds(origin, rect.size()) } else { s.bounds(bounds) };
+        i.a11y.set(key, s);
         let child_keys: Vec<u64> = kids.iter().map(|k| root_key(*k)).collect();
         i.a11y.set_children(key, &child_keys);
-        stack.extend(kids);
+        let scroll = if d.scroll {
+            i.scroll_offsets.get(&id).copied().unwrap_or(Vec2::ZERO) - Vec2::new(d.scroll_lead, 0.0)
+        } else {
+            Vec2::ZERO
+        };
+        stack.extend(kids.into_iter().map(|child| (child, scroll, bounds.min)));
     }
     // Elements that left (or went hidden) must leave the AccessKit tree too; otherwise a
     // later update can focus or send a node the consumer has just dropped, and unwrap.

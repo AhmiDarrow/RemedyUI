@@ -1,7 +1,7 @@
 //! The layout tree: nodes, measured leaves, computing, results and pixel snapping.
 
 use crate::{Point, Rect, Scale, Size};
-use taffy::{AvailableSpace, NodeId, TaffyTree};
+use taffy::{AvailableSpace, NodeId, TaffyTree, TraversePartialTree};
 
 use crate::layout::style::{Axis, Direction, Display, LayoutStyle, Length, Position, to_taffy};
 
@@ -124,6 +124,9 @@ impl LayoutTree {
 
     /// Replaces a node's style.
     pub fn set_style(&mut self, node: LayoutNode, style: &LayoutStyle) -> Result<(), LayoutError> {
+        if self.styles.get(&node.0).is_some_and(|(previous, _, _)| previous == style) {
+            return Ok(());
+        }
         let (rtl, parent) =
             self.styles.get(&node.0).map_or((style.direction == Direction::Rtl, false), |(_, r, p)| (*r, *p));
         // A node given a direction of its own gets it now (and its subtree at the next
@@ -146,16 +149,17 @@ impl LayoutTree {
         let mut stack = vec![(node, parent_rtl, 1usize)];
         while let Some((id, parent, depth)) = stack.pop() {
             deepest = deepest.max(depth);
-            let Some((style, was, was_parent)) = self.styles.get(&id).cloned() else { continue };
+            let Some((style, was, was_parent)) = self.styles.get_mut(&id) else { continue };
             let rtl = match style.direction {
                 Direction::Inherit => parent,
                 Direction::Ltr => false,
                 Direction::Rtl => true,
             };
             let (row, flex) = (style.axis == Axis::Row, style.display == Display::Flex);
-            if rtl != was || parent != was_parent {
-                self.taffy.set_style(id, to_taffy(&style, rtl, parent)).map_err(err)?;
-                self.styles.insert(id, (style, rtl, parent));
+            if rtl != *was || parent != *was_parent {
+                self.taffy.set_style(id, to_taffy(style, rtl, parent)).map_err(err)?;
+                *was = rtl;
+                *was_parent = parent;
             }
             for c in self.taffy.children(id).map_err(err)? {
                 self.fit_grower(c, flex && row)?;
@@ -174,10 +178,12 @@ impl LayoutTree {
     /// left alone: what scrolls is as tall as its content because of that minimum.
     fn fit_grower(&mut self, node: NodeId, in_flex_row: bool) -> Result<(), LayoutError> {
         let Some((style, rtl, parent)) = self.styles.get(&node) else { return Ok(()) };
-        let container = self.taffy.children(node).is_ok_and(|c| !c.is_empty());
         let auto = style.min_width == Length::Auto;
-        let fit =
-            in_flex_row && container && auto && style.grow > 0.0 && style.position != Position::Absolute;
+        let fit = in_flex_row
+            && auto
+            && style.grow > 0.0
+            && style.position != Position::Absolute
+            && self.taffy.child_count(node) > 0;
         // What the style alone gives is automatic exactly where the app left it so.
         let is = auto && !self.taffy.style(node).map_err(err)?.min_size.width.is_auto();
         if fit != is {

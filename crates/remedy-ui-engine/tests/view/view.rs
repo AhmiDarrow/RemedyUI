@@ -422,6 +422,34 @@ fn scroll_containers_become_compositor_layers_and_hit_testing_follows_offsets() 
 }
 
 #[test]
+#[cfg(windows)]
+fn scrolling_updates_only_the_accessible_content_origin() {
+    use remedy_ui_core::a11y::{Role, Semantics};
+
+    let ui = ui();
+    let list = ui.el("list").scroll().layout(|l| l.height = Length::Px(100.0));
+    let action = ui.el("go").text("Open").semantics(Semantics::new(Role::Button).label("Open"));
+    let mut content = ui.el("content").child(action.clone());
+    for _ in 0..32 {
+        content = content.child(ui.el("label").text("A line of chat"));
+    }
+    ui.root().child(list.clone().child(content));
+    ui.connect_accessibility();
+    ui.frame(Size::new(200.0, 120.0), 1.5);
+    let initial = ui.take_accessibility_update().unwrap();
+    assert!(initial.nodes.len() >= 35);
+
+    ui.set_scroll_offset(list.id(), Vec2::new(0.0, 20.0));
+    ui.frame(Size::new(200.0, 120.0), 1.5);
+    let update = ui.take_accessibility_update().unwrap();
+    assert_eq!(update.nodes.len(), 1, "only the scrolling content origin moved");
+    let reader = ui.reader_view();
+    let button = reader.iter().find(|node| node.name.as_deref() == Some("Open")).unwrap();
+    assert_eq!(button.role, Role::Button);
+    assert_eq!(button.bounds, action.bounds());
+}
+
+#[test]
 fn semantics_describe_the_window_without_exposing_secrets() {
     let ui = ui();
     let clicks = Rc::new(Cell::new(0));

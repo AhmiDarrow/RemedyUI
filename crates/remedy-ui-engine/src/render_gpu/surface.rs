@@ -82,6 +82,11 @@ pub struct PresentChecks {
 }
 
 impl GpuSurface {
+    /// Whether retained pixels are still waiting to be shown, or the swapchain needs rebuilding.
+    pub fn needs_present(&self) -> bool {
+        !self.pending.is_empty() || self.surface.is_none()
+    }
+
     /// Drops the swapchain as the platform does when it reports it lost (a display mode
     /// change, a monitor unplugged); the next present builds another. For tests.
     #[doc(hidden)]
@@ -485,6 +490,7 @@ impl GpuCompositor {
     ) -> Result<Presented, GpuError> {
         // Watched: a present that hangs lets the device go (see `health`), and the next frame
         // finds it lost and recovers down the ladder.
+        let _surface = remedy_ui_core::phase!("gpu_surface_frame").entered();
         let watchdog = self.watchdog().clone();
         let done = watchdog.watch(|| self.present_to_surface_unwatched(plan, surface, background));
         self.after_present();
@@ -569,7 +575,7 @@ impl GpuCompositor {
         let Some(Swap::Wgpu(swapchain)) = surface.surface.as_ref() else { return Ok(Presented::Retry) };
         // Waiting for the swapchain to hand out an image is part of presenting.
         let acquire = remedy_ui_core::phase!("present").entered();
-        let frame = match swapchain.get_current_texture() {
+        let frame = match remedy_ui_core::phase!("wgpu_surface_acquire").in_scope(|| swapchain.get_current_texture()) {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
                 return Ok(Presented::Occluded);
@@ -633,7 +639,7 @@ impl GpuCompositor {
             checks.unknown += 1;
             checks.mismatched += usize::from(shown.pixels != want.pixels);
         }
-        ctx.queue.present(frame);
+        remedy_ui_core::phase!("wgpu_surface_present").in_scope(|| ctx.queue.present(frame));
         surface.history.push_front(std::mem::take(&mut surface.pending));
         // A swapchain has at most 16 images (DXGI's limit; presentation engines keep fewer):
         // an image older than that is drawn whole.
@@ -661,7 +667,7 @@ impl GpuCompositor {
             };
         }
         let acquire = remedy_ui_core::phase!("present").entered();
-        let acquired = match chain.acquire(&ctx.device) {
+        let acquired = match remedy_ui_core::phase!("dxgi_acquire").in_scope(|| chain.acquire(&ctx.device)) {
             Ok(Some(a)) => a,
             Ok(None) => return Ok(Presented::Occluded),
             Err(e) => return dxgi_failed(ctx, surface, e),
@@ -681,6 +687,7 @@ impl GpuCompositor {
         let back = &acquired.texture;
         let (w, h) = (back.width().min(kept.width()), back.height().min(kept.height()));
         let changed = surface.changed_since(acquired.age as usize);
+        let copy = remedy_ui_core::phase!("dxgi_copy").entered();
         let (copied, rejected) = ctx.catch_errors(|| {
             let copies = copy_in(ctx, kept, back, changed.as_deref(), (w, h));
             let copied = copies.is_some();
@@ -689,6 +696,7 @@ impl GpuCompositor {
             }
             copied
         });
+        drop(copy);
         if let Some(why) = rejected {
             // wgpu ran none of it: the buffer goes back as it came (a barrier from the copy
             // state would be wrong), and the window leaves the GPU.

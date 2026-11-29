@@ -2507,10 +2507,14 @@ pub struct Runner {
     inbox: crate::instance::SharedInbox,
     #[cfg(feature = "gpu")]
     gpu: Option<Option<remedy_ui_engine::render_gpu::GpuCompositor>>,
-    /// The GPU device is being made without blocking (in a browser); windows draw on the CPU
+    /// The GPU device is being made without blocking; windows draw on the CPU
     /// until the host's waker says it is ready.
     #[cfg(feature = "gpu")]
     gpu_waiting: bool,
+    #[cfg(all(feature = "gpu", windows))]
+    gpu_startup: Option<std::sync::mpsc::Receiver<
+        Result<remedy_ui_engine::render_gpu::GpuCompositor, remedy_ui_engine::render_gpu::GpuError>,
+    >>,
 }
 
 impl std::fmt::Debug for Runner {
@@ -2643,6 +2647,8 @@ impl Runner {
             gpu: None,
             #[cfg(feature = "gpu")]
             gpu_waiting: false,
+            #[cfg(all(feature = "gpu", windows))]
+            gpu_startup: None,
         }
     }
 
@@ -3392,13 +3398,31 @@ impl Runner {
     /// CPU choose their renderer again.
     #[cfg(feature = "gpu")]
     fn gpu_resolved(&mut self, host: &mut dyn Host) {
+        #[cfg(not(windows))]
         let ladder = window_ladder();
-        match remedy_ui_engine::render_gpu::GpuContext::shared(&ladder) {
-            Err(remedy_ui_engine::render_gpu::GpuError::Pending) => return,
-            Ok(ctx) => {
-                let renderer = remedy_ui_engine::render_gpu::GpuRenderer::new(ctx, None);
-                self.gpu = Some(Some(remedy_ui_engine::render_gpu::GpuCompositor::new(renderer, ladder)));
+        #[cfg(windows)]
+        let result = {
+            let Some(startup) = &self.gpu_startup else { return };
+            match startup.try_recv() {
+                Ok(result) => result,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Err(remedy_ui_engine::render_gpu::GpuError::NoAdapter)
+                }
             }
+        };
+        #[cfg(windows)]
+        {
+            self.gpu_startup = None;
+        }
+        #[cfg(not(windows))]
+        let result = remedy_ui_engine::render_gpu::GpuContext::shared(&ladder).map(|ctx| {
+            let renderer = remedy_ui_engine::render_gpu::GpuRenderer::new(ctx, None);
+            remedy_ui_engine::render_gpu::GpuCompositor::new(renderer, ladder)
+        });
+        match result {
+            Err(remedy_ui_engine::render_gpu::GpuError::Pending) => return,
+            Ok(gpu) => self.gpu = Some(Some(gpu)),
             // It could not be made: the CPU renderer from now on, and why.
             Err(e) => {
                 note_graphics_problem(&e);
@@ -3500,7 +3524,8 @@ impl Runner {
         w.ui.set_frame_time(at);
         let f = w.ui.frame(Size::new(pw as f32 / s, ph as f32 / s), s);
         if let Some(update) = w.ui.take_accessibility_update() {
-            host.update_accessibility(w.host, update);
+            remedy_ui_core::phase!("accessibility_publish")
+                .in_scope(|| host.update_accessibility(w.host, update));
         }
         let Some(comp) = w.comp.as_mut() else { return };
         if let Some(l) = f.layers {
@@ -3580,7 +3605,16 @@ impl Runner {
             };
             #[cfg(feature = "gpu")]
             if gpu_wanted {
-                if let Some(gpu) = gpu_device(&mut self.gpu, &mut self.gpu_waiting, host, w.host) {
+                if let Some(gpu) = gpu_device(
+                    &mut self.gpu,
+                    &mut self.gpu_waiting,
+                    #[cfg(windows)]
+                    &mut self.gpu_startup,
+                    #[cfg(windows)]
+                    (&plan, (pw, ph), background),
+                    host,
+                    w.host,
+                ) {
                     // A page's canvas can show through: its elements (a playing `<video>`) show in the
                     // holes the window leaves clear (`El::set_see_through`), the background stays opaque.
                     let see_through = w.spec.options.transparent || cfg!(target_arch = "wasm32");
@@ -3619,14 +3653,19 @@ impl Runner {
         let Some(w) = self.wins.get_mut(&key) else { return };
         #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
         let mut again = plan.animating;
-        if changed || again {
+        #[cfg(feature = "gpu")]
+        let pending_present =
+            matches!(w.present.as_ref(), Some(Present::Gpu(surface)) if surface.needs_present());
+        #[cfg(not(feature = "gpu"))]
+        let pending_present = false;
+        if changed || pending_present {
             match w.present.as_mut() {
                 Some(Present::Cpu(cpu)) => {
                     let started = remedy_ui_core::time::Instant::now();
-                    if changed && let Ok(frame) = cpu.present_frame(&plan, pw, ph, background) {
+                    if changed && let Ok((frame, damage)) = cpu.present_frame_with_damage(&plan, pw, ph, background) {
                         let pixels = Pixels { width: pw, height: ph, data: &frame.pixels };
                         let present = remedy_ui_core::phase!("present").entered();
-                        let _ = host.present_pixels(w.host, pixels, plan.damage.rects());
+                        let _ = host.present_pixels(w.host, pixels, damage);
                         drop(present);
                         // What rastering cost here sizes the next zoom's per-frame budget.
                         let (px, took) = cpu.last_raster();
@@ -3739,8 +3778,21 @@ impl Runner {
                 done(picture.clone());
             }
         }
-        if again && let Some(w) = self.wins.get(&key) {
-            host.request_frame(w.host);
+        if again && let Some(w) = self.wins.get_mut(&key) {
+            // CPU presents have no swapchain pacing, and an unchanged animation
+            // frame might not present at all. Pace these to the monitor.
+            let paced = matches!(w.present, Some(Present::Cpu(_))) || !changed;
+            let refresh = host.refresh_interval(w.host).unwrap_or(Duration::from_secs(1) / 60);
+            let next = now + refresh;
+            if paced && host.now() < next {
+                if w.held.is_none() {
+                    let timer = host.set_timer(next);
+                    w.held = Some(timer);
+                    self.frame_timers.insert(timer, key);
+                }
+            } else {
+                host.request_frame(w.host);
+            }
         } else if let (Some(wait), Some(w)) = (plan.wake_in, self.wins.get_mut(&key))
             && w.wake.is_none()
         {
@@ -3769,14 +3821,16 @@ fn action(a: remedy_ui_core::host::accesskit::Action) -> Option<remedy_ui_engine
     })
 }
 
-/// The shared GPU compositor, made on first use. Natively the device is made here. A browser
-/// makes it asynchronously: the first call asks for it and returns `None` (the window draws on
-/// the CPU meanwhile, `waiting` set), and the host's waker runs once it is ready or has
-/// failed ([`Runner::gpu_resolved`] then moves the waiting windows).
+/// The shared GPU compositor, made on first use. On Windows and the web, the window
+/// draws on the CPU while the device initializes and the host's waker runs when it is ready.
 #[cfg(feature = "gpu")]
 fn gpu_device<'a>(
     slot: &'a mut Option<Option<remedy_ui_engine::render_gpu::GpuCompositor>>,
     waiting: &mut bool,
+    #[cfg(windows)] startup: &mut Option<std::sync::mpsc::Receiver<
+        Result<remedy_ui_engine::render_gpu::GpuCompositor, remedy_ui_engine::render_gpu::GpuError>,
+    >>,
+    #[cfg(windows)] first_frame: (&remedy_ui_engine::compositor::FramePlan, (u32, u32), Color),
     host: &mut dyn Host,
     window: WindowId,
 ) -> Option<&'a remedy_ui_engine::render_gpu::GpuCompositor> {
@@ -3811,7 +3865,43 @@ fn gpu_device<'a>(
         }
         slot.as_ref().and_then(Option::as_ref)
     } else {
-        slot.get_or_insert_with(new_gpu).as_ref()
+        #[cfg(windows)]
+        {
+            if slot.is_none() && !*waiting {
+                let (send, receive) = std::sync::mpsc::channel();
+                let wake = host.waker();
+                let (plan, size, background) = first_frame;
+                let plan = plan.clone();
+                let started = std::thread::Builder::new().name("remedy-gpu-startup".into()).spawn(move || {
+                    use remedy_ui_engine::render_gpu::{GpuCompositor, GpuContext, GpuRenderer};
+                    let result = remedy_ui_core::phase!("gpu_startup").in_scope(|| {
+                        let ladder = window_ladder();
+                        let ctx = GpuContext::shared(&ladder)?;
+                        let mut gpu = GpuCompositor::new(GpuRenderer::new(ctx, None), ladder);
+                        // The native Vulkan swapchain requires queue access on the presenting
+                        // thread. DX12 supports startup submissions from this worker.
+                        if gpu.adapter().api == "Dx12" {
+                            remedy_ui_core::phase!("gpu_warm_frame")
+                                .in_scope(|| gpu.warm_frame(&plan, size, background))?;
+                        }
+                        Ok(gpu)
+                    });
+                    let _ = send.send(result);
+                    wake();
+                });
+                if started.is_ok() {
+                    *startup = Some(receive);
+                    *waiting = true;
+                } else {
+                    *slot = Some(new_gpu());
+                }
+            }
+            slot.as_ref().and_then(Option::as_ref)
+        }
+        #[cfg(not(windows))]
+        {
+            slot.get_or_insert_with(new_gpu).as_ref()
+        }
     }
 }
 
@@ -3888,7 +3978,7 @@ impl remedy_ui_core::host::App for Runner {
                 inbox.waker = Some(host.waker());
             }
         }
-        // A GPU device made asynchronously (in a browser) is ready, or could not be made.
+        // A GPU device made asynchronously is ready, or could not be made.
         #[cfg(feature = "gpu")]
         if self.gpu_waiting {
             self.gpu_resolved(host);
