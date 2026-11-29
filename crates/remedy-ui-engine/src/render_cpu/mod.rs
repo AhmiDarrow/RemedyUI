@@ -167,38 +167,38 @@ pub struct CpuRenderer {
 }
 
 /// A [`RenderContext`] kept for reuse.
-/// The contexts a renderer reuses: one on worker threads, and one on the calling thread for
-/// frames with filters (vello's threaded drawing has none: it panics on a filter layer).
+/// The contexts a renderer reuses: one on worker threads, and one on the calling thread.
+/// Vello's threaded context cannot draw filter layers.
 #[derive(Default)]
 pub(crate) struct Reused {
     threaded: Option<RenderContext>,
-    filtered: Option<RenderContext>,
+    serial: Option<RenderContext>,
 }
 
 impl std::fmt::Debug for Reused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Reused(threaded: {}, filtered: {})", self.threaded.is_some(), self.filtered.is_some())
+        write!(f, "Reused(threaded: {}, serial: {})", self.threaded.is_some(), self.serial.is_some())
     }
 }
 
 impl Reused {
     /// A context of `w` × `h`, reset, reusing the last one's memory (and its worker
-    /// threads: they are made once, with the first context). `filters`: what it will draw
-    /// has filter layers, so it draws on the calling thread.
-    pub(crate) fn take(&mut self, w: u16, h: u16, filters: bool) -> RenderContext {
-        let slot = if filters { &mut self.filtered } else { &mut self.threaded };
+    /// threads: they are made once, with the first threaded context). With `serial`, draw
+    /// on the calling thread.
+    pub(crate) fn take(&mut self, w: u16, h: u16, serial: bool) -> RenderContext {
+        let slot = if serial { &mut self.serial } else { &mut self.threaded };
         match slot.take() {
             Some(mut c) => {
                 c.reset_and_resize(w, h);
                 c
             }
-            None => RenderContext::new_with(w, h, settings(if filters { 0 } else { threads() })),
+            None => RenderContext::new_with(w, h, settings(if serial { 0 } else { threads() })),
         }
     }
 
-    /// Keeps `ctx` (taken with the same `filters`) for the next [`take`](Self::take).
-    pub(crate) fn keep(&mut self, ctx: RenderContext, filters: bool) {
-        *(if filters { &mut self.filtered } else { &mut self.threaded }) = Some(ctx);
+    /// Keeps `ctx` (taken with the same `serial`) for the next [`take`](Self::take).
+    pub(crate) fn keep(&mut self, ctx: RenderContext, serial: bool) {
+        *(if serial { &mut self.serial } else { &mut self.threaded }) = Some(ctx);
     }
 }
 
@@ -560,7 +560,7 @@ impl CpuRenderer {
         Ok(Frame { width, height, pixels: target.data_as_u8_slice().to_vec() })
     }
 
-    fn render_pixmap(
+    pub(crate) fn render_pixmap(
         &mut self,
         list: &DisplayList,
         width: u32,
@@ -568,19 +568,39 @@ impl CpuRenderer {
         base: Affine,
         background: Color,
     ) -> Result<Pixmap, RenderError> {
+        let mut target = Pixmap::new(0, 0);
+        self.render_pixmap_into(list, width, height, base, background, &mut target)?;
+        Ok(target)
+    }
+
+    pub(crate) fn render_pixmap_into(
+        &mut self,
+        list: &DisplayList,
+        width: u32,
+        height: u32,
+        base: Affine,
+        background: Color,
+        target: &mut Pixmap,
+    ) -> Result<(), RenderError> {
         let (w, h) = size16(width, height)?;
-        let filters = has_filters(list.items());
-        let mut ctx = self.ctx.take(w, h, filters);
-        ctx.set_paint(color(background));
-        ctx.fill_rect(&kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
+        // Ordinary compositor tiles are small. Flushing the worker pool for
+        // each tile can cost more than drawing it on the calling thread.
+        let serial = width * height <= 256 * 256 || has_filters(list.items());
+        let mut ctx = self.ctx.take(w, h, serial);
+        if background != Color::TRANSPARENT {
+            ctx.set_paint(color(background));
+            ctx.fill_rect(&kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
+        }
         let area = Rect::new(0.0, 0.0, f32::from(w), f32::from(h));
         self.painter.draw_within(&mut ctx, list, base, Some(area));
         ctx.flush();
-        let mut target = Pixmap::new(w, h);
+        if (target.width(), target.height()) != (w, h) {
+            target.resize(w, h);
+        }
         let mut resources = Resources::new();
-        ctx.render(&mut target, &mut resources);
-        self.ctx.keep(ctx, filters);
-        Ok(target)
+        ctx.render(target, &mut resources);
+        self.ctx.keep(ctx, serial);
+        Ok(())
     }
 }
 
@@ -744,7 +764,11 @@ impl Painter {
             match item {
                 Item::FillRect { rect, radii, brush } => {
                     set_brush(s, brush);
-                    s.fill_path(&rounded(*rect, *radii));
+                    if *radii == CornerRadii::ZERO {
+                        s.fill_rect(&krect(*rect));
+                    } else {
+                        s.fill_path(&rounded(*rect, *radii));
+                    }
                 }
                 Item::Border { rect, radii, width, color: c } => {
                     let inner = rect.deflate(remedy_ui_core::Insets::all(*width));

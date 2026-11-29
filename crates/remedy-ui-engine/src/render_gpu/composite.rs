@@ -25,9 +25,16 @@ pub(crate) struct Tile {
 
 /// Tiles at most this many pixels on a side are rastered together in an atlas.
 const ATLAS_TILE: u32 = 256;
-/// The atlas's width; its height grows to fit, up to [`ATLAS_HEIGHT`] a page.
+/// Maximum width and height of an atlas page.
 const ATLAS_WIDTH: u32 = 1024;
 const ATLAS_HEIGHT: u32 = 2048;
+
+#[cfg(windows)]
+fn dx12_cpu_tiles(renderer: &GpuRenderer) -> Option<(crate::render_cpu::CpuRenderer, vello_cpu::Pixmap)> {
+    (renderer.context().adapter.get_info().backend == wgpu::Backend::Dx12
+        && std::env::var("REMEDY_DX12_TILE_RASTER").as_deref() != Ok("gpu"))
+        .then(|| (crate::render_cpu::CpuRenderer::new(), vello_cpu::Pixmap::new(0, 0)))
+}
 
 /// Runs [`FramePlan`]s on the GPU. Keep one per window.
 pub struct GpuCompositor {
@@ -38,6 +45,8 @@ pub struct GpuCompositor {
     generation: u64,
     /// The atlas small tiles are rastered in, kept between frames.
     atlas: Option<wgpu::Texture>,
+    #[cfg(windows)]
+    cpu_tiles: Option<(crate::render_cpu::CpuRenderer, vello_cpu::Pixmap)>,
     /// The frame [`present_to_frame`](Self::present_to_frame) keeps: only damage is drawn
     /// into it again.
     retained: Option<wgpu::Texture>,
@@ -230,6 +239,8 @@ impl GpuCompositor {
     /// A compositor on `renderer`. `ladder` is how a replacement device is found after a loss.
     pub fn new(renderer: GpuRenderer, ladder: LadderOptions) -> Self {
         let watchdog = crate::render_gpu::health::PresentWatchdog::new(renderer.context());
+        #[cfg(windows)]
+        let cpu_tiles = dx12_cpu_tiles(&renderer);
         GpuCompositor {
             watchdog,
             renderer,
@@ -238,6 +249,8 @@ impl GpuCompositor {
             next_id: 1,
             generation: 0,
             atlas: None,
+            #[cfg(windows)]
+            cpu_tiles,
             retained: None,
             composited: 0,
             gauges: (
@@ -284,6 +297,11 @@ impl GpuCompositor {
     /// Tiles go through the compositor's own [`Compositor::trim_memory`].
     pub fn trim_memory(&mut self) {
         self.atlas = None;
+        #[cfg(windows)]
+        if let Some((cpu, pixels)) = &mut self.cpu_tiles {
+            cpu.clear_caches();
+            *pixels = vello_cpu::Pixmap::new(0, 0);
+        }
         self.renderer.context().trim_memory();
     }
 
@@ -325,6 +343,10 @@ impl GpuCompositor {
         let ctx = GpuContext::shared(&self.ladder)?;
         let store = self.renderer_store();
         self.renderer = GpuRenderer::new(ctx, store);
+        #[cfg(windows)]
+        {
+            self.cpu_tiles = dx12_cpu_tiles(&self.renderer);
+        }
         self.watchdog = crate::render_gpu::health::PresentWatchdog::new(self.renderer.context());
         self.tiles.0.clear();
         self.atlas = None;
@@ -387,7 +409,8 @@ impl GpuCompositor {
         for key in &plan.released {
             tiles.0.remove(key);
         }
-        self.raster(tiles, plan)?;
+        remedy_ui_core::phase!("gpu_tile_raster").in_scope(|| self.raster(tiles, plan))?;
+        let _composite = remedy_ui_core::phase!("gpu_composite_submit").entered();
         let reuse = frame
             .as_ref()
             .is_some_and(|f| (f.width(), f.height()) == (width, height) && f.format() == format);
@@ -433,7 +456,7 @@ impl GpuCompositor {
             let pictures = Pictures { ctx: &ctx, vello, resources, matrix: &self.renderer.matrix, format };
             let (scene, bindings) = compose(tiles, plan, area, (rw, rh), background, pictures);
             crate::render_gpu::renderer::submit_scene_with(
-                &ctx, vello, resources, &scene, &view, &bindings, options,
+                &ctx, vello, resources, &scene, &view, &bindings, options, |_| {},
             )?;
         }
         self.measure(tiles);
@@ -507,6 +530,29 @@ impl GpuCompositor {
                 self.next_id += 1;
                 tiles.0.insert((req.layer, req.key), Tile { texture, id });
             }
+            #[cfg(windows)]
+            // Raster ordinary UI tiles on CPU and upload them. DX12 can spend seconds
+            // encoding and submitting these Vello draws on a growing text layer.
+            // GPU textures and video still go through the GPU painter.
+            if let Some((cpu, pixels)) = &mut self.cpu_tiles
+                && let Some(tile) = tiles.0.get(&(req.layer, req.key))
+                && !req.content.items().iter().any(|item| {
+                    matches!(item, crate::paint::Item::Texture { .. } | crate::paint::Item::Video { .. })
+                })
+            {
+                let _upload = remedy_ui_core::phase!("dx12_cpu_tile_upload").entered();
+                cpu.render_pixmap_into(
+                    &req.content,
+                    req.width,
+                    req.height,
+                    req.raster_transform(),
+                    Color::TRANSPARENT,
+                    pixels,
+                )
+                .map_err(|e| GpuError::Render(e.to_string()))?;
+                crate::render_gpu::images::upload(&self.renderer.context().queue, &tile.texture, 0, 0, pixels);
+                continue;
+            }
             // Filters blur on a grid that starts at the corner of what is drawn: a tile with
             // one draws on its own, at its own corner, like the CPU's.
             if req.width <= ATLAS_TILE && req.height <= ATLAS_TILE && !req.content.has_filters() {
@@ -557,36 +603,37 @@ impl GpuCompositor {
             let width = page.iter().map(|(_, [x, _, w, _])| x + w).max().unwrap_or(1).max(1);
             let atlas = match self.atlas.take() {
                 Some(a) if a.width() >= width && a.height() >= height => a,
-                _ => {
-                    self.renderer.create_target(ATLAS_WIDTH, height.next_power_of_two().min(ATLAS_HEIGHT))?
+                // Keep the capacity that already fit on either axis so differently
+                // shaped pages don't make the atlas oscillate between allocations.
+                previous => {
+                    let width = width.next_power_of_two().max(previous.as_ref().map_or(0, |a| a.width()));
+                    let height = height.next_power_of_two().max(previous.as_ref().map_or(0, |a| a.height()));
+                    self.renderer.create_target(width, height)?
                 }
             };
             let jobs: Vec<(&crate::paint::DisplayList, Affine, [u32; 4])> =
                 page.iter().map(|(r, slot)| (&*r.content, r.raster_transform(), *slot)).collect();
-            self.renderer.draw_many(&jobs, &atlas)?;
-            let device = &self.renderer.context().device;
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("RemedyUI tile atlas"),
-            });
-            for (req, [x, y, w, h]) in page {
-                let Some(tile) = tiles.0.get(&(req.layer, req.key)) else { continue };
-                encoder.copy_texture_to_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &atlas,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d { x: *x, y: *y, z: 0 },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &tile.texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 },
-                );
-            }
-            self.renderer.context().queue.submit([encoder.finish()]);
+            // Encode the atlas copies after its draw in the same submission.
+            self.renderer.draw_many(&jobs, &atlas, |encoder| {
+                for (req, [x, y, w, h]) in page {
+                    let Some(tile) = tiles.0.get(&(req.layer, req.key)) else { continue };
+                    encoder.copy_texture_to_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &atlas,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d { x: *x, y: *y, z: 0 },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &tile.texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 },
+                    );
+                }
+            })?;
             self.atlas = Some(atlas);
         }
         Ok(())
@@ -620,6 +667,26 @@ impl GpuCompositor {
         let done = watchdog.watch(|| self.present_to_kept_unwatched(plan, width, height, background));
         self.after_present();
         done
+    }
+
+    /// Prepares pipelines and renderer resources with real window content without acquiring a
+    /// swapchain image. The scratch frame and its tiles are released when the warmup returns.
+    pub fn warm_frame(
+        &mut self,
+        plan: &FramePlan,
+        size: (u32, u32),
+        background: Color,
+    ) -> Result<(), GpuError> {
+        self.render_damage(
+            &mut TileSet::default(),
+            plan,
+            &mut None,
+            crate::render_gpu::FORMAT,
+            size,
+            background,
+            None,
+        )
+        .map(drop)
     }
 
     fn present_to_kept_unwatched(

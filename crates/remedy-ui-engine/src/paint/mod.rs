@@ -685,9 +685,16 @@ fn whole_groups(items: &[Item], mut start: usize, mut end: usize) -> (usize, usi
 }
 
 /// A list of drawing commands.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct DisplayList {
     items: Vec<Item>,
+    bounds: std::sync::OnceLock<Option<Rect>>,
+}
+
+impl PartialEq for DisplayList {
+    fn eq(&self, other: &Self) -> bool {
+        self.items == other.items
+    }
 }
 
 impl DisplayList {
@@ -714,16 +721,19 @@ impl DisplayList {
     /// Empties the list, keeping its memory for reuse.
     pub fn clear(&mut self) {
         self.items.clear();
+        let _ = self.bounds.take();
     }
 
     /// Adds an item.
     pub fn push(&mut self, item: Item) {
         self.items.push(item);
+        let _ = self.bounds.take();
     }
 
     /// Appends another list.
     pub fn extend(&mut self, other: &DisplayList) {
         self.items.extend_from_slice(&other.items);
+        let _ = self.bounds.take();
     }
 
     /// Fills a rectangle.
@@ -827,7 +837,7 @@ impl DisplayList {
     /// to bounds as boxes). What a filter group draws is grown by how far its filter reaches
     /// ([`Filter::outset`]). `None` for a list that draws nothing.
     pub fn bounds(&self) -> Option<Rect> {
-        DisplayList::bounds_of(&self.items)
+        *self.bounds.get_or_init(|| DisplayList::bounds_of(&self.items))
     }
 
     /// [`bounds`](Self::bounds) of a run of items, such as the inside of one group.

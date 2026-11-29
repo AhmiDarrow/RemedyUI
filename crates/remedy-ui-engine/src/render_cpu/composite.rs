@@ -4,14 +4,17 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::compositor::{FramePlan, LayerId, TileKey};
+use crate::compositor::{CompositeOp, FramePlan, LayerId, TileKey};
 use remedy_ui_core::{Color, Rect};
 use vello_cpu::kurbo;
 use vello_cpu::peniko::{ImageQuality, ImageSampler};
-use vello_cpu::{ImageSource, Pixmap, RenderContext, Resources};
+use vello_cpu::{ImageSource, Pixmap, PixmapMut, RenderContext, Resources};
 
 use crate::render_cpu::record::{CompositeTarget, record_ops};
 use crate::render_cpu::{CpuRenderer, Frame, RenderError, color, size16};
+
+// Worker reset and dispatch can cost more than drawing a small patch of cached tiles.
+const SMALL_COMPOSITE_PIXELS: u32 = 128 * 128;
 
 /// Runs [`FramePlan`]s: the CPU half of the compositor. Keep one per window; it holds the
 /// rastered tiles between frames.
@@ -25,6 +28,10 @@ pub struct CpuCompositor {
     last: Option<Frame>,
     /// The composite's render context, kept between frames.
     ctx: crate::render_cpu::Reused,
+    /// Scratch pixels for damaged rectangles, reused between presents.
+    scratch: Pixmap,
+    /// Device-pixel rectangles written by the last present.
+    damage: Vec<Rect>,
     /// Pixels composited by the latest present.
     composited: u64,
 }
@@ -51,6 +58,8 @@ impl CpuCompositor {
             gauge: remedy_ui_core::trace::gauges::Gauge::new("cpu tiles"),
             last: None,
             ctx: crate::render_cpu::Reused::default(),
+            scratch: Pixmap::new(0, 0),
+            damage: Vec::new(),
             composited: 0,
         }
     }
@@ -99,46 +108,68 @@ impl CpuCompositor {
         height: u32,
         background: Color,
     ) -> Result<&Frame, RenderError> {
+        self.present_frame_with_damage(plan, width, height, background).map(|(frame, _)| frame)
+    }
+
+    /// Borrows the complete frame and the device-pixel rectangles rasterized into it.
+    pub fn present_frame_with_damage(
+        &mut self,
+        plan: &FramePlan,
+        width: u32,
+        height: u32,
+        background: Color,
+    ) -> Result<(&Frame, &[Rect]), RenderError> {
         let _raster = remedy_ui_core::phase!("raster").entered();
         // Tiles are freed and rastered whatever the frame's size: the plan lists each once.
         for key in &plan.released {
             self.tiles.remove(key);
         }
         let started = remedy_ui_core::time::Instant::now();
+        let tile_raster = remedy_ui_core::phase!("cpu_tile_raster").entered();
         let mut pixels = 0u64;
         for req in &plan.raster {
             pixels += req.pixels();
-            let pix = self.renderer.render_pixmap(
-                &req.content,
-                req.width,
-                req.height,
-                req.raster_transform(),
-                Color::TRANSPARENT,
-            )?;
-            self.tiles.insert((req.layer, req.key), Arc::new(pix));
+            let key = (req.layer, req.key);
+            if let Some(pixmap) = self.tiles.get_mut(&key).and_then(Arc::get_mut) {
+                self.renderer.render_pixmap_into(
+                    &req.content, req.width, req.height, req.raster_transform(), Color::TRANSPARENT, pixmap,
+                )?;
+            } else {
+                let pixmap = self.renderer.render_pixmap(
+                    &req.content, req.width, req.height, req.raster_transform(), Color::TRANSPARENT,
+                )?;
+                self.tiles.insert(key, Arc::new(pixmap));
+            }
         }
+        drop(tile_raster);
         self.last_raster = (pixels, started.elapsed());
         let (w, h) = size16(width, height)?;
 
-        // Only what changed is composited again; the rest of the last frame is kept. The
-        // composite is recorded once for the whole window and only the damaged rectangles are
-        // rasterized from it. A frame of a new size, the first frame, or damage over most of
-        // the window draws it all.
+        // Keep the last frame and composite each redraw rectangle into it. A new size,
+        // the first frame, or damage over most of the window draws it all.
         let reuse = self.last.as_ref().is_some_and(|f| (f.width, f.height) == (width, height));
         // A rectangle costs the CPU about its pixels: no fixed cost to save by merging.
-        let rects = plan.redraw_rects(width, height, reuse, 0.0);
+        let damage = plan.redraw_rects(width, height, reuse, 0.0);
         let mut frame = match self.last.take() {
             Some(f) if (f.width, f.height) == (width, height) => f.pixels,
             _ => vec![0u8; usize::from(w) * usize::from(h) * 4],
         };
         self.composited = 0;
-        // A frame with filter groups or glass composites on the calling thread (see `Reused`).
-        let filters = plan.ops.iter().any(|o| {
-            matches!(o, crate::compositor::CompositeOp::PushFilter { .. } | crate::compositor::CompositeOp::Backdrop { .. })
-        });
-        if !rects.is_empty() {
+        if !damage.is_empty() {
+            let _composite = remedy_ui_core::phase!("cpu_composite").entered();
+            // Only a redraw that reaches a filter needs the single-threaded context.
+            // The walker culls these same bounds before entering a filter or replaying glass.
+            let filter_regions: Vec<_> = plan
+                .ops
+                .iter()
+                .filter_map(|op| match op {
+                    CompositeOp::PushFilter { region, .. } => Some(*region),
+                    CompositeOp::Backdrop { transform, rect, .. } => Some(transform.apply_rect(*rect)),
+                    _ => None,
+                })
+                .collect();
             let mut resources = Resources::new();
-            for r in rects {
+            for &r in &damage {
                 let (x0, y0) = (r.min.x.max(0.0) as u16, r.min.y.max(0.0) as u16);
                 let (x1, y1) =
                     (r.max.x.ceil().min(f32::from(w)) as u16, r.max.y.ceil().min(f32::from(h)) as u16);
@@ -148,15 +179,25 @@ impl CpuCompositor {
                 let (rw, rh) = (x1 - x0, y1 - y0);
                 self.composited += u64::from(rw) * u64::from(rh);
                 let area = Rect::new(f32::from(x0), f32::from(y0), f32::from(x1), f32::from(y1));
-                let ctx = self.record(plan, background, area, rw, rh, filters);
-                let mut part = Pixmap::new(rw, rh);
-                ctx.render(&mut part, &mut resources);
-                self.ctx.keep(ctx, filters);
-                let src = part.data_as_u8_slice();
+                let serial = u32::from(rw) * u32::from(rh) <= SMALL_COMPOSITE_PIXELS
+                    || filter_regions
+                        .iter()
+                        .any(|region| region.intersect(area).is_some_and(|overlap| !overlap.is_empty()));
+                let ctx = self.record(plan, background, area, rw, rh, serial);
+                // A full redraw can raster directly into the retained frame. Smaller regions
+                // use contiguous scratch pixels because the retained frame has a wider stride.
                 if (rw, rh) == (w, h) {
-                    frame.copy_from_slice(src);
+                    let target = PixmapMut::new(w, h, &mut frame).ok_or(RenderError::BadSize)?;
+                    ctx.render(target, &mut resources);
+                    self.ctx.keep(ctx, serial);
                     continue;
                 }
+                if (self.scratch.width(), self.scratch.height()) != (rw, rh) {
+                    self.scratch.resize(rw, rh);
+                }
+                ctx.render(&mut self.scratch, &mut resources);
+                self.ctx.keep(ctx, serial);
+                let src = self.scratch.data_as_u8_slice();
                 let row = usize::from(rw) * 4;
                 for y in 0..usize::from(rh) {
                     let dst = ((usize::from(y0) + y) * usize::from(w) + usize::from(x0)) * 4;
@@ -170,7 +211,8 @@ impl CpuCompositor {
         }
         self.gauge.set(self.tile_bytes() as u64);
         let last = self.last.insert(Frame { width, height, pixels: frame });
-        Ok(last)
+        self.damage = damage;
+        Ok((last, &self.damage))
     }
 
     /// Pixels the latest [`present`](Self::present) composited: the whole window on a full
@@ -189,10 +231,10 @@ impl CpuCompositor {
         area: Rect,
         w: u16,
         h: u16,
-        filters: bool,
+        serial: bool,
     ) -> RenderContext {
         let shift = kurbo::Affine::translate((-f64::from(area.min.x), -f64::from(area.min.y)));
-        let mut ctx = self.ctx.take(w, h, filters);
+        let mut ctx = self.ctx.take(w, h, serial);
         ctx.set_paint(color(background));
         ctx.fill_rect(&kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
         let mut rec = Recorder { ctx: &mut ctx, tiles: &self.tiles };

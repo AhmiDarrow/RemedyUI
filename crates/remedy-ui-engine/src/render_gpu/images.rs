@@ -61,7 +61,7 @@ fn texture(device: &wgpu::Device, width: u32, height: u32, label: &str) -> wgpu:
     })
 }
 
-fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, x: u32, y: u32, pixmap: &Pixmap) {
+pub(crate) fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, x: u32, y: u32, pixmap: &Pixmap) {
     let (w, h) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {

@@ -209,6 +209,7 @@ struct Shared {
     /// Counts the times sampling started from nothing: phase times a thread kept from an
     /// earlier sampling session are dropped instead of landing in a much later frame.
     sessions: AtomicU64,
+    capture_gpu: AtomicBool,
     next_span: AtomicU64,
     spans: Mutex<HashMap<u64, SpanMeta>>,
     capture: Mutex<Vec<Slice>>,
@@ -297,10 +298,20 @@ impl Recorder {
     /// Starts capturing every span and event of every thread (and GPU work) until
     /// [`Recorder::stop_capture`]. A capture already running goes on.
     pub fn start_capture(&self) {
+        self.start_capture_with_gpu(true);
+    }
+
+    /// Captures host spans without allocating GPU timestamp queries or readback buffers.
+    pub fn start_cpu_capture(&self) {
+        self.start_capture_with_gpu(false);
+    }
+
+    fn start_capture_with_gpu(&self, gpu: bool) {
         if let Ok(mut c) = self.shared.capture.lock()
             && !self.shared.capturing.load(Ordering::SeqCst)
         {
             c.clear();
+            self.shared.capture_gpu.store(gpu, Ordering::SeqCst);
         }
         self.shared.capturing.store(true, Ordering::SeqCst);
     }
@@ -373,7 +384,8 @@ fn phase_index(name: &str) -> Option<usize> {
 impl Sub {
     fn wants(&self, meta: &Metadata<'_>) -> bool {
         if meta.target() == remedy_ui_core::trace::GPU_TARGET {
-            return self.shared.capturing.load(Ordering::Relaxed);
+            return self.shared.capturing.load(Ordering::Relaxed)
+                && self.shared.capture_gpu.load(Ordering::Relaxed);
         }
         self.shared.capturing.load(Ordering::Relaxed)
             || (is_engine(meta) && self.shared.sampling.load(Ordering::Relaxed) > 0)

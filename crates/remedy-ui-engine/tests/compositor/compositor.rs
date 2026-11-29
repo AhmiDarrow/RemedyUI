@@ -204,6 +204,26 @@ fn content_changes_damage_only_their_layer() {
 }
 
 #[test]
+fn growing_content_preserves_unchanged_interior_tiles() {
+    let layer = |height, version| {
+        let mut content = solid(128.0, 300.0);
+        content.fill_rect(Rect::new(0.0, 300.0, 128.0, height), Brush::Solid(Color::WHITE));
+        let mut layer = Layer::new(LayerId(1), Rect::new(0.0, 0.0, 128.0, height), content);
+        layer.content_version = version;
+        LayerTree::new(vec![layer])
+    };
+    let mut c = Compositor::new(128, 600, 1.0, ScrollPhysics::CLAMPED);
+    c.commit(layer(350.0, 0));
+    assert_eq!(c.frame(ms(0)).raster.len(), 2);
+    c.commit(layer(520.0, 1));
+    let grown = c.frame(ms(16));
+    assert_eq!(grown.raster.iter().map(|r| (r.key.row, r.height)).collect::<Vec<_>>(), [(1, 256), (2, 8)]);
+    c.commit(layer(350.0, 2));
+    let shrunk = c.frame(ms(32));
+    assert_eq!(shrunk.raster.iter().map(|r| (r.key.row, r.height)).collect::<Vec<_>>(), [(1, 94)]);
+}
+
+#[test]
 fn removed_layers_damage_and_release_their_tiles() {
     let a = Layer::new(LayerId(1), Rect::new(10.0, 10.0, 60.0, 60.0), solid(50.0, 50.0));
     let mut c = Compositor::new(400, 300, 1.0, ScrollPhysics::CLAMPED);
