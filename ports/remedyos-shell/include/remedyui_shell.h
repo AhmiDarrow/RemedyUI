@@ -52,6 +52,23 @@ typedef struct {
 
 typedef struct { uint32_t byte; int32_t x, y, h; } RuiShellStop;
 
+#define RUI_SCENE_RECT 1u
+#define RUI_SCENE_ELLIPSE 2u
+#define RUI_SCENE_RING 3u
+#define RUI_SCENE_VGRAD 4u
+#define RUI_SCENE_RADIAL 5u
+#define RUI_SCENE_GRID 6u
+#define RUI_SCENE_TEXT 7u
+#define RUI_SCENE_LINE 8u
+#define RUI_SCENE_MAX_HEIGHT 4096u
+
+typedef struct {
+    int32_t x, y, w, h;
+    uint32_t kind, color;
+    int32_t arg0, arg1;
+    uint32_t text_offset, text_len, stops[5];
+} RuiSceneOp;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -62,6 +79,8 @@ int32_t rui_shell_render_v2(void *ctx, const RuiShellBar *bar, const RuiShellIte
                             const uint8_t *pool, size_t pool_len, uint32_t *pixels, size_t words, size_t stride);
 int32_t rui_shell_stops_v2(void *ctx, const RuiShellBar *bar, const RuiShellItemV2 *item,
                            const uint8_t *pool, size_t pool_len, RuiShellStop *out, size_t capacity);
+int32_t rui_scene_render(void *ctx, uint32_t width, uint32_t height, const RuiSceneOp *ops, size_t count,
+                         const uint8_t *pool, size_t pool_len, uint32_t *pixels, size_t words, size_t stride);
 void rui_shell_destroy(void *ctx);
 #ifdef __cplusplus
 }
