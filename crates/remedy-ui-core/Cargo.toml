@@ -14,6 +14,7 @@ categories.workspace = true
 [features]
 default = []
 embedded-reactive = ["dep:spin"]
+embedded-tree = ["embedded-reactive", "dep:core_maths", "dep:tracing"]
 geometry-serde = ["dep:serde", "serde/derive"]
 reactive-persist = ["dep:serde", "dep:serde_json", "dep:wasm-bindgen", "dep:web-sys"]
 
@@ -28,6 +29,9 @@ tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "none")'.dependencies]
 spin = { version = "=0.9.9", default-features = false, features = ["mutex", "spin_mutex", "once"], optional = true }
+core_maths = { version = "=0.1.1", optional = true }
+serde = { version = "=1.0.229", default-features = false, optional = true }
+tracing = { version = "=0.1.44", default-features = false, optional = true }
 
 [dev-dependencies]
 spin = { version = "=0.9.9", default-features = false, features = ["once"] }
