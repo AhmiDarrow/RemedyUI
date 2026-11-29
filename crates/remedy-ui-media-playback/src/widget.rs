@@ -98,6 +98,8 @@ fn toggle_theater(p: &Player) {
 #[derive(Default)]
 #[non_exhaustive]
 pub struct PlayerParts {
+    /// The subtitle font families and size in logical pixels, read reactively.
+    pub caption_style: Option<std::rc::Rc<dyn Fn() -> (Vec<String>, f32)>>,
     /// The app's own controls (a picture-in-picture button), in order, in the bar after
     /// captions and before theater mode, cast and full screen: where Portal's PiP is. Not in
     /// the compact layout.
@@ -145,6 +147,12 @@ fn glyph(ui: &Ui, icons: &Option<PlayerIcons>, icon: Icon, size: f32) -> El {
 }
 
 impl PlayerParts {
+    /// Sets the appearance of the subtitles over the video.
+    pub fn caption_style(mut self, value: impl Fn() -> (Vec<String>, f32) + 'static) -> Self {
+        self.caption_style = Some(std::rc::Rc::new(value));
+        self
+    }
+
     /// Sets `end`: the app's controls at the end of the bar.
     pub fn end(mut self, value: Vec<El>) -> Self {
         self.end = value;
@@ -369,10 +377,12 @@ pub fn player_with(ui: &Ui, player: &Player, label: impl Into<String>, parts: Pl
         l.inset = Insets { top: 0.0, start: 0.0, end: 0.0, bottom: 0.0 };
     });
     let (cap, pl, p, cu) = (caption.clone(), placed.clone(), player.clone(), ui.clone());
-    let shown = std::cell::RefCell::new(Vec::<crate::Cue>::new());
+    let caption_style = parts.caption_style.clone();
+    let shown = std::cell::RefCell::new((Vec::<crate::Cue>::new(), None));
     let caption = caption.bind(move || {
         let cues = if p.is_remote() { Vec::new() } else { p.caption_cues() };
-        if *shown.borrow() == cues {
+        let style = caption_style.as_ref().map(|style| style());
+        if shown.borrow().0 == cues && shown.borrow().1 == style {
             return;
         }
         cap.clear();
@@ -381,10 +391,10 @@ pub fn player_with(ui: &Ui, player: &Player, label: impl Into<String>, parts: Pl
         let _ = pl.clone().hidden(!own);
         if !own {
             for line in cues.iter().flat_map(|c| c.text.lines()) {
-                let _ = cap.clone().child(caption_line(&cu, line));
+                let _ = cap.clone().child(caption_line(&cu, line, style.as_ref()));
             }
         }
-        *shown.borrow_mut() = cues;
+        *shown.borrow_mut() = (cues, style);
     });
     // Above the bar while it floats over the picture in full screen; the placed cues are
     // drawn again when the cues, the lift or the picture's shape change.
@@ -394,6 +404,7 @@ pub fn player_with(ui: &Ui, player: &Player, label: impl Into<String>, parts: Pl
         let _ = cap.clone().layout(move |l| l.inset.bottom = bottom);
     });
     let (pl, p) = (placed.clone(), player.clone());
+    let caption_style = parts.caption_style.clone();
     let placed = placed.bind(move || {
         let cues = if p.is_remote() { Vec::new() } else { p.caption_cues() };
         if cues.iter().all(|c| c.settings == crate::CueSettings::default()) {
@@ -403,7 +414,8 @@ pub fn player_with(ui: &Ui, player: &Player, label: impl Into<String>, parts: Pl
         let aspect = p.info().and_then(|i| i.video).map(|v| v.width as f32 / v.height.max(1) as f32);
         let label = cues.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("\n");
         let _ = pl.clone().semantics(Semantics::new(Role::Group).label(label));
-        let _ = pl.clone().paint(move |cx| paint_cues(cx, &cues, aspect, bottom));
+        let style = caption_style.as_ref().map(|style| style());
+        let _ = pl.clone().paint(move |cx| paint_cues(cx, &cues, aspect, bottom, style.as_ref()));
     });
     // What went wrong, in the captions' readable box at the top of the picture.
     let message = ui
@@ -1777,16 +1789,26 @@ fn next_up_card(ui: &Ui, icons: &Option<PlayerIcons>, player: &Player) -> El {
 }
 
 /// One caption line in its own readable box, as a browser draws a cue's line.
-fn caption_line(ui: &Ui, line: &str) -> El {
+fn caption_line(ui: &Ui, line: &str, style: Option<&(Vec<String>, f32)>) -> El {
     let u = ui.theme().spacing.unit;
+    let mut look = remedy_ui_core::style::StylePatch::default().padding(Insets {
+        top: u * 0.5,
+        bottom: u * 0.5,
+        start: u * 1.5,
+        end: u * 1.5,
+    });
+    let text = match style {
+        Some((families, size)) => {
+            look = look.text_size(*size);
+            let mut patch = remedy_ui_text::TextStylePatch::default();
+            patch.families = Some(families.clone());
+            remedy_ui_text::RichText::new().styled(line, patch)
+        }
+        None => remedy_ui_text::RichText::plain(line),
+    };
     ui.el("player_caption")
-        .style(remedy_ui_core::style::StylePatch::default().padding(Insets {
-            top: u * 0.5,
-            bottom: u * 0.5,
-            start: u * 1.5,
-            end: u * 1.5,
-        }))
-        .text(remedy_ui_engine::view::RichText::plain(line.to_owned()))
+        .style(look)
+        .text(text)
 }
 
 /// Draws cues laid out by WebVTT's rules on the picture shown at `aspect` in the stage,
@@ -1799,6 +1821,7 @@ fn paint_cues(
     cues: &[crate::Cue],
     aspect: Option<f32>,
     lift: f32,
+    caption_style: Option<&(Vec<String>, f32)>,
 ) {
     use crate::cue_layout::vertical_runs;
     let theme = cx.theme;
@@ -1813,11 +1836,23 @@ fn paint_cues(
         None => theme.metric("player-caption-size", theme.type_scale.body),
     };
     let token = |name: &str| theme.colors.custom.get(name).copied();
-    let text = remedy_ui_engine::view::TextPaint {
-        size,
-        weight: 400.0,
-        color: token("player-caption-text").unwrap_or(Color::WHITE),
-        mono: false,
+    let mut text = remedy_ui_text::TextStyle::default();
+    text.size = caption_style.map_or(size, |(_, size)| *size);
+    text.families = caption_style.map_or_else(|| theme.font_families.clone(), |(families, _)| families.clone());
+    text.color = token("player-caption-text").unwrap_or(Color::WHITE);
+    let mut options = remedy_ui_text::ParagraphOptions::default();
+    options.scale = cx.scale;
+    let line = |cx: &mut remedy_ui_engine::view::PaintCx<'_>, s: &str| {
+        cx.layout_text(&remedy_ui_text::RichText::plain(s), &text, options)
+    };
+    let measure = |cx: &mut remedy_ui_engine::view::PaintCx<'_>, s: &str| {
+        let paragraph = line(cx, s);
+        remedy_ui_core::Size::new(paragraph.width(), paragraph.height())
+    };
+    let draw = |cx: &mut remedy_ui_engine::view::PaintCx<'_>, s: &str, at: remedy_ui_core::Point| {
+        let paragraph = line(cx, s);
+        let origin = remedy_ui_core::Point::new(at.x - paragraph.width() / 2.0, at.y - paragraph.height() / 2.0);
+        cx.draw_paragraph(&paragraph, origin, text.color);
     };
     let fill = token("player-caption-box").unwrap_or(Color::BLACK.with_alpha(0.8));
     let radius = CornerRadii::all(theme.metric("player-caption-radius", theme.radii.small));
@@ -1826,10 +1861,10 @@ fn paint_cues(
     let title = Rect::new(vp.min.x, vp.min.y, vp.max.x, vp.max.y.min(cx.size.height - lift).max(vp.min.y));
     // An upright character's step down a vertical line, and a sideways run's width across
     // it: the line height.
-    let step = cx.measure_text("M", text).height;
+    let step = measure(cx, "M").height;
     let placed = crate::cue_layout::layout(cues, vp, title, pad, &mut |t, down| {
         if !down {
-            return cx.measure_text(t, text);
+            return measure(cx, t);
         }
         // Down the line: a step per upright character, a sideways run's own length; across
         // it, the widest upright character or a line height for sideways text.
@@ -1838,22 +1873,21 @@ fn paint_cues(
             if upright {
                 for ch in run.chars() {
                     along += step;
-                    across = across.max(cx.measure_text(ch.encode_utf8(&mut [0; 4]), text).width);
+                    across = across.max(measure(cx, ch.encode_utf8(&mut [0; 4])).width);
                 }
             } else {
-                along += cx.measure_text(&run, text).width;
+                along += measure(cx, &run).width;
                 across = across.max(step);
             }
         }
         remedy_ui_core::Size::new(along, across)
     });
-    let mid = remedy_ui_core::Vec2::new(0.5, 0.5);
     for cue in placed {
         for line in cue.lines {
             cx.list.fill_rounded(line.rect, radius, Brush::Solid(fill));
             let c = line.rect.center();
             if cue.vertical.is_none() {
-                cx.text(&line.text, c, mid, text);
+                draw(cx, &line.text, c);
                 continue;
             }
             let runs = vertical_runs(&line.text);
@@ -1861,7 +1895,7 @@ fn paint_cues(
                 .iter()
                 .map(
                     |(up, r)| {
-                        if *up { r.chars().count() as f32 * step } else { cx.measure_text(r, text).width }
+                        if *up { r.chars().count() as f32 * step } else { measure(cx, r).width }
                     },
                 )
                 .sum();
@@ -1869,18 +1903,17 @@ fn paint_cues(
             for (upright, run) in runs {
                 if upright {
                     for ch in run.chars() {
-                        cx.text(
+                        draw(
+                            cx,
                             ch.encode_utf8(&mut [0; 4]),
                             remedy_ui_core::Point::new(c.x, y + step / 2.0),
-                            mid,
-                            text,
                         );
                         y += step;
                     }
                     continue;
                 }
                 // Sideways: the run turned a quarter clockwise about its middle.
-                let w = cx.measure_text(&run, text).width;
+                let w = measure(cx, &run).width;
                 let at = remedy_ui_core::Point::new(c.x, y + w / 2.0);
                 let turn =
                     remedy_ui_engine::paint::Affine::translate(remedy_ui_core::Vec2::new(-at.x, -at.y))
@@ -1889,7 +1922,7 @@ fn paint_cues(
                             at.x, at.y,
                         )));
                 cx.list.push(remedy_ui_engine::paint::Item::PushTransform(turn));
-                cx.text(&run, at, mid, text);
+                draw(cx, &run, at);
                 cx.list.push(remedy_ui_engine::paint::Item::PopTransform);
                 y += w;
             }
