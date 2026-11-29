@@ -105,15 +105,15 @@ fn scroll_to(host: &mut HeadlessHost, runner: &mut Runner, list: &El, y: f32) {
     assert_eq!(ui.scroll_offset(list.id()).y, y, "scrolled to {y}");
 }
 
-/// The window bounds the screen reader has for the node labelled `label`.
-fn reader_bounds(host: &mut HeadlessHost, id: WindowId, label: &str) -> Option<(f64, f64)> {
-    host.take_accessibility(id)
-        .iter()
-        .flat_map(|u| u.nodes.iter())
-        .rev()
-        .find(|(_, n)| n.label().is_some_and(|l| l.contains(label)))
-        .and_then(|(_, n)| n.bounds())
-        .map(|b| (b.y0, b.y1))
+/// The header's window-space bounds, including the accessibility tree's ancestor transforms.
+fn reader_bounds(header: &El) -> Option<(f32, f32)> {
+    header
+        .ui()
+        .reader_view()
+        .into_iter()
+        .find(|node| node.name.as_deref() == Some("Section header"))
+        .and_then(|node| node.bounds)
+        .map(|bounds| (bounds.min.y, bounds.max.y))
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn a_sticky_header_sticks_takes_clicks_and_leaves_with_its_section() {
     let at = |e: &El| e.bounds().unwrap_or(Rect::ZERO).min.y;
     assert_eq!(at(&header), 0.0, "at the top before scrolling");
     assert!(!header.states().contains(States::STUCK), "in its place: not stuck");
-    assert_eq!(reader_bounds(&mut host, id, "Section header"), Some((0.0, 30.0)));
+    assert_eq!(reader_bounds(&header), Some((0.0, 30.0)));
 
     // Scrolled into the section: the header stays at the top while the rows move under it.
     scroll_to(&mut host, &mut runner, &list, 200.0);
@@ -138,9 +138,8 @@ fn a_sticky_header_sticks_takes_clicks_and_leaves_with_its_section() {
     assert!(header.states().contains(States::STUCK));
     assert_eq!(px(&host, id, 10, 10), [255, 255, 255, 255], "drawn at the top, styled stuck");
     assert_eq!(px(&host, id, 10, 100), [0, 255, 0, 255], "rows scroll under it");
-    // The screen reader's bounds and hit testing follow the stuck header: it has not moved,
-    // so nothing new is sent for it.
-    assert_eq!(reader_bounds(&mut host, id, "Section header"), None);
+    // The header shifts relative to its scrolling parent but stays at the top of the window.
+    assert_eq!(reader_bounds(&header), Some((0.0, 30.0)));
     host.send(HostEvent::Pointer(id, press(10.0, 10.0, PointerPhase::Down)));
     host.send(HostEvent::Pointer(id, press(10.0, 10.0, PointerPhase::Up)));
     host.run_frames(&mut runner, 1);
@@ -152,7 +151,7 @@ fn a_sticky_header_sticks_takes_clicks_and_leaves_with_its_section() {
     assert_eq!(at(&header), -20.0, "leaves with its parent");
     assert_eq!(px(&host, id, 10, 5), [255, 255, 255, 255], "its last 10 pixels show");
     assert_eq!(px(&host, id, 10, 15), [0, 0, 255, 255], "the next section follows");
-    assert_eq!(reader_bounds(&mut host, id, "Section header"), Some((-20.0, 10.0)));
+    assert_eq!(reader_bounds(&header), Some((-20.0, 10.0)));
     host.send(HostEvent::Pointer(id, press(10.0, 15.0, PointerPhase::Down)));
     host.send(HostEvent::Pointer(id, press(10.0, 15.0, PointerPhase::Up)));
     host.run_frames(&mut runner, 1);
