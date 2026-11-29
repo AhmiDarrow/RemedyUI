@@ -310,6 +310,65 @@ fn close(a: [u8; 4], b: [u8; 4]) -> bool {
     a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 2)
 }
 
+#[wasm_bindgen_test]
+async fn a_shortcut_reaches_the_window_after_focus_falls_to_the_page() {
+    let shortcuts = Rc::new(Cell::new(0));
+    let pressed = shortcuts.clone();
+    let app = Rc::new(RefCell::new(None));
+    let running = app.clone();
+    remedy_ui::run(AppConfig::new("Background key test").cpu_only(), move |app: &App| {
+        *running.borrow_mut() = Some(app.clone());
+        let pressed = pressed.clone();
+        app.open(WindowSpec::new("Background key test"), move |ui, _| {
+            let pressed = pressed.clone();
+            let _ = ui.root().child(w::button(ui, "Play", || {})).on_key(move |e| {
+                if e.pressed && e.is_shortcut_key("i") {
+                    pressed.set(pressed.get() + 1);
+                    return true;
+                }
+                false
+            });
+        });
+    })
+    .must("the app starts");
+
+    let body = document().body().must("a page body");
+    let page: web_sys::EventTarget = body.clone().into();
+    let external: web_sys::HtmlElement =
+        document().create_element("input").must("an external input").dyn_into().must("a native element");
+    body.append_child(&external).must("the external input is attached");
+    assert!(until(60, || query("[aria-label=Play]").is_some()).await);
+    let play = query("[aria-label=Play]").must("the mirrored button");
+    let (x, y) = center(&play);
+    let target: web_sys::EventTarget = query("[data-remedy-window] canvas").must("the window canvas").into();
+
+    key(&page, "keydown", "i", "KeyI", false);
+    assert_eq!(shortcuts.get(), 0, "the app has not taken ownership of the page keys");
+    pointer(&target, "pointerdown", x, y, 1);
+    pointer(&target, "pointerup", x, y, 0);
+    let active: web_sys::HtmlElement =
+        document().active_element().must("an active element").dyn_into().must("a focused element");
+    if active.tag_name() != "BODY" {
+        active.blur().must("focus falls back to the page");
+    }
+    assert_eq!(document().active_element().must("a focused element").tag_name(), "BODY");
+    assert!(key(&page, "keydown", "i", "KeyI", true), "Ctrl+I stays with the browser");
+    assert_eq!(shortcuts.get(), 0);
+    key(&page, "keydown", "i", "KeyI", false);
+    key(&page, "keyup", "i", "KeyI", false);
+    assert_eq!(shortcuts.get(), 1, "the page's shortcut still reaches the window");
+
+    external.focus().must("the host's input takes focus");
+    let target: web_sys::EventTarget = external.clone().into();
+    assert!(key(&target, "keydown", "i", "KeyI", false));
+    external.blur().must("focus falls back to the page again");
+    key(&page, "keydown", "i", "KeyI", false);
+    assert_eq!(shortcuts.get(), 1, "the app gives page keys back to the host");
+    external.remove();
+    app.borrow().clone().must("the app is running").quit();
+    assert!(until(30, || !remedy_ui::web::is_running()).await);
+}
+
 #[derive(Default)]
 struct Seen {
     taps: Cell<u32>,
