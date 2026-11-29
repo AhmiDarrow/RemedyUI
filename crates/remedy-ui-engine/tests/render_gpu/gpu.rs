@@ -599,7 +599,7 @@ fn pixel_aligned_image_clip_matches_a_layer_clip() {
         radii: CornerRadii::ZERO,
         sampling: Sampling::Linear,
     };
-    let list = |direct| {
+    let list = |direct: bool| {
         let mut list = DisplayList::new();
         list.push_clip(clip, CornerRadii::ZERO);
         if !direct {
