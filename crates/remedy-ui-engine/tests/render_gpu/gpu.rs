@@ -551,6 +551,41 @@ fn small_tiles_rastered_together_match_the_cpu_every_frame() {
     assert!(g.renderer().context().take_errors().is_empty());
 }
 
+#[test]
+fn adjacent_image_tiles_match_a_single_draw_across_tile_edges() {
+    let (w, h) = (384, 320);
+    let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
+    let mut list = DisplayList::new();
+    list.push(Item::Image {
+        image: Image::new(
+            2,
+            2,
+            Arc::from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]),
+        ),
+        rect: bounds,
+        radii: CornerRadii::ZERO,
+        sampling: Sampling::Linear,
+    });
+    list.fill_rounded(
+        Rect::new(161.5, 192.5, 304.0, 291.0),
+        CornerRadii::all(18.0),
+        Brush::Solid(Color::rgba8(30, 40, 50, 150)),
+    );
+    let mut renderer = gpu();
+    let mut gpu =
+        GpuCompositor::new(GpuRenderer::new(renderer.context().clone(), None), LadderOptions::default());
+    let reference = renderer.render(&list, w, h, 1.0, Color::BLACK);
+    let mut compositor = Compositor::new(w, h, 1.0, ScrollPhysics::CLAMPED);
+    compositor.commit(LayerTree::new(vec![Layer::new(LayerId(1), bounds, list)]));
+    let plan = compositor.frame(Duration::ZERO);
+    assert_eq!(plan.raster.len(), 4);
+    let (Ok(a), Ok(b)) = (reference, gpu.present_to_frame(&plan, w, h, Color::BLACK)) else {
+        unreachable!("both GPU paths present")
+    };
+    assert_eq!(differing(&a, &b, 2), 0, "the tile boundaries preserve sampling and blending");
+    assert!(renderer.context().take_errors().is_empty());
+}
+
 /// Text turned 90° and 30°: the GPU draws the turned glyphs as the CPU reference does (one
 /// painter), the line's ink lying along the turn, and upright text unchanged between them.
 #[test]

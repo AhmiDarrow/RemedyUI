@@ -3,10 +3,10 @@
 
 use std::collections::HashMap;
 
-use crate::compositor::{CompositeOp, Compositor, FramePlan, LayerId, TileKey};
+use crate::compositor::{CompositeOp, Compositor, FramePlan, LayerId, TileKey, TileRequest};
 use crate::paint::Affine;
 use crate::render_cpu::{CompositeTarget, Frame, record_ops};
-use remedy_ui_core::{Color, Rect};
+use remedy_ui_core::{Color, Rect, Vec2};
 use vello_gpu::kurbo;
 use vello_gpu::peniko::{ImageQuality, ImageSampler};
 use vello_gpu::{ImageSource, Scene, TextureId, TextureRegion};
@@ -25,6 +25,7 @@ pub(crate) struct TileSet(pub(crate) HashMap<(LayerId, TileKey), Tile>);
 
 pub(crate) struct Tile {
     texture: wgpu::Texture,
+    view: wgpu::TextureView,
     id: TextureId,
 }
 
@@ -33,6 +34,48 @@ const ATLAS_TILE: u32 = 256;
 /// Maximum width and height of an atlas page.
 const ATLAS_WIDTH: u32 = 1024;
 const ATLAS_HEIGHT: u32 = 2048;
+
+type AtlasTile<'a> = (&'a TileRequest, [u32; 4]);
+
+/// Packs tiles of one layer at their original offsets when they cover most of a small rectangle.
+/// One draw then paints the whole atlas instead of replaying and clipping the list for every tile.
+fn pack_layer<'a>(tiles: &[&'a TileRequest]) -> Option<(Vec<AtlasTile<'a>>, Affine)> {
+    let first = tiles.first()?;
+    let mut base = first.raster_transform();
+    for tile in tiles {
+        if tile.layer != first.layer
+            || tile.raster_scale != first.raster_scale
+            || !std::sync::Arc::ptr_eq(&tile.content, &first.content)
+        {
+            return None;
+        }
+        let [_, _, _, _, x, y] = tile.raster_transform().0;
+        base.0[4] = base.0[4].max(x);
+        base.0[5] = base.0[5].max(y);
+    }
+    let (mut width, mut height, mut pixels) = (0, 0, 0u64);
+    let mut page = Vec::with_capacity(tiles.len());
+    for &tile in tiles {
+        let transform = tile.raster_transform();
+        let dx = base.0[4] - transform.0[4];
+        let dy = base.0[5] - transform.0[5];
+        if !(0.0..ATLAS_HEIGHT as f32).contains(&dx) || !(0.0..ATLAS_HEIGHT as f32).contains(&dy) {
+            return None;
+        }
+        let (x, y) = (dx as u32, dy as u32);
+        // A rounded offset would shift the tile's sample positions.
+        if dx != x as f32 || dy != y as f32 || transform.then(Affine::translate(Vec2::new(dx, dy))) != base {
+            return None;
+        }
+        width = width.max(x + tile.width);
+        height = height.max(y + tile.height);
+        pixels += tile.pixels();
+        page.push((tile, [x, y, tile.width, tile.height]));
+    }
+    let area = u64::from(width) * u64::from(height);
+    (width <= ATLAS_HEIGHT && height <= ATLAS_HEIGHT && area <= pixels.saturating_mul(2))
+        .then_some((page, base))
+}
 
 #[cfg(windows)]
 fn dx12_cpu_tiles(renderer: &GpuRenderer) -> Option<(crate::render_cpu::CpuRenderer, vello_cpu::Pixmap)> {
@@ -197,7 +240,7 @@ impl CompositeTarget for Recorder<'_> {
         part: &kurbo::Rect,
     ) {
         let Some(tile) = self.tiles.0.get(&tile) else { return };
-        self.bindings.insert(tile.id, tile.texture.create_view(&wgpu::TextureViewDescriptor::default()));
+        self.bindings.insert(tile.id, tile.view.clone());
         self.scene.set_paint(vello_gpu::Image {
             image: ImageSource::external_texture(tile.id, TextureRegion::Full, true),
             sampler: ImageSampler {
@@ -434,9 +477,6 @@ impl GpuCompositor {
             return Err(GpuError::Lost);
         }
         let (w, h) = size16(width, height)?;
-        for key in &plan.released {
-            tiles.0.remove(key);
-        }
         self.last_raster_time = None;
         let started = (!plan.raster.is_empty()).then(remedy_ui_core::time::Instant::now);
         remedy_ui_core::phase!("gpu_tile_raster").in_scope(|| self.raster(tiles, plan))?;
@@ -535,9 +575,6 @@ impl GpuCompositor {
         if self.is_lost() {
             return Err(GpuError::Lost);
         }
-        for key in &plan.released {
-            tiles.0.remove(key);
-        }
         self.raster(tiles, plan)?;
         let (w, h) = size16(width, height)?;
         let r = &mut self.renderer;
@@ -559,6 +596,17 @@ impl GpuCompositor {
     /// atlas in a single render and copied out, since every render has a fixed cost that
     /// dwarfs a small tile's pixels; large ones render on their own.
     fn raster(&mut self, tiles: &mut TileSet, plan: &FramePlan) -> Result<(), GpuError> {
+        // During zoom, old scales often release textures of the same size as the incoming
+        // tiles. Reuse those allocations within this frame and drop any unused textures.
+        let mut released: HashMap<(u32, u32), Vec<Tile>> = HashMap::new();
+        for key in &plan.released {
+            if let Some(tile) = tiles.0.remove(key)
+                && !plan.raster.is_empty()
+            {
+                let size = (tile.texture.width(), tile.texture.height());
+                released.entry(size).or_default().push(tile);
+            }
+        }
         let mut small = Vec::new();
         for req in &plan.raster {
             // A texture of the right size: the tile's own when it has one.
@@ -567,20 +615,33 @@ impl GpuCompositor {
                 .get(&(req.layer, req.key))
                 .is_some_and(|t| (t.texture.width(), t.texture.height()) == (req.width, req.height));
             if !reuse {
-                let texture = self.renderer.create_target(req.width, req.height)?;
-                let id = TextureId(self.next_id);
-                self.next_id += 1;
-                tiles.0.insert((req.layer, req.key), Tile { texture, id });
+                let tile = match released.get_mut(&(req.width, req.height)).and_then(Vec::pop) {
+                    Some(reused) => reused,
+                    None => {
+                        let texture = self.renderer.create_target(req.width, req.height)?;
+                        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                        let id = TextureId(self.next_id);
+                        self.next_id += 1;
+                        Tile { texture, view, id }
+                    }
+                };
+                tiles.0.insert((req.layer, req.key), tile);
             }
             #[cfg(windows)]
-            // Raster ordinary UI tiles on CPU and upload them. DX12 can spend seconds
-            // encoding and submitting these Vello draws on a growing text layer.
-            // GPU textures and video still go through the GPU painter.
+            // DX12 can spend seconds encoding Vello draws for growing text layers. Keep
+            // those on the CPU, but batch image tiles on the GPU to avoid resampling and
+            // uploading each tile on the UI thread.
             if let Some((cpu, pixels)) = &mut self.cpu_tiles
                 && let Some(tile) = tiles.0.get(&(req.layer, req.key))
                 && !req.content.items().iter().any(|item| {
                     matches!(item, crate::paint::Item::Texture { .. } | crate::paint::Item::Video { .. })
                 })
+                && (req.content.items().iter().any(|item| matches!(item, crate::paint::Item::Glyphs(_)))
+                    || !req
+                        .content
+                        .items()
+                        .iter()
+                        .any(|item| matches!(item, crate::paint::Item::Image { .. })))
             {
                 let _upload = remedy_ui_core::phase!("dx12_cpu_tile_upload").entered();
                 cpu.render_pixmap_into(
@@ -627,26 +688,32 @@ impl GpuCompositor {
             }
             return Ok(());
         }
-        // Shelf packing into atlas pages ATLAS_WIDTH wide, a pixel apart.
-        let mut pages: Vec<Vec<(&crate::compositor::TileRequest, [u32; 4])>> = vec![Vec::new()];
-        let (mut x, mut y, mut shelf) = (0u32, 0u32, 0u32);
-        for req in small {
-            if x + req.width > ATLAS_WIDTH {
-                x = 0;
-                y += shelf + 1;
-                shelf = 0;
+        let (pages, shared) = if let Some((page, base)) = pack_layer(&small) {
+            (vec![page], Some(base))
+        } else {
+            // Shelf packing into atlas pages ATLAS_WIDTH wide, a pixel apart.
+            let mut pages: Vec<Vec<AtlasTile<'_>>> = vec![Vec::new()];
+            let (mut x, mut y, mut shelf) = (0, 0, 0);
+            for req in small {
+                if x + req.width > ATLAS_WIDTH {
+                    x = 0;
+                    y += shelf + 1;
+                    shelf = 0;
+                }
+                if y + req.height > ATLAS_HEIGHT {
+                    pages.push(Vec::new());
+                    (x, y, shelf) = (0, 0, 0);
+                }
+                if let Some(page) = pages.last_mut() {
+                    page.push((req, [x, y, req.width, req.height]));
+                }
+                x += req.width + 1;
+                shelf = shelf.max(req.height);
             }
-            if y + req.height > ATLAS_HEIGHT {
-                pages.push(Vec::new());
-                (x, y, shelf) = (0, 0, 0);
-            }
-            if let Some(page) = pages.last_mut() {
-                page.push((req, [x, y, req.width, req.height]));
-            }
-            x += req.width + 1;
-            shelf = shelf.max(req.height);
-        }
-        for page in pages.iter().filter(|p| !p.is_empty()) {
+            (pages, None)
+        };
+        for page in &pages {
+            let Some((first, _)) = page.first() else { continue };
             let height = page.iter().map(|(_, [_, y, _, h])| y + h).max().unwrap_or(1).max(1);
             let width = page.iter().map(|(_, [x, _, w, _])| x + w).max().unwrap_or(1).max(1);
             let atlas = match self.atlas.take() {
@@ -659,10 +726,12 @@ impl GpuCompositor {
                     self.renderer.create_target(width, height)?
                 }
             };
-            let jobs: Vec<(&crate::paint::DisplayList, Affine, [u32; 4])> =
-                page.iter().map(|(r, slot)| (&*r.content, r.raster_transform(), *slot)).collect();
+            let jobs = match shared {
+                Some(base) => vec![(&*first.content, base, [0, 0, width, height])],
+                None => page.iter().map(|(r, slot)| (&*r.content, r.raster_transform(), *slot)).collect(),
+            };
             // Encode the atlas copies after its draw in the same submission.
-            self.renderer.draw_many(&jobs, &atlas, |encoder| {
+            self.renderer.draw_many(&jobs, &atlas, (width, height), |encoder| {
                 for (req, [x, y, w, h]) in page {
                     let Some(tile) = tiles.0.get(&(req.layer, req.key)) else { continue };
                     encoder.copy_texture_to_texture(

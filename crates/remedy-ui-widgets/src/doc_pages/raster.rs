@@ -253,6 +253,31 @@ pub(crate) struct Draw {
     pub(crate) clip: Option<Rect>,
 }
 
+impl Draw {
+    /// Adjacent missing cells can share one clip if they draw the same pixels.
+    fn join_clip(&mut self, next: &Draw, along_row: bool) -> bool {
+        if self.page != next.page || self.image.id != next.image.id || self.region != next.region {
+            return false;
+        }
+        let (Some(a), Some(b)) = (self.clip, next.clip) else { return false };
+        let adjacent = if along_row {
+            a.max.x == b.min.x && a.min.y == b.min.y && a.max.y == b.max.y
+        } else {
+            a.max.y == b.min.y && a.min.x == b.min.x && a.max.x == b.max.x
+        };
+        if adjacent {
+            self.clip = Some(a.union(b));
+        }
+        adjacent
+    }
+}
+
+fn draw_stand_in(draws: &mut Vec<Draw>, draw: Draw) {
+    if !draws.last_mut().is_some_and(|last| last.join_clip(&draw, true)) {
+        draws.push(draw);
+    }
+}
+
 /// What part of a page shows.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Visible {
@@ -443,7 +468,10 @@ impl Tiles {
                         self.stats.standing_in += 1;
                         for (sid, region) in tiles {
                             if let Some(image) = self.cached(&sid) {
-                                draws.push(Draw { page: v.page, image, region, clip: Some(area) });
+                                draw_stand_in(
+                                    &mut draws,
+                                    Draw { page: v.page, image, region, clip: Some(area) },
+                                );
                             }
                         }
                     }
@@ -451,7 +479,10 @@ impl Tiles {
                         Some(image) => {
                             self.stats.standing_in += 1;
                             let whole = Rect::new(0.0, 0.0, size.width, size.height);
-                            draws.push(Draw { page: v.page, image, region: whole, clip: Some(area) });
+                            draw_stand_in(
+                                &mut draws,
+                                Draw { page: v.page, image, region: whole, clip: Some(area) },
+                            );
                         }
                         None => self.stats.blank += 1,
                     },
@@ -495,7 +526,15 @@ impl Tiles {
         }
         self.stats.in_flight = self.flying.len();
         self.trim(cx.budget);
-        draws
+        // A preview often stands in for a whole screen of sharp tiles. Join its rows
+        // too so the renderers paint that preview only once while the tiles arrive.
+        let mut merged: Vec<Draw> = Vec::with_capacity(draws.len());
+        for draw in draws {
+            if !merged.last_mut().is_some_and(|last| last.join_clip(&draw, false)) {
+                merged.push(draw);
+            }
+        }
+        merged
     }
 
     fn start(&mut self, cx: &FrameCx<'_>, id: TileId, p: u64) {
@@ -729,6 +768,36 @@ mod tests {
         fn render(&self, _request: &RenderRequest, _cancel: &Cancel) -> Result<Image, RenderError> {
             Err(RenderError::Cancelled)
         }
+    }
+
+    #[test]
+    fn one_preview_fills_only_the_missing_part_of_a_page() {
+        let source: Arc<dyn PageSource> = Arc::new(Blank);
+        let size = Size::new(512.0, 512.0);
+        let cx = FrameCx {
+            viewer: 0,
+            source: &source,
+            sizes: &|_| size,
+            level: 0,
+            tile: 256,
+            settled: false,
+            budget: 1024 * 1024,
+        };
+        let mut tiles = Tiles::new();
+        let preview = TileId { page: 0, level: level_of(0.5), col: 0, row: 0 };
+        let image = || Image::new(256, 256, vec![0; 256 * 256 * 4].into());
+        let bounds = Rect::new(0.0, 0.0, 512.0, 512.0);
+        let visible = [Visible { page: 0, region: bounds, distance: 0.0, near: false }];
+        tiles.adopt(preview, 0, 0, Ok(image()), cx.tile, size);
+        let first = tiles.frame(&cx, &visible);
+        assert_eq!(first.iter().map(|d| d.clip).collect::<Vec<_>>(), [Some(bounds)]);
+
+        let sharp = TileId { page: 0, level: 0, col: 1, row: 0 };
+        tiles.adopt(sharp, 0, 0, Ok(image()), cx.tile, size);
+        let next = tiles.frame(&cx, &visible);
+        let clips: Vec<_> = next.iter().filter_map(|d| d.clip).collect();
+        assert_eq!(clips, [Rect::new(0.0, 0.0, 256.0, 256.0), Rect::new(0.0, 256.0, 512.0, 512.0)]);
+        assert_eq!(next.iter().filter(|d| d.clip.is_none()).count(), 1);
     }
 
     #[test]
