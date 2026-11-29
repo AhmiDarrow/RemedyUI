@@ -8,6 +8,21 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-11-29
+
+### Changed
+
+- Browser CPU rendering reuses pixel buffers and converts premultiplied alpha faster while
+  preserving the same output pixels. CPU compositing also skips repeated processing of
+  dirty regions in scenes without backdrop filters.
+
+### Fixed
+
+- Browser work queued before an app exits is discarded. A stale callback can no longer
+  throw after the app closes or disrupt a restart.
+- Isolated media decoding accounts for helper launch latency separately from processing
+  time. Slow launches get more wall-clock time without increasing the decoder's CPU budget.
+
 ## [1.3.0] - 2026-11-29
 
 ### Added
