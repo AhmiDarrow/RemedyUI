@@ -83,6 +83,37 @@ fn borders_and_fills_at_fractional_positions_are_crisp() {
 }
 
 #[test]
+fn see_through_elements_leave_their_background_clear() {
+    let ui = ui();
+    let child = ui.el("marker").style(Style::new().background(Color::rgb8(0, 255, 0))).layout(|l| {
+        l.width = Length::Px(8.0);
+        l.height = Length::Px(8.0);
+    });
+    let panel = ui
+        .el("panel")
+        .style(Style::new().background(Color::rgb8(255, 0, 0)).border(Color::WHITE).border_width(1.0))
+        .layout(|l| {
+            l.width = Length::Px(60.0);
+            l.height = Length::Px(40.0);
+        })
+        .child(child);
+    ui.root().child(panel.clone());
+
+    let (_, opaque) = draw(&ui);
+    assert_eq!(opaque.pixel(30, 20), Some([255, 0, 0, 255]));
+
+    panel.set_see_through(true);
+    let (_, clear) = draw(&ui);
+    assert_eq!(clear.pixel(30, 20), Some([0, 0, 0, 0]), "the background must not refill the hole");
+    assert_eq!(clear.pixel(30, 0), Some([255, 255, 255, 255]), "the border still draws");
+    assert_eq!(clear.pixel(4, 4), Some([0, 255, 0, 255]), "children still draw over the hole");
+
+    panel.set_see_through(false);
+    let (_, restored) = draw(&ui);
+    assert_eq!(restored.pixel(30, 20), Some([255, 0, 0, 255]));
+}
+
+#[test]
 fn scroll_containers_give_the_compositor_their_scroll_bars() {
     let ui = ui();
     let thumb = Color::rgb8(90, 80, 60);
