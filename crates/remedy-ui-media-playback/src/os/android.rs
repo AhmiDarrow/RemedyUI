@@ -413,7 +413,9 @@ struct AndroidHost {
 }
 
 pub(super) fn host(hls_codec: super::NativeHlsCodec) -> Result<Arc<dyn MediaHost>, MediaError> {
-    ndk()?;
+    if matches!(hls_codec, super::NativeHlsCodec::Platform) {
+        ndk()?;
+    }
     Ok(Arc::new(AndroidHost { hls_codec, spare: crate::hls::Spare::default() }))
 }
 
