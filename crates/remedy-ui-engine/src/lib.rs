@@ -2,6 +2,11 @@
 //!
 //! Each part is a module behind a Cargo feature of the same name.
 
+#![cfg_attr(target_os = "none", no_std)]
+
+#[cfg(feature = "raster")]
+pub mod raster;
+
 #[cfg(feature = "compositor")]
 pub mod compositor;
 #[cfg(feature = "effects")]
