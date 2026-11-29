@@ -32,7 +32,7 @@ use crate::paint::{
 use remedy_ui_core::{Color, CornerRadii, Point, Rect};
 use remedy_ui_text::{Antialias, GlyphRasterizer, Hinting, size_64, subpixel_bin};
 use vello_cpu::color::{AlphaColor, Srgb};
-use vello_cpu::kurbo::{self, BezPath, Shape};
+use vello_cpu::kurbo::{self, BezPath};
 use vello_cpu::peniko::{self, ColorStop, Extend, ImageQuality, ImageSampler};
 use vello_cpu::{Pixmap, RenderContext, Resources};
 
@@ -286,16 +286,13 @@ pub fn rounded_path(rect: Rect, radii: CornerRadii) -> BezPath {
 
 fn rounded(rect: Rect, radii: CornerRadii) -> BezPath {
     let r = radii.fit(rect.size());
-    if r == CornerRadii::ZERO {
-        return krect(rect).to_path(0.1);
-    }
     let rr = kurbo::RoundedRectRadii::new(
         f64::from(r.top_start),
         f64::from(r.top_end),
         f64::from(r.bottom_end),
         f64::from(r.bottom_start),
     );
-    kurbo::RoundedRect::from_rect(krect(rect), rr).to_path(0.1)
+    crate::raster::rounded_path(krect(rect), rr)
 }
 
 fn bezpath(path: &Path) -> BezPath {

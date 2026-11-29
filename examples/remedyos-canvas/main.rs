@@ -1,8 +1,11 @@
 #![no_std]
 #![no_main]
 
+mod heap;
+
 use core::fmt::{self, Write};
 use core::panic::PanicInfo;
+use remedy_ui_engine::raster::{Pixmap, RenderContext, Resources, kurbo, peniko, rounded_path};
 use remedy_ui_platform::framebuffer::RgbaFrame;
 
 const WIDTH: usize = 192;
@@ -62,21 +65,32 @@ impl Write for Message {
 }
 
 fn log(args: fmt::Arguments<'_>) {
-    let _ = Message::call(format_args!("REMEDY|log|text=REMEDY|canvasprobe|{args}|client=remedyui-rust"));
+    let _ = Message::call(format_args!(
+        "REMEDY|log|text=REMEDY|canvasprobe|{args}|client=remedyui-rust|raster=vello"
+    ));
 }
 
 fn paint(addr: usize, frame: usize) -> Option<()> {
-    let mut rgba = [0; WIDTH * 4];
-    for (col, pixel) in rgba.chunks_exact_mut(4).enumerate() {
-        let left = (col < WIDTH / 2) == (frame == 1);
-        pixel.copy_from_slice(if left { &[0x12, 0x34, 0x56, 255] } else { &[0xde, 0x70, 0x21, 255] });
+    let mut scene = RenderContext::new(WIDTH as u16, HEIGHT as u16);
+    scene.set_paint(peniko::Color::from_rgb8(7, 27, 41));
+    scene.fill_rect(&kurbo::Rect::new(0.0, 0.0, WIDTH as f64, HEIGHT as f64));
+    for half in 0..2 {
+        let blue = (half == 0) == (frame == 1);
+        scene.set_paint(if blue {
+            peniko::Color::from_rgb8(0x12, 0x34, 0x56)
+        } else {
+            peniko::Color::from_rgb8(0xde, 0x70, 0x21)
+        });
+        let x = (half * WIDTH / 2) as f64;
+        let rect = kurbo::Rect::new(x, 0.0, x + (WIDTH / 2) as f64, HEIGHT as f64);
+        scene.fill_path(&rounded_path(rect, kurbo::RoundedRectRadii::from_single_radius(24.0)));
     }
-    let row = RgbaFrame::new(WIDTH, 1, &rgba)?;
-    // The successful shm create reply grants this process WORDS aligned words until drop.
+    let mut pixmap = Pixmap::new(WIDTH as u16, HEIGHT as u16);
+    scene.render(&mut pixmap, &mut Resources::new());
+    let pixels = RgbaFrame::new(WIDTH, HEIGHT, pixmap.data_as_u8_slice())?;
+    // This mapping is exclusive to the client until the canvas present call.
     let dst = unsafe { core::slice::from_raw_parts_mut(addr as *mut u32, WORDS) };
-    for line in dst.chunks_exact_mut(PITCH) {
-        row.copy_xrgb(line, PITCH, 0..WIDTH, 0..1, [0; 3])?;
-    }
+    pixels.copy_xrgb(dst, PITCH, 0..WIDTH, 0..HEIGHT, [0; 3])?;
     Some(())
 }
 
@@ -136,6 +150,8 @@ fn canvas() -> Option<()> {
 extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
     let ok = canvas().is_some();
     log(format_args!("result={}", if ok { "ok" } else { "failed" }));
+    // The app is single-threaded, and all raster resources are now out of scope.
+    unsafe { heap::finish() };
     i32::from(!ok)
 }
 

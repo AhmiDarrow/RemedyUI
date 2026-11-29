@@ -19,7 +19,8 @@ media-effects = ["dep:remedy-ui-core", "effects", "paint", "view"]
 # Effect elements in windows the GPU renderer draws run on the GPU kernel (off: the CPU draws them).
 media-effects-gpu = ["render-gpu"]
 paint = ["dep:remedy-ui-core", "dep:remedy-ui-text"]
-render-cpu = ["compositor", "dep:remedy-ui-core", "dep:remedy-ui-text", "dep:vello_cpu", "paint"]
+raster = ["dep:vello_cpu"]
+render-cpu = ["compositor", "dep:remedy-ui-core", "dep:remedy-ui-text", "raster", "paint"]
 render-gpu = ["compositor", "dep:ash", "dep:glow", "dep:js-sys", "dep:raw-window-handle", "dep:remedy-ui-core", "dep:vello_gpu", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:wgpu", "dep:windows", "effects", "paint", "render-cpu"]
 render-gpu-windows-vulkan = ["dep:ash", "wgpu/vulkan"]
 webgl-worker = ["render-gpu", "web-worker-transport"]
@@ -41,13 +42,18 @@ serde = { version = "=1.0.229", features = ["derive"], optional = true }
 serde_json = { version = "=1.0.154", optional = true }
 stacker = { version = "=0.1.25", optional = true }
 unic-langid = { version = "=0.9.6", features = ["likelysubtags"], optional = true }
-vello_cpu = { package = "remedy-vello-cpu", path = "../../vendor/vello_cpu", version = "=0.4.1", default-features = false, features = ["std", "u8_pipeline"], optional = true }
 vello_gpu = { version = "=0.4.0", default-features = false, features = ["std", "wgpu", "all_shader_features"], optional = true }
 wasmi = { version = "=2.0.3", default-features = false, features = ["std", "validate", "deterministic", "auto-dispatch"], optional = true }
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "wgsl"], optional = true }
 
+[target.'cfg(target_os = "none")'.dependencies]
+vello_cpu = { package = "remedy-vello-cpu", path = "../../vendor/vello_cpu", version = "=0.4.1", default-features = false, features = ["libm", "u8_pipeline"], optional = true }
+
+[target.'cfg(not(target_os = "none"))'.dependencies]
+vello_cpu = { package = "remedy-vello-cpu", path = "../../vendor/vello_cpu", version = "=0.4.1", default-features = false, features = ["std", "u8_pipeline"], optional = true }
+
 # The CPU renderer draws on every core where the platform has threads (not a browser page).
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+[target.'cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies]
 vello_cpu = { package = "remedy-vello-cpu", path = "../../vendor/vello_cpu", version = "=0.4.1", default-features = false, features = ["std", "u8_pipeline", "multithreading"], optional = true }
 
 [dev-dependencies]
