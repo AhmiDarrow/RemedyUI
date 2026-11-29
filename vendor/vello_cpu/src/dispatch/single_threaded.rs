@@ -20,7 +20,7 @@ use vello_common::filter::FilterData;
 use vello_common::geometry::RectU16;
 use vello_common::mask::Mask;
 use vello_common::paint::{ImageResolver, Paint, PremulColor};
-use vello_common::pixmap::{Pixmap, PixmapMut};
+use vello_common::pixmap::PixmapMut;
 use vello_common::record::{CommandRecorder, LayerClip, LayerProps, Node, PoppedLayer, RecordedLayerKind};
 use vello_common::strip_generator::{GenerationMode, StripStorage};
 use vello_common::util::strip_bbox;
@@ -467,7 +467,7 @@ impl Dispatcher for SingleThreadedDispatcher {
 /// Only available in debug builds with `std` and `png` features enabled.
 #[allow(dead_code, reason = "useful debug utility, can be enabled by uncommenting the call site")]
 #[cfg(all(debug_assertions, feature = "std", feature = "png"))]
-fn save_filtered_layer_debug(pixmap: &Pixmap, layer_id: usize) {
+fn save_filtered_layer_debug(pixmap: &vello_common::pixmap::Pixmap, layer_id: usize) {
     use std::path::PathBuf;
 
     let diffs_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vello_tests/diffs");
