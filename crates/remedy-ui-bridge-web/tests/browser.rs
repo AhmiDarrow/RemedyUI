@@ -145,8 +145,26 @@ export function insertText(text) {
 export function hidePage(persisted) {
   window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: !!persisted }));
 }
+export function renderWorkerFixture() {
+  return URL.createObjectURL(new Blob([`
+    let context;
+    self.onmessage = ({data: [kind, a, b]}) => {
+      if (kind === 'init') {
+        context = a.getContext('2d');
+        self.postMessage(context ? ['ready'] : ['error', 'missing canvas context']);
+      } else if (kind === 'frame' && context && new Uint8Array(b)[0] === 42) {
+        context.fillRect(0, 0, 1, 1);
+        self.postMessage(['ack', a]);
+      } else {
+        self.postMessage(['error', 'unexpected frame']);
+      }
+    };
+  `], {type: 'text/javascript'}));
+}
 "#)]
 extern "C" {
+    #[wasm_bindgen(js_name = renderWorkerFixture)]
+    fn render_worker_fixture() -> String;
     fn pointer(target: &web_sys::EventTarget, kind: &str, x: f64, y: f64, buttons: u16);
     /// A mouse or pointer event with its button, held buttons and Ctrl; false when the
     /// page cancelled it.
@@ -320,6 +338,34 @@ fn start(config: AppConfig, seen: Rc<Seen>) {
 
 fn renderer(seen: &Seen) -> Option<RendererKind> {
     seen.app.borrow().as_ref().and_then(|a| a.windows().first().and_then(|w| w.renderer()))
+}
+
+#[wasm_bindgen_test]
+async fn a_render_worker_transfers_the_canvas_and_limits_pending_frames() {
+    use remedy_ui_bridge_web::render_worker::{RenderWorker, WorkerEvent, WorkerState};
+
+    let canvas: web_sys::HtmlCanvasElement =
+        document().create_element("canvas").must("canvas").dyn_into().must("canvas type");
+    let url = render_worker_fixture();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let recorded = events.clone();
+    let mut worker = RenderWorker::start(&canvas, &url, move |event| recorded.borrow_mut().push(event))
+        .must("start worker");
+    assert_eq!(worker.state(), WorkerState::Starting);
+    assert!(until(240, || worker.is_ready()).await);
+    web_sys::Url::revoke_object_url(&url).must("revoke worker URL");
+
+    let packet = js_sys::Uint8Array::from(&[42u8][..]).buffer();
+    let seq = worker.try_submit(&packet).must("send frame").must("accepted frame");
+    assert_eq!(packet.byte_length(), 0, "the transferred frame detaches");
+    assert_eq!(worker.state(), WorkerState::Pending(seq));
+    let second = js_sys::Uint8Array::from(&[42u8][..]).buffer();
+    assert_eq!(worker.try_submit(&second).must("try next frame"), None);
+    assert_eq!(second.byte_length(), 1, "an unsent frame stays intact");
+
+    assert!(until(240, || worker.last_ack() == Some(seq)).await);
+    assert_eq!(worker.state(), WorkerState::Ready);
+    assert_eq!(&*events.borrow(), &[WorkerEvent::Ready, WorkerEvent::Ack(seq)]);
 }
 
 #[wasm_bindgen_test]
