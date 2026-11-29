@@ -17,7 +17,7 @@ use remedy_ui_media_playback::*;
 
 #[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
 #[test]
-#[ignore = "requires a native build of the decoder shim and the platform HTTP backend"]
+#[ignore = "requires a native build of the decoder shim and platform HTTP and audio backends"]
 #[allow(unsafe_code)]
 fn portable_host_decodes_hls_and_restarts_after_seek() {
     let library = std::env::var_os("REMEDY_TEST_PORTABLE_LIBAV")
@@ -27,7 +27,7 @@ fn portable_host_decodes_hls_and_restarts_after_seek() {
         .unwrap_or_else(|error| unreachable!("load the portable HLS host: {error}"));
     let (url, _) = serve_dir("aac", None);
     let mut decoder = host
-        .open(&MediaSource::url(url))
+        .open(&MediaSource::url(&url))
         .unwrap_or_else(|error| unreachable!("open HLS through the portable host: {error}"));
     let format = decoder.info().audio.unwrap_or_else(|| unreachable!("audio known when the decoder opens"));
     let mut pictures = 0;
@@ -51,6 +51,20 @@ fn portable_host_decodes_hls_and_restarts_after_seek() {
     decoder.seek(Duration::ZERO).unwrap_or_else(|error| unreachable!("seeking: {error}"));
     let sample = decoder.read().unwrap_or_else(|error| unreachable!("decoding after seek: {error}"));
     assert!(sample.is_some_and(|sample| sample.at() < Duration::from_millis(100)));
+    drop(decoder);
+
+    let theme = remedy_ui_widgets::themes::ThemeChoice::default().resolve(None, false);
+    let ui = remedy_ui_engine::view::Ui::new(
+        theme.clone(),
+        remedy_ui_widgets::themes::sheet(&theme),
+        remedy_ui_text::FontCollection::new(),
+    );
+    let player = Player::open(&ui, host, MediaSource::url(url), PlayerOptions::default());
+    player.set_volume(0.0);
+    wait_for("the portable player to open", || player.state() == PlaybackState::Paused);
+    assert_eq!(player.info().and_then(|info| info.audio), Some(format));
+    player.play();
+    wait_for("the portable player to finish", || player.state() == PlaybackState::Ended);
 }
 
 /// The files served, by path; the playlist can be changed while it is served.
