@@ -30,9 +30,15 @@ jobs:
           sh crates/remedy-ui-media-playback/portable-libav/build.sh native "$RUNNER_TEMP/ffmpeg-9.1" "$RUNNER_TEMP/portable-avcodec"
           file "$RUNNER_TEMP/portable-avcodec/libremedy_avcodec.dylib"
           otool -L "$RUNNER_TEMP/portable-avcodec/libremedy_avcodec.dylib"
-      - name: Decode, seek and play the HLS fixture
+      - name: Check the bound on local and chunked HTTP HLS inputs
+        shell: bash
+        run: cargo test --locked -p remedy-ui-media-playback --features portable-libav --test limits -- --nocapture
+      - name: Decode, seek and play the HLS fixture using the portable shim
         shell: bash
         run: |
           set -euo pipefail
           export REMEDY_TEST_PORTABLE_LIBAV="$RUNNER_TEMP/portable-avcodec/libremedy_avcodec.dylib"
           cargo test --locked -p remedy-ui-media-playback --features portable-libav --test hls portable_host_decodes_hls_and_restarts_after_seek -- --ignored --nocapture
+      - name: Exercise HLS fetching and playback with macOS system codecs
+        shell: bash
+        run: cargo test --locked -p remedy-ui-media-playback --features portable-libav --test hls -- --nocapture
