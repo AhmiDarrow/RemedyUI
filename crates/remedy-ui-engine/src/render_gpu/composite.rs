@@ -81,7 +81,7 @@ fn dx12_cpu_tiles(renderer: &GpuRenderer) -> Option<(crate::render_cpu::CpuRende
 
 /// Runs [`FramePlan`]s on the GPU. Keep one per window.
 pub struct GpuCompositor {
-    renderer: GpuRenderer,
+    pub(super) renderer: GpuRenderer,
     ladder: LadderOptions,
     tiles: TileSet,
     next_id: u64,
