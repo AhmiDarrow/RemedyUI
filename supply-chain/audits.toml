@@ -1,8 +1,20 @@
 
 # cargo-vet audits file
 
+[[audits.crossbeam-epoch]]
+who = "OpenAI Codex (RemedyUI review)"
+criteria = "safe-to-deploy"
+delta = "0.9.20 -> 0.9.21"
+notes = "Reviewed the published source, manifest and build script diff. The null constructors preserve their zero representation and the existing Loom cfg behavior. Epoch advance retains its sequentially consistent fence and uses an acquire load when ThreadSanitizer is active. The build script adds detection of the explicit Linux ThreadSanitizer target and otherwise preserves the existing configuration. No new dependencies."
+
 [[audits.ordered-channel]]
 who = "OpenAI Codex (RemedyUI review)"
 criteria = "safe-to-deploy"
 version = "1.2.0"
 notes = "Reviewed the published manifest and src/lib.rs. The crate orders caller-indexed messages using a BinaryHeap and delegates transport to std::sync::mpsc or crossbeam-channel. It contains no unsafe code or build script and does not access files or the network. Callers must bound queued work and supply consecutive indices below usize::MAX. RemedyUI uses renderer-generated batch indices that reset with the dispatcher. The Crossbeam backend is evaluated separately."
+
+[[audits.rayon]]
+who = "OpenAI Codex (RemedyUI review)"
+criteria = "safe-to-deploy"
+delta = "1.11.0 -> 1.12.0"
+notes = "Reviewed the published source diff and manifest. Collection teardown now constructs a raw slice pointer from the same initialized prefix before dropping it. Exclusive character ranges exclude the surrogate interval even when the endpoint is exactly U+E000. The existing slice window producer moved unchanged, and the new array iterator converts its fixed-length windows with checked slice conversion. Runtime dependencies and build behavior are unchanged."
