@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use crate::engine::RunFont;
+use crate::RunFont;
 use crate::raster::{Antialias, GlyphImage, GlyphRasterizer, Hinting, size_64, subpixel_bin};
 
 /// Side of a normal atlas page in pixels unless the atlas is told otherwise

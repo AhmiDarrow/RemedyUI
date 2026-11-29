@@ -391,13 +391,14 @@ pub(crate) fn gst() -> Result<&'static Gst, MediaError> {
 }
 
 struct GstHost {
+    hls_codec: super::NativeHlsCodec,
     /// The last HLS stream's decoders, for the next.
     spare: crate::hls::Spare,
 }
 
-pub(super) fn host() -> Result<Arc<dyn MediaHost>, MediaError> {
+pub(super) fn host(hls_codec: super::NativeHlsCodec) -> Result<Arc<dyn MediaHost>, MediaError> {
     gst()?;
-    Ok(Arc::new(GstHost { spare: crate::hls::Spare::default() }))
+    Ok(Arc::new(GstHost { hls_codec, spare: crate::hls::Spare::default() }))
 }
 
 impl MediaHost for GstHost {
@@ -407,7 +408,7 @@ impl MediaHost for GstHost {
 
     fn open(&self, source: &MediaSource) -> Result<Box<dyn Decoder>, MediaError> {
         if crate::hls::is_hls(source) {
-            return crate::hls::open(
+            return self.hls_codec.open(
                 &source.to_url(),
                 Box::new(super::gstreamer_hls::GstFetch::new()?),
                 &self.spare,

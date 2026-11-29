@@ -2,6 +2,10 @@
 //!
 //! Each part is a module behind a Cargo feature of the same name.
 
+#![cfg_attr(target_os = "none", no_std)]
+
+pub mod framebuffer;
+
 #[cfg(feature = "bridge-android")]
 pub mod bridge_android;
 #[cfg(feature = "bridge-headless")]

@@ -824,6 +824,30 @@ fn an_element_tells_every_resize_and_hover_handler_it_was_given() {
 }
 
 #[test]
+fn a_removed_elements_queued_resize_callback_is_skipped() {
+    let ui = ui();
+    let parent = ui.el("box").column();
+    let first_parent = parent.clone();
+    let second_parent = parent.clone();
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let first_log = heard.clone();
+    let second_log = heard.clone();
+    let first = ui.el("box").width(40.0).height(20.0).on_resize(move |_| {
+        first_log.borrow_mut().push("first");
+        first_parent.clear();
+    });
+    let second = ui.el("box").width(40.0).height(20.0).on_resize(move |_| {
+        second_log.borrow_mut().push("second");
+        second_parent.clear();
+    });
+    let _ = ui.root().child(parent.child(first).child(second));
+
+    frame(&ui);
+
+    assert_eq!(heard.borrow().len(), 1, "a removed sibling was notified");
+}
+
+#[test]
 fn text_set_on_an_element_with_children_keeps_them_laid_out() {
     let ui = ui();
     let icon = ui.el("box").width(12.0).height(12.0);

@@ -281,8 +281,8 @@ pub fn video_surface(ui: &Ui, label: impl Into<String>, fit: VideoFit) -> (El, V
                 Some(g) => {
                     // Shown by the page as it comes: counted here, painted never again.
                     shared.shown.fetch_add(1, Ordering::Relaxed);
-                    let changed = page.picture.borrow().as_ref()
-                        .is_none_or(|previous| !Arc::ptr_eq(&previous.0, &g.0));
+                    let changed =
+                        page.picture.borrow().as_ref().is_none_or(|previous| !Arc::ptr_eq(&previous.0, &g.0));
                     if changed {
                         page.hide();
                         page.picture.replace(Some(g));

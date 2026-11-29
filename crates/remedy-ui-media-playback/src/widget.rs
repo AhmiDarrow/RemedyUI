@@ -1806,9 +1806,7 @@ fn caption_line(ui: &Ui, line: &str, style: Option<&(Vec<String>, f32)>) -> El {
         }
         None => remedy_ui_text::RichText::plain(line),
     };
-    ui.el("player_caption")
-        .style(look)
-        .text(text)
+    ui.el("player_caption").style(look).text(text)
 }
 
 /// Draws cues laid out by WebVTT's rules on the picture shown at `aspect` in the stage,
@@ -1838,7 +1836,8 @@ fn paint_cues(
     let token = |name: &str| theme.colors.custom.get(name).copied();
     let mut text = remedy_ui_text::TextStyle::default();
     text.size = caption_style.map_or(size, |(_, size)| *size);
-    text.families = caption_style.map_or_else(|| theme.font_families.clone(), |(families, _)| families.clone());
+    text.families =
+        caption_style.map_or_else(|| theme.font_families.clone(), |(families, _)| families.clone());
     text.color = token("player-caption-text").unwrap_or(Color::WHITE);
     let mut options = remedy_ui_text::ParagraphOptions::default();
     options.scale = cx.scale;
@@ -1851,7 +1850,8 @@ fn paint_cues(
     };
     let draw = |cx: &mut remedy_ui_engine::view::PaintCx<'_>, s: &str, at: remedy_ui_core::Point| {
         let paragraph = line(cx, s);
-        let origin = remedy_ui_core::Point::new(at.x - paragraph.width() / 2.0, at.y - paragraph.height() / 2.0);
+        let origin =
+            remedy_ui_core::Point::new(at.x - paragraph.width() / 2.0, at.y - paragraph.height() / 2.0);
         cx.draw_paragraph(&paragraph, origin, text.color);
     };
     let fill = token("player-caption-box").unwrap_or(Color::BLACK.with_alpha(0.8));
@@ -1893,11 +1893,7 @@ fn paint_cues(
             let runs = vertical_runs(&line.text);
             let len: f32 = runs
                 .iter()
-                .map(
-                    |(up, r)| {
-                        if *up { r.chars().count() as f32 * step } else { measure(cx, r).width }
-                    },
-                )
+                .map(|(up, r)| if *up { r.chars().count() as f32 * step } else { measure(cx, r).width })
                 .sum();
             let mut y = c.y - len / 2.0;
             for (upright, run) in runs {
