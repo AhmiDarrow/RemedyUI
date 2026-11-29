@@ -140,9 +140,8 @@ impl Mirror {
         // page's focus on the body, and it must still come back to the window.
         let window = super::driver().and_then(|d| d.window(self.window));
         let active = window.as_ref().and_then(|_| dom::active_element());
-        let inside = window
-            .as_ref()
-            .is_some_and(|w| active.as_ref().is_some_and(|a| w.frame.contains(Some(a))));
+        let inside =
+            window.as_ref().is_some_and(|w| active.as_ref().is_some_and(|a| w.frame.contains(Some(a))));
         let mirror_had_focus = active.as_ref().is_some_and(|a| self.root_el.contains(Some(a)));
         let mut reordered = Vec::new();
         let mut reposition = root_changed;
