@@ -38,6 +38,7 @@ export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
 # Long enough for a software GPU to make its first device.
 export WASM_BINDGEN_TEST_TIMEOUT="${WASM_BINDGEN_TEST_TIMEOUT:-120}"
 export WASM_BINDGEN_TEST_WEBDRIVER_JSON="$crate/tools/webdriver.json"
+# A separate executable starts with a cold WebGL worker cache.
 cargo test --manifest-path "$crate/Cargo.toml" --target wasm32-unknown-unknown --test browser_fallback
 cargo test --manifest-path "$crate/Cargo.toml" --target wasm32-unknown-unknown --test browser
 # The fallback faces fetched from beside the page: remedy-ui-fonts' `fonts/` stands in for the
