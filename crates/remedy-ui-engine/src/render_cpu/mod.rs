@@ -1023,7 +1023,11 @@ impl Painter {
             kurbo::Affine::translate((f64::from(rect.min.x), f64::from(rect.min.y)))
                 * kurbo::Affine::scale_non_uniform(sx, sy),
         );
-        ctx.fill_path(&rounded(rect, radii));
+        if radii == CornerRadii::ZERO {
+            ctx.fill_rect(&krect(rect));
+        } else {
+            ctx.fill_path(&rounded(rect, radii));
+        }
     }
 
     /// Draws a video frame: converted by the surface when it can, else here (once per frame).
