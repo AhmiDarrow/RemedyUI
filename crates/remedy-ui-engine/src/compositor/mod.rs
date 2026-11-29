@@ -26,6 +26,8 @@ mod layer;
 mod mailbox;
 mod thread;
 mod tiles;
+#[cfg(feature = "web-worker-transport")]
+pub mod worker_transport;
 
 pub use ambient::{AmbientLoop, LoopMotion, Wave};
 pub use compositor::{CompositeOp, Compositor, FramePlan, TileRequest, logical_size};

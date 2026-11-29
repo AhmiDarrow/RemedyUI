@@ -41,6 +41,20 @@ pub struct FrameStats {
     pub semantics: bool,
 }
 
+/// Tile work for the last frame drawn by the window's renderer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RenderingStats {
+    /// Visible and prefetch tiles rastered this frame.
+    pub rastered_tiles: usize,
+    /// Cached tile draws, including pieces drawn from older-scale tiles.
+    pub reused_tiles: usize,
+    /// Visible tiles still waiting for raster at the current scale.
+    pub pending_tiles: usize,
+    /// Elapsed time inside tile raster. On GPU this is host-side time, including submission.
+    pub raster_time: std::time::Duration,
+}
+
 #[derive(Default)]
 pub(crate) struct FrameState {
     lists: HashMap<LayerId, (Arc<DisplayList>, u64)>,
@@ -191,15 +205,19 @@ fn record(
     let rect = Rect::from_origin_size(Point::ZERO, size);
     let radii = corners(s, rtl);
     // The box's own drawing on the device grid, as browsers draw backgrounds and borders.
-    if s.background.a > 0.0 {
-        list.fill_rounded(boxed, radii, Brush::Solid(s.background));
-    }
-    // The last layer is the lowest, as CSS stacks `background-image`.
-    for g in s.background_layers.iter().rev() {
-        let brush = gradient_brush(g, boxed.size(), theme);
-        list.push(Item::PushTransform(Affine::translate(boxed.min.to_vec2())));
-        list.fill_rounded(Rect::from_origin_size(Point::ZERO, boxed.size()), radii, brush);
-        list.push(Item::PopTransform);
+    // A see-through element leaves a hole in the composite. Its drawing is
+    // recorded in the inner layer, where a background would fill the hole again.
+    if !d.see_through {
+        if s.background.a > 0.0 {
+            list.fill_rounded(boxed, radii, Brush::Solid(s.background));
+        }
+        // The last layer is the lowest, as CSS stacks `background-image`.
+        for g in s.background_layers.iter().rev() {
+            let brush = gradient_brush(g, boxed.size(), theme);
+            list.push(Item::PushTransform(Affine::translate(boxed.min.to_vec2())));
+            list.fill_rounded(Rect::from_origin_size(Point::ZERO, boxed.size()), radii, brush);
+            list.push(Item::PopTransform);
+        }
     }
     if s.has_border_sides() {
         side_borders(&mut list, boxed, radii, s, rtl, scale);
@@ -1043,7 +1061,7 @@ impl Ui {
         };
         let mut queue: std::collections::BTreeMap<(usize, u64), ElementId> =
             std::collections::BTreeMap::new();
-        for id in i.tree.take_dirty(Dirty::STYLE) {
+        for id in i.tree.take_dirty_unordered(Dirty::STYLE) {
             queue.insert((depth(&i.tree, id), root_key(id)), id);
         }
         while let Some(((level, _), id)) = queue.pop_first() {
@@ -1099,7 +1117,8 @@ impl Ui {
                 || resolved.border_insets() != d.resolved.border_insets();
             let changed = resolved != d.resolved;
             d.resolved = resolved;
-            if text_changed {
+            let has_text = d.text.is_some() || d.field.is_some();
+            if text_changed && has_text {
                 let style = text_style_for(d, &theme);
                 if let Some(t) = &d.text {
                     let mut t = t.borrow_mut();
@@ -1113,7 +1132,6 @@ impl Ui {
                 }
             }
             let node = d.node;
-            let has_text = d.text.is_some() || d.field.is_some();
             if layout_changed {
                 let _ = i.layout.mark_dirty(node);
                 i.tree.mark(id, Dirty::LAYOUT);
@@ -1134,7 +1152,7 @@ impl Ui {
 
         // Layout.
         let layout_span = remedy_ui_core::phase!("layout").entered();
-        let layout_dirty = i.tree.take_dirty(Dirty::LAYOUT | Dirty::CHILD_LAYOUT);
+        let layout_dirty = i.tree.take_dirty_unordered(Dirty::LAYOUT | Dirty::CHILD_LAYOUT);
         stats.laid_out = layout_dirty.len();
         if !layout_dirty.is_empty() {
             for id in &layout_dirty {

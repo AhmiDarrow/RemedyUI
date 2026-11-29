@@ -75,6 +75,38 @@ export function contextClick(target, x, y) {
 export function nextFrame() {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
+export function takeMicrotasks() {
+  const queue = window.queueMicrotask;
+  const pending = [];
+  window.queueMicrotask = callback => pending.push(callback);
+  return () => {
+    window.queueMicrotask = queue;
+    return pending;
+  };
+}
+export function trackFrames() {
+  const request = window.requestAnimationFrame;
+  const cancel = window.cancelAnimationFrame;
+  const pending = new Set();
+  let requested = 0;
+  window.requestAnimationFrame = (callback) => {
+    const id = request.call(window, callback);
+    pending.add(id);
+    requested++;
+    return id;
+  };
+  window.cancelAnimationFrame = (id) => {
+    pending.delete(id);
+    cancel.call(window, id);
+  };
+  return () => {
+    window.requestAnimationFrame = request;
+    window.cancelAnimationFrame = cancel;
+    const remaining = pending.size;
+    for (const id of pending) cancel.call(window, id);
+    return [requested, remaining];
+  };
+}
 export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -129,7 +161,13 @@ export function recordOpens() {
   window.__opened = [];
   if (window.__realOpen) return;
   window.__realOpen = window.open.bind(window);
-  window.open = (...a) => { const w = window.__realOpen(...a); window.__opened.push(w); return w; };
+  window.open = (url, ...args) => {
+    // Opening the harness URL would start a second copy of this test suite in the tab.
+    const route = new URL(url, location.href);
+    const w = window.__realOpen(`about:blank${route.hash}`, ...args);
+    window.__opened.push(w);
+    return w;
+  };
 }
 export function openedHashes() {
   return (window.__opened || []).map(w => { try { return w ? w.location.hash : 'blocked'; } catch (e) { return 'other'; } }).join(' ');
@@ -145,8 +183,26 @@ export function insertText(text) {
 export function hidePage(persisted) {
   window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: !!persisted }));
 }
+export function renderWorkerFixture() {
+  return URL.createObjectURL(new Blob([`
+    let context;
+    self.onmessage = ({data: [kind, a, b]}) => {
+      if (kind === 'init') {
+        context = a.getContext('2d');
+        self.postMessage(context ? ['ready'] : ['error', 'missing canvas context']);
+      } else if (kind === 'frame' && context && new Uint8Array(b)[0] === 42) {
+        context.fillRect(0, 0, 1, 1);
+        self.postMessage(['ack', a]);
+      } else {
+        self.postMessage(['error', 'unexpected frame']);
+      }
+    };
+  `], {type: 'text/javascript'}));
+}
 "#)]
 extern "C" {
+    #[wasm_bindgen(js_name = renderWorkerFixture)]
+    fn render_worker_fixture() -> String;
     fn pointer(target: &web_sys::EventTarget, kind: &str, x: f64, y: f64, buttons: u16);
     /// A mouse or pointer event with its button, held buttons and Ctrl; false when the
     /// page cancelled it.
@@ -183,6 +239,10 @@ extern "C" {
     fn context_click(target: &web_sys::EventTarget, x: f64, y: f64) -> bool;
     #[wasm_bindgen(js_name = nextFrame)]
     fn next_frame() -> js_sys::Promise;
+    #[wasm_bindgen(js_name = trackFrames)]
+    fn track_frames() -> js_sys::Function;
+    #[wasm_bindgen(js_name = takeMicrotasks)]
+    fn take_microtasks() -> js_sys::Function;
     fn sleep(ms: u32) -> js_sys::Promise;
     #[wasm_bindgen(js_name = pixelAfterFrame)]
     fn pixel_after_frame(canvas: &web_sys::HtmlCanvasElement, x: u32, y: u32) -> js_sys::Promise;
@@ -256,6 +316,65 @@ fn close(a: [u8; 4], b: [u8; 4]) -> bool {
     a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 2)
 }
 
+#[wasm_bindgen_test]
+async fn a_shortcut_reaches_the_window_after_focus_falls_to_the_page() {
+    let shortcuts = Rc::new(Cell::new(0));
+    let pressed = shortcuts.clone();
+    let app = Rc::new(RefCell::new(None));
+    let running = app.clone();
+    remedy_ui::run(AppConfig::new("Background key test").cpu_only(), move |app: &App| {
+        *running.borrow_mut() = Some(app.clone());
+        let pressed = pressed.clone();
+        app.open(WindowSpec::new("Background key test"), move |ui, _| {
+            let pressed = pressed.clone();
+            let _ = ui.root().child(w::button(ui, "Play", || {})).on_key(move |e| {
+                if e.pressed && e.is_shortcut_key("i") {
+                    pressed.set(pressed.get() + 1);
+                    return true;
+                }
+                false
+            });
+        });
+    })
+    .must("the app starts");
+
+    let body = document().body().must("a page body");
+    let page: web_sys::EventTarget = body.clone().into();
+    let external: web_sys::HtmlElement =
+        document().create_element("input").must("an external input").dyn_into().must("a native element");
+    body.append_child(&external).must("the external input is attached");
+    assert!(until(60, || query("[aria-label=Play]").is_some()).await);
+    let play = query("[aria-label=Play]").must("the mirrored button");
+    let (x, y) = center(&play);
+    let target: web_sys::EventTarget = query("[data-remedy-window] canvas").must("the window canvas").into();
+
+    key(&page, "keydown", "i", "KeyI", false);
+    assert_eq!(shortcuts.get(), 0, "the app has not taken ownership of the page keys");
+    pointer(&target, "pointerdown", x, y, 1);
+    pointer(&target, "pointerup", x, y, 0);
+    let active: web_sys::HtmlElement =
+        document().active_element().must("an active element").dyn_into().must("a focused element");
+    if active.tag_name() != "BODY" {
+        active.blur().must("focus falls back to the page");
+    }
+    assert_eq!(document().active_element().must("a focused element").tag_name(), "BODY");
+    assert!(key(&page, "keydown", "i", "KeyI", true), "Ctrl+I stays with the browser");
+    assert_eq!(shortcuts.get(), 0);
+    key(&page, "keydown", "i", "KeyI", false);
+    key(&page, "keyup", "i", "KeyI", false);
+    assert_eq!(shortcuts.get(), 1, "the page's shortcut still reaches the window");
+
+    external.focus().must("the host's input takes focus");
+    let target: web_sys::EventTarget = external.clone().into();
+    assert!(key(&target, "keydown", "i", "KeyI", false));
+    external.blur().must("focus falls back to the page again");
+    key(&page, "keydown", "i", "KeyI", false);
+    assert_eq!(shortcuts.get(), 1, "the app gives page keys back to the host");
+    external.remove();
+    app.borrow().clone().must("the app is running").quit();
+    assert!(until(30, || !remedy_ui::web::is_running()).await);
+}
+
 #[derive(Default)]
 struct Seen {
     taps: Cell<u32>,
@@ -320,6 +439,177 @@ fn start(config: AppConfig, seen: Rc<Seen>) {
 
 fn renderer(seen: &Seen) -> Option<RendererKind> {
     seen.app.borrow().as_ref().and_then(|a| a.windows().first().and_then(|w| w.renderer()))
+}
+
+#[wasm_bindgen_test]
+fn closing_web_windows_cancels_their_pending_frames() {
+    use remedy_ui_core::host::{App, Host, HostEvent, WindowOptions};
+
+    struct Close;
+    impl App for Close {
+        fn event(&mut self, host: &mut dyn Host, event: HostEvent) {
+            if matches!(event, HostEvent::Resumed) {
+                let options = WindowOptions::default();
+                let root = host.create_window(&options).must("the root window");
+                let second = host.create_window(&options).must("the second window");
+                for window in [root, second] {
+                    host.request_frame(window);
+                    host.request_frame(window);
+                }
+                host.close_window(second);
+                host.exit();
+            }
+        }
+    }
+
+    let stop_tracking = track_frames();
+    let result = remedy_ui_bridge_web::run(Close);
+    let frames = stop_tracking.call0(&JsValue::UNDEFINED).must("tracked frames");
+    result.must("the bridge started");
+    assert!(!remedy_ui_bridge_web::is_running());
+    let frames = js_sys::Array::from(&frames);
+    assert_eq!(frames.get(0).as_f64(), Some(2.0), "one queued frame per window");
+    assert_eq!(frames.get(1).as_f64(), Some(0.0), "close and teardown cancel both frames");
+}
+
+#[wasm_bindgen_test]
+fn queued_web_wake_is_safe_after_app_exit() {
+    use remedy_ui_core::host::{App, Host, HostEvent};
+
+    struct ExitWithWake(Rc<RefCell<Option<js_sys::Array>>>);
+    impl App for ExitWithWake {
+        fn event(&mut self, host: &mut dyn Host, event: HostEvent) {
+            if matches!(event, HostEvent::Resumed) {
+                let wake = host.waker();
+                let take = take_microtasks();
+                wake();
+                wake();
+                let pending = take.call0(&JsValue::UNDEFINED).must("captured wake callbacks");
+                self.0.replace(Some(js_sys::Array::from(&pending)));
+                host.exit();
+            }
+        }
+    }
+
+    let queued = Rc::new(RefCell::new(None));
+    remedy_ui_bridge_web::run(ExitWithWake(queued.clone())).must("the bridge started");
+    assert!(!remedy_ui_bridge_web::is_running());
+    let pending = queued.take().must("the app queued a wake");
+    assert_eq!(pending.length(), 1, "wake requests coalesce");
+    let wake: js_sys::Function = pending.get(0).dyn_into().must("a callback");
+    wake.call0(&JsValue::UNDEFINED).must("queued callback runs after exit");
+}
+
+#[wasm_bindgen_test]
+async fn a_render_worker_transfers_the_canvas_and_limits_pending_frames() {
+    use remedy_ui_bridge_web::render_worker::{RenderWorker, WorkerEvent, WorkerState};
+
+    let canvas: web_sys::HtmlCanvasElement =
+        document().create_element("canvas").must("canvas").dyn_into().must("canvas type");
+    let url = render_worker_fixture();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let recorded = events.clone();
+    let mut worker = RenderWorker::start(&canvas, &url, move |event| recorded.borrow_mut().push(event))
+        .must("start worker");
+    assert_eq!(worker.state(), WorkerState::Starting);
+    assert!(until(240, || worker.is_ready()).await);
+    web_sys::Url::revoke_object_url(&url).must("revoke worker URL");
+
+    let packet = js_sys::Uint8Array::from(&[42u8][..]).buffer();
+    let seq = worker.try_submit(&packet).must("send frame").must("accepted frame");
+    assert_eq!(packet.byte_length(), 0, "the transferred frame detaches");
+    assert_eq!(worker.state(), WorkerState::Pending(seq));
+    let second = js_sys::Uint8Array::from(&[42u8][..]).buffer();
+    assert_eq!(worker.try_submit(&second).must("try next frame"), None);
+    assert_eq!(second.byte_length(), 1, "an unsent frame stays intact");
+
+    assert!(until(240, || worker.last_ack() == Some(seq)).await);
+    assert_eq!(worker.state(), WorkerState::Ready);
+    assert_eq!(&*events.borrow(), &[WorkerEvent::Ready, WorkerEvent::Ack(seq)]);
+}
+
+#[wasm_bindgen_test]
+async fn the_first_pointer_press_brings_keyboard_focus_into_the_app() {
+    let outside: web_sys::HtmlElement =
+        document().create_element("button").must("a host button").dyn_into().must("an HTML element");
+    document().body().must("the page body").append_child(&outside).must("the host button is in the page");
+    outside.focus().must("the host button can take focus");
+
+    let seen = Rc::new(Seen::default());
+    start(AppConfig::new("First pointer press").cpu_only(), seen.clone());
+    let selector = "[role=combobox][aria-label='Fruit']";
+    assert!(until(120, || query(selector).is_some()).await, "the select is mirrored");
+    assert_eq!(document().active_element().as_ref(), Some(outside.as_ref()), "mounting keeps page focus");
+    let canvas: web_sys::EventTarget = document()
+        .query_selector("[data-remedy-window] canvas")
+        .must("query the window's canvas")
+        .must("the window's canvas")
+        .into();
+    let (x, y) = center(&query(selector).must("the select"));
+    pointer(&canvas, "pointerdown", x, y, 1);
+    pointer(&canvas, "pointerup", x, y, 0);
+    assert!(
+        until(30, || document().active_element().and_then(|e| e.get_attribute("role")).as_deref()
+            == Some("option"))
+        .await,
+        "the first click moved the browser's focus onto the opened list"
+    );
+    let option: web_sys::EventTarget = document().active_element().must("the focused option").into();
+    key(&option, "keydown", "Escape", "Escape", false);
+    key(&option, "keyup", "Escape", "Escape", false);
+    assert!(until(30, || query("[role=option]").is_none()).await, "Escape closed the list");
+
+    seen.app.borrow().as_ref().must("the app").quit();
+    outside.remove();
+    assert!(until(30, || !remedy_ui::web::is_running()).await, "quitting ends the app");
+}
+
+#[wasm_bindgen_test]
+async fn keyboard_focus_draws_only_the_canvas_outline() {
+    let seen = Rc::new(RefCell::new(None));
+    let built = seen.clone();
+    remedy_ui::run(AppConfig::new("Focus outline").cpu_only(), move |app| {
+        let built = built.clone();
+        let a = app.clone();
+        app.open(WindowSpec::new("Focus outline"), move |ui, _| {
+            let button = w::button(ui, "Focus me", || {});
+            *built.borrow_mut() = Some((a.clone(), button.clone()));
+            let _ = ui.root().child(button);
+        });
+    })
+    .must("the app starts in the page");
+
+    let selector = "[data-remedy-a11y] [role=button][aria-label='Focus me']";
+    assert!(until(120, || query(selector).is_some()).await, "the button is mirrored");
+    let surface = query("[data-remedy-window] > [tabindex='0']").must("the focusable surface");
+    surface.focus().must("the surface can take focus");
+    let target: web_sys::EventTarget = surface.into();
+    key(&target, "keydown", "Tab", "Tab", false);
+    key(&target, "keyup", "Tab", "Tab", false);
+    let mirrored = query(selector).must("the mirrored button");
+    assert!(
+        until(30, || document().active_element().as_ref() == Some(mirrored.as_ref())).await,
+        "the keyboard moved DOM focus to the mirror"
+    );
+    let style = web_sys::window()
+        .must("a window")
+        .get_computed_style(&mirrored)
+        .must("reading the focused element's style")
+        .must("a computed style");
+    assert_eq!(style.get_property_value("outline-style").must("the outline style"), "none");
+
+    let (app, button) = seen.borrow_mut().take().must("the app and its button");
+    let states = button.states();
+    assert!(
+        states.contains(remedy_ui::style::States::FOCUS_VISIBLE),
+        "keyboard focus still reaches the widget"
+    );
+    assert!(
+        button.style_in(states).must("the button's resolved style").shows_focus_ring(),
+        "the canvas still draws its focus ring"
+    );
+    app.quit();
+    assert!(until(30, || !remedy_ui::web::is_running()).await, "quitting ends the app");
 }
 
 #[wasm_bindgen_test]
@@ -630,10 +920,17 @@ async fn an_app_runs_in_the_page() {
     // is up, so the renderer waits for a worker's context first (a page froze for minutes
     // before). Making the device itself (pipelines, in a debug build) takes a few seconds.
     watch_gaps();
-    let decided = until(36_000, || renderer(&seen) == Some(RendererKind::Gpu)).await;
+    let graphics_problem = || seen.app.borrow().as_ref().and_then(App::graphics_problem);
+    until(36_000, || renderer(&seen) == Some(RendererKind::Gpu) || graphics_problem().is_some()).await;
+    let decided = renderer(&seen) == Some(RendererKind::Gpu);
     let gap = worst_gap();
     web_sys::console::log_1(&format!("longest stall while the GPU was made: {gap:.0} ms").into());
     assert!(gap < 8000.0, "the page's thread was never stalled for long ({gap:.0} ms)");
+    assert!(
+        decided,
+        "the window moved to the GPU once the browser made the device: {:?}",
+        graphics_problem()
+    );
     let gpu: web_sys::HtmlCanvasElement = document()
         .query_selector("canvas[data-raw-handle]")
         .ok()
@@ -643,7 +940,6 @@ async fn an_app_runs_in_the_page() {
         .must("a canvas");
     let kind = context(&gpu);
     web_sys::console::log_1(&format!("GPU renderer: {decided}, canvas context {kind}").into());
-    assert!(decided, "the window moved to the GPU once the browser made the device");
     assert!(kind == "webgpu" || kind == "webgl2", "the GPU canvas draws with {kind}");
     assert_eq!(
         gpu.style().get_property_value("display").ok().as_deref(),
@@ -660,6 +956,70 @@ async fn an_app_runs_in_the_page() {
     let Ok(px) = <[u8; 4]>::try_from(px.as_slice()) else { unreachable!("one RGBA pixel: {px:?}") };
     assert!(close(px, theme_bg), "the GPU frame shows the theme's background: {px:?} vs {theme_bg:?}");
     let app = seen.app.borrow().clone().must("the app");
+    app.quit();
+    assert!(until(30, || !remedy_ui::web::is_running()).await);
+}
+
+#[wasm_bindgen_test]
+async fn mirror_rearrangement_keeps_keyboard_focus_in_its_window() {
+    let state = Rc::new(RefCell::new(None));
+    let presses = Rc::new(Cell::new(0));
+    let (view, keys) = (state.clone(), presses.clone());
+    remedy_ui::run(AppConfig::new("Keep browser focus").cpu_only(), move |app| {
+        let (view, keys, app) = (view.clone(), keys.clone(), app.clone());
+        app.clone().open(WindowSpec::new("Keep browser focus"), move |ui, _| {
+            let extra = remedy_ui::reactive::Signal::new(false);
+            *view.borrow_mut() = Some((app.clone(), extra));
+            let row = w::column(ui).child(w::button(ui, "Retained button", || {}));
+            let (u, parent) = (ui.clone(), row.clone());
+            let row = row.bind(move || {
+                if extra.get() {
+                    remedy_ui::reactive::untrack(|| {
+                        let _ = parent.clone().child(w::button(&u, "Added button", || {}));
+                    });
+                }
+            });
+            let keys = keys.clone();
+            let _ = ui.root().child(row).on_key(move |event| {
+                if event.pressed && event.is_shortcut_key("i") {
+                    keys.set(keys.get() + 1);
+                    return true;
+                }
+                false
+            });
+        });
+    })
+    .must("the app starts in the page");
+
+    let selector = "[data-remedy-a11y] [aria-label='Retained button']";
+    assert!(until(30, || query(selector).is_some()).await);
+    let button = query(selector).must("the mirrored button");
+    // Establish DOM focus without dispatching a second ARIA update as a result of focusing.
+    // The engine can still report the same logical focus after the next mirror update.
+    let ignore_focus = Closure::<dyn FnMut(web_sys::Event)>::new(|e: web_sys::Event| e.stop_propagation());
+    let callback = ignore_focus.as_ref().unchecked_ref();
+    button.add_event_listener_with_callback("focusin", callback).must("attach the test listener");
+    button.set_tab_index(-1);
+    button.focus().must("the button takes focus");
+    button.remove_event_listener_with_callback("focusin", callback).must("remove the test listener");
+    assert_eq!(
+        document().active_element().and_then(|e| e.get_attribute("aria-label")).as_deref(),
+        Some("Retained button")
+    );
+
+    let (app, extra) = state.borrow().clone().must("the running app");
+    extra.set(true);
+    assert!(until(30, || query("[data-remedy-a11y] [aria-label='Added button']").is_some()).await);
+    let surface = query("[data-remedy-window] [data-raw-handle]")
+        .must("the window's canvas")
+        .parent_element()
+        .must("the window surface");
+    let active = document().active_element().must("the window retained focus");
+    assert!(surface.contains(Some(&active)), "focus escaped to {}", active.tag_name());
+    let target: web_sys::EventTarget = active.into();
+    key(&target, "keydown", "i", "KeyI", false);
+    assert!(until(30, || presses.get() == 1).await, "the next key reaches the app");
+
     app.quit();
     assert!(until(30, || !remedy_ui::web::is_running()).await);
 }

@@ -37,6 +37,7 @@ use remedy_ui_text::{Antialias, Hinting, RunFont};
 
 /// A 2D affine transform: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "web-worker-transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct Affine(pub [f32; 6]);
 
 impl Affine {
@@ -235,6 +236,7 @@ pub enum Blend {
 /// Gaussian; see [`Filter::outset`] for how far it reaches past what the group draws.
 #[derive(Clone, Copy, Debug, PartialEq)]
 // Exhaustive on purpose: part of the display list every renderer must draw completely, so a new kind is a major change.
+#[cfg_attr(feature = "web-worker-transport", derive(serde::Serialize, serde::Deserialize))]
 pub enum Filter {
     /// A Gaussian blur of the group (CSS `filter: blur(radius)`): `radius` is the standard
     /// deviation, and the blur reaches about three times as far.

@@ -8,6 +8,10 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Added
+
+- **`[windows.replaces] tauri_updater = true`: an update from a Tauri app installs silently.** A Tauri updater runs the downloaded setup as `<setup> /P /R /UPDATE /ARGS ...` and quits; Inno Setup knows none of those switches, so the person saw the wizard. With this set, setup started that way starts itself again with `/VERYSILENT` and the first copy ends without a word; with `relaunch_after_update` the new app then starts. Any other launch is unchanged.
+
 ### Fixed
 
 - **`[windows.replaces]` can remove a shortcut from a Start menu folder.** An earlier installer that used one (Tauri's NSIS `startMenuFolder`) left a broken shortcut behind. Name the folder as `start_menu_folder`: setup removes the app's shortcut in it, and the folder only if that leaves it empty.

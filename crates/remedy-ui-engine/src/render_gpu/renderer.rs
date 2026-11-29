@@ -265,14 +265,16 @@ impl GpuRenderer {
     /// Draws several display lists onto `target` in one render, the way a compositor rasters
     /// a frame's small tiles together: each job's list is drawn through its transform, moved
     /// to its slot's corner (`[x, y, width, height]` in target pixels) and clipped to the
-    /// slot. `copy_tiles` records the copies out of the atlas after the draw, before submitting.
+    /// slot. The scene covers only the used atlas extent, which can be smaller than the
+    /// allocation. `copy_tiles` records the copies out of the atlas after the draw.
     pub(crate) fn draw_many(
         &mut self,
         jobs: &[(&DisplayList, Affine, [u32; 4])],
         target: &wgpu::Texture,
+        used: (u32, u32),
         copy_tiles: impl FnOnce(&mut wgpu::CommandEncoder),
     ) -> Result<(), GpuError> {
-        let (w, h) = size16(target.width(), target.height())?;
+        let (w, h) = size16(used.0, used.1)?;
         let gone: Vec<TextureId> = self
             .externals
             .iter()

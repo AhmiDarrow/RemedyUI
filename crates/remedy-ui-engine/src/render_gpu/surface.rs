@@ -1,4 +1,4 @@
-//! Presenting to a window: a swapchain surface with its own pipelines for its pixel format.
+//! Presenting to a window: the swapchain and pipeline resources for its pixel format.
 
 use std::sync::Arc;
 
@@ -42,14 +42,19 @@ enum Swap {
     Vulkan(Box<crate::render_gpu::ffi::vulkan::VkChain>),
 }
 
+struct SurfaceRenderer {
+    vello: vello_gpu::Renderer,
+    resources: vello_gpu::Resources,
+}
+
 /// A window's GPU surface.
 pub struct GpuSurface {
     handles: Arc<dyn WindowHandles>,
     /// `None` only between dropping a dead swapchain and building its replacement.
     surface: Option<Swap>,
     config: wgpu::SurfaceConfiguration,
-    vello: vello_gpu::Renderer,
-    resources: vello_gpu::Resources,
+    /// Matching-format browser surfaces use the compositor's renderer and its pipelines.
+    renderer: Option<SurfaceRenderer>,
     generation: u64,
     tiles: crate::render_gpu::composite::TileSet,
     /// The window's frame, kept between presents: each present draws only the plan's damage
@@ -217,7 +222,7 @@ fn build(
     height: u32,
     transparent: bool,
     vsync: bool,
-) -> Result<(Swap, wgpu::SurfaceConfiguration, vello_gpu::Renderer, vello_gpu::Resources), GpuError> {
+) -> Result<(Swap, wgpu::SurfaceConfiguration, Option<SurfaceRenderer>), GpuError> {
     if let Some(bound) = ctx.bound_canvas
         && crate::render_gpu::context::canvas_id(&**handles) != Some(bound)
     {
@@ -282,8 +287,16 @@ fn build(
         width: u16::try_from(config.width).map_err(|_| GpuError::BadSize)?,
         height: u16::try_from(config.height).map_err(|_| GpuError::BadSize)?,
     };
-    let (vello, resources) = vello_gpu::Renderer::new(&ctx.device, &ctx.queue, &target);
-    Ok((swap, config, vello, resources))
+    let renderer =
+        if cfg!(all(target_arch = "wasm32", target_os = "unknown")) && format == crate::render_gpu::FORMAT {
+            // WebGL links each program synchronously. Draw and present in sequence with
+            // the existing pipeline when both targets use its format.
+            None
+        } else {
+            let (vello, resources) = vello_gpu::Renderer::new(&ctx.device, &ctx.queue, &target);
+            Some(SurfaceRenderer { vello, resources })
+        };
+    Ok((swap, config, renderer))
 }
 
 /// On Vulkan, a window opaque to the system gets a swapchain of RemedyUI's own on wgpu's
@@ -433,15 +446,14 @@ impl GpuCompositor {
         transparent: bool,
         vsync: bool,
     ) -> Result<GpuSurface, GpuError> {
-        let (surface, config, vello, resources) =
+        let (surface, config, renderer) =
             build(self.renderer().context(), &handles, width, height, transparent, vsync)?;
         let copies = config.usage.contains(wgpu::TextureUsages::COPY_DST);
         Ok(GpuSurface {
             handles,
             surface: Some(surface),
             config,
-            vello,
-            resources,
+            renderer,
             generation: self.generation(),
             tiles: Default::default(),
             frame: None,
@@ -490,6 +502,7 @@ impl GpuCompositor {
     ) -> Result<Presented, GpuError> {
         // Watched: a present that hangs lets the device go (see `health`), and the next frame
         // finds it lost and recovers down the ladder.
+        self.last_raster_time = None;
         let _surface = remedy_ui_core::phase!("gpu_surface_frame").entered();
         let watchdog = self.watchdog().clone();
         let done = watchdog.watch(|| self.present_to_surface_unwatched(plan, surface, background));
@@ -508,7 +521,7 @@ impl GpuCompositor {
             surface.surface = None;
             let transparent = surface.config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
             let vsync = surface.config.present_mode != wgpu::PresentMode::AutoNoVsync;
-            let (s, c, v, r) = match build(
+            let (s, c, renderer) = match build(
                 self.renderer().context(),
                 &surface.handles,
                 surface.config.width,
@@ -524,7 +537,7 @@ impl GpuCompositor {
                 }
                 Err(e) => return Err(e),
             };
-            (surface.surface, surface.config, surface.vello, surface.resources) = (Some(s), c, v, r);
+            (surface.surface, surface.config, surface.renderer) = (Some(s), c, renderer);
             surface.copies = surface.config.usage.contains(wgpu::TextureUsages::COPY_DST);
             // Tiles and the kept frame are device textures: a lost swapchain on a living
             // device keeps them (the runner re-rasters only after a device change, so tiles
@@ -546,7 +559,7 @@ impl GpuCompositor {
             surface.config.format,
             size,
             background,
-            Some((&mut surface.vello, &mut surface.resources)),
+            surface.renderer.as_mut().map(|r| (&mut r.vello, &mut r.resources)),
         )?;
         surface.pending.extend(drawn);
         // Frames drawn while nothing is shown (an occluded window) pile up: past a few, one
@@ -575,7 +588,9 @@ impl GpuCompositor {
         let Some(Swap::Wgpu(swapchain)) = surface.surface.as_ref() else { return Ok(Presented::Retry) };
         // Waiting for the swapchain to hand out an image is part of presenting.
         let acquire = remedy_ui_core::phase!("present").entered();
-        let frame = match remedy_ui_core::phase!("wgpu_surface_acquire").in_scope(|| swapchain.get_current_texture()) {
+        let frame = match remedy_ui_core::phase!("wgpu_surface_acquire")
+            .in_scope(|| swapchain.get_current_texture())
+        {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
                 return Ok(Presented::Occluded);
@@ -596,12 +611,12 @@ impl GpuCompositor {
         let _present = remedy_ui_core::phase!("present").entered();
         let Some(kept) = surface.frame.as_ref() else { return Ok(Presented::Retry) };
         let (w, h) = (frame.texture.width().min(kept.width()), frame.texture.height().min(kept.height()));
-        let ctx = self.renderer().context();
         let copies = surface.copies && frame.texture.format() == kept.format();
         // wgpu's images hold nothing known: the whole frame goes in (only this window's own
         // swapchains, on D3D12 and Vulkan, keep what they showed).
         let changed: Option<Vec<(u16, u16, u16, u16)>> = None;
         if copies {
+            let ctx = self.renderer().context();
             if let Some(copies) = copy_in(ctx, kept, &frame.texture, None, (w, h)) {
                 ctx.queue.submit([copies]);
             }
@@ -620,16 +635,14 @@ impl GpuCompositor {
             });
             scene.fill_rect(&vello_gpu::kurbo::Rect::new(0.0, 0.0, f64::from(sw), f64::from(sh)));
             let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-            submit_scene(
-                ctx,
-                &mut surface.vello,
-                &mut surface.resources,
-                &scene,
-                Color::TRANSPARENT,
-                &view,
-                &bindings,
-            )?;
+            let renderer = &mut self.renderer;
+            let (vello, resources) = match surface.renderer.as_mut() {
+                Some(r) => (&mut r.vello, &mut r.resources),
+                None => (&mut renderer.vello, &mut renderer.resources),
+            };
+            submit_scene(&renderer.ctx, vello, resources, &scene, Color::TRANSPARENT, &view, &bindings)?;
         }
+        let ctx = self.renderer().context();
         if let Some(checks) = surface.checks.as_mut()
             && frame.texture.usage().contains(wgpu::TextureUsages::COPY_SRC)
         {
