@@ -69,6 +69,7 @@ for f in classes.dex k.p12 libandroid_hls_check.so; do "$adb" push "$(host "$wor
 decoder_env=
 if [ -n "$portable" ]; then
     "$adb" push "$(host "$portable")" "$device/libremedy_avcodec.so" >/dev/null
+    "$adb" push "$(host "$crate/tests/fixtures/hls/mp3")" "$device/fixtures/" >/dev/null
     decoder_env="REMEDY_TEST_PORTABLE_LIBAV=$device/libremedy_avcodec.so"
 fi
 set +e

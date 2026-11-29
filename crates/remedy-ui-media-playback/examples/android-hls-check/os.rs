@@ -6,14 +6,17 @@ use std::time::Duration;
 use remedy_ui_media_playback::{MediaSource, Sample, platform_host};
 
 #[cfg(feature = "portable-libav")]
-fn check_portable(url: &str, library: &std::path::Path) -> Result<(), String> {
-    use remedy_ui_media_playback::{PixelFormat, PlaybackState, Player, PlayerOptions, portable_native_host};
+fn check_portable_decode(
+    host: &dyn remedy_ui_media_playback::MediaHost,
+    source: &MediaSource,
+    sample_rate: u32,
+    expected: (usize, usize),
+) -> Result<remedy_ui_media_playback::AudioFormat, String> {
+    use remedy_ui_media_playback::PixelFormat;
 
-    // This diagnostic loads the tested, matching shim supplied to the script.
-    let host = unsafe { portable_native_host(library) }.map_err(|error| error.to_string())?;
-    let mut decoder = host.open(&MediaSource::url(url)).map_err(|error| error.to_string())?;
+    let mut decoder = host.open(source).map_err(|error| error.to_string())?;
     let format = decoder.info().audio.ok_or("portable decoder did not report audio")?;
-    if (format.sample_rate, format.channels) != (48_000, 2) {
+    if (format.sample_rate, format.channels) != (sample_rate, 2) {
         return Err(format!("unexpected portable audio format: {format:?}"));
     }
     let (mut pictures, mut audio) = (0, 0);
@@ -37,8 +40,8 @@ fn check_portable(url: &str, library: &std::path::Path) -> Result<(), String> {
             _ => {}
         }
     }
-    if (pictures, audio) != (75, 142) {
-        return Err(format!("expected 75 pictures and 142 audio blocks, got {pictures}/{audio}"));
+    if (pictures, audio) != expected {
+        return Err(format!("expected {expected:?} pictures and audio blocks, got ({pictures}, {audio})"));
     }
     decoder.seek(Duration::ZERO).map_err(|error| error.to_string())?;
     if !decoder
@@ -48,7 +51,21 @@ fn check_portable(url: &str, library: &std::path::Path) -> Result<(), String> {
     {
         return Err("the portable decoder did not restart after seeking".into());
     }
-    drop(decoder);
+    Ok(format)
+}
+
+#[cfg(feature = "portable-libav")]
+fn check_portable(port: i32, library: &std::path::Path) -> Result<(), String> {
+    use remedy_ui_media_playback::{PlaybackState, Player, PlayerOptions, portable_native_host};
+
+    // This diagnostic loads the tested, matching shim supplied to the script.
+    let host = unsafe { portable_native_host(library) }.map_err(|error| error.to_string())?;
+    let source = |fixture| MediaSource::url(format!("https://127.0.0.1:{port}/plain/{fixture}/index.m3u8"));
+    let aac = source("aac");
+    let format = check_portable_decode(host.as_ref(), &aac, 48_000, (75, 142))
+        .map_err(|error| format!("AAC: {error}"))?;
+    check_portable_decode(host.as_ref(), &source("mp3"), 44_100, (50, 78))
+        .map_err(|error| format!("MP3: {error}"))?;
 
     let theme = remedy_ui_widgets::themes::ThemeChoice::default().resolve(None, false);
     let ui = remedy_ui_engine::view::Ui::new(
@@ -56,7 +73,7 @@ fn check_portable(url: &str, library: &std::path::Path) -> Result<(), String> {
         remedy_ui_widgets::themes::sheet(&theme),
         remedy_ui_text::FontCollection::new(),
     );
-    let player = Player::open(&ui, host, MediaSource::url(url), PlayerOptions::default());
+    let player = Player::open(&ui, host, aac, PlayerOptions::default());
     player.set_volume(0.0);
     let wait_for = |state| {
         let start = std::time::Instant::now();
@@ -112,11 +129,10 @@ fn play(url: &str) -> Result<(usize, Duration), String> {
 pub extern "C" fn Java_HlsCheck_run(_env: *mut c_void, _class: *mut c_void, port: i32) -> i32 {
     #[cfg(feature = "portable-libav")]
     if let Some(library) = std::env::var_os("REMEDY_TEST_PORTABLE_LIBAV") {
-        let url = format!("https://127.0.0.1:{port}/plain/aac/index.m3u8");
-        return match check_portable(&url, std::path::Path::new(&library)) {
+        return match check_portable(port, std::path::Path::new(&library)) {
             Ok(()) => {
                 eprintln!(
-                    "hls-https-check: portable: 75 I420 pictures, 142 PCM blocks, player replay after seek ok"
+                    "hls-https-check: portable: H.264 with AAC (75/142) and MP3 (50/78), player replay after seek ok"
                 );
                 0
             }
