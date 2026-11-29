@@ -427,7 +427,7 @@ struct Watch {
     epoch: remedy_ui_core::time::Instant,
 }
 
-/// How many times the hang limit a device's first present may take ([`Watch::presented`]).
+/// The multiplier applied to the hang limit for a device's first present.
 pub const FIRST_PRESENT_FACTOR: u64 = 10;
 
 impl std::fmt::Debug for PresentWatchdog {
