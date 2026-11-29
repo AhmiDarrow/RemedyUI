@@ -2,9 +2,13 @@
 //! them, and a lost device is rebuilt from the retained layer tree.
 
 use std::collections::HashMap;
+#[cfg(windows)]
+use std::sync::{Mutex, PoisonError};
 
 use crate::compositor::{CompositeOp, Compositor, FramePlan, LayerId, TileKey, TileRequest};
 use crate::paint::Affine;
+#[cfg(windows)]
+use crate::render_cpu::CpuRenderer;
 use crate::render_cpu::{CompositeTarget, Frame, record_ops};
 use remedy_ui_core::{Color, Rect, Vec2};
 use vello_gpu::kurbo;
@@ -78,10 +82,10 @@ fn pack_layer<'a>(tiles: &[&'a TileRequest]) -> Option<(Vec<AtlasTile<'a>>, Affi
 }
 
 #[cfg(windows)]
-fn dx12_cpu_tiles(renderer: &GpuRenderer) -> Option<(crate::render_cpu::CpuRenderer, vello_cpu::Pixmap)> {
+fn dx12_cpu_tiles(renderer: &GpuRenderer) -> Option<(Mutex<CpuRenderer>, vello_cpu::Pixmap)> {
     (renderer.context().adapter.get_info().backend == wgpu::Backend::Dx12
         && std::env::var("REMEDY_DX12_TILE_RASTER").as_deref() != Ok("gpu"))
-    .then(|| (crate::render_cpu::CpuRenderer::new(), vello_cpu::Pixmap::new(0, 0)))
+    .then(|| (Mutex::new(CpuRenderer::new()), vello_cpu::Pixmap::new(0, 0)))
 }
 
 /// Runs [`FramePlan`]s on the GPU. Keep one per window.
@@ -93,8 +97,9 @@ pub struct GpuCompositor {
     generation: u64,
     /// The atlas small tiles are rastered in, kept between frames.
     atlas: Option<wgpu::Texture>,
+    /// Keeps the compositor `Sync`. Exclusive access uses `Mutex::get_mut` without locking.
     #[cfg(windows)]
-    cpu_tiles: Option<(crate::render_cpu::CpuRenderer, vello_cpu::Pixmap)>,
+    cpu_tiles: Option<(Mutex<CpuRenderer>, vello_cpu::Pixmap)>,
     /// The frame [`present_to_frame`](Self::present_to_frame) keeps: only damage is drawn
     /// into it again.
     retained: Option<wgpu::Texture>,
@@ -105,6 +110,13 @@ pub struct GpuCompositor {
     gauges: (remedy_ui_core::trace::gauges::Gauge, remedy_ui_core::trace::gauges::Gauge),
     /// Watches presents: one that hangs lets this device go ([`crate::render_gpu::health`]).
     watchdog: crate::render_gpu::health::PresentWatchdog,
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn gpu_compositor_is_sync() {
+    fn require_sync<T: Sync>() {}
+    require_sync::<GpuCompositor>();
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -369,7 +381,7 @@ impl GpuCompositor {
         self.atlas = None;
         #[cfg(windows)]
         if let Some((cpu, pixels)) = &mut self.cpu_tiles {
-            cpu.clear_caches();
+            cpu.get_mut().unwrap_or_else(PoisonError::into_inner).clear_caches();
             *pixels = vello_cpu::Pixmap::new(0, 0);
         }
         self.renderer.context().trim_memory();
@@ -644,6 +656,7 @@ impl GpuCompositor {
                         .any(|item| matches!(item, crate::paint::Item::Image { .. })))
             {
                 let _upload = remedy_ui_core::phase!("dx12_cpu_tile_upload").entered();
+                let cpu = cpu.get_mut().unwrap_or_else(PoisonError::into_inner);
                 cpu.render_pixmap_into(
                     &req.content,
                     req.width,
