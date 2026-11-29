@@ -64,7 +64,7 @@ pub(crate) struct Win {
     pub(crate) aria: aria::Mirror,
     /// Device pixels and device pixels per CSS pixel.
     pub(crate) size: Cell<(u32, u32, f32)>,
-    frame_requested: Cell<bool>,
+    pending_frame: Cell<Option<i32>>,
     raf_cb: Closure<dyn FnMut(f64)>,
     observer: Option<web_sys::ResizeObserver>,
     _observer_cb: Closure<dyn FnMut(js_sys::Array)>,
@@ -237,7 +237,7 @@ impl Win {
             let m = me.clone();
             let raf_cb = Closure::<dyn FnMut(f64)>::new(move |ts: f64| {
                 if let Some(w) = m.upgrade() {
-                    w.frame_requested.set(false);
+                    w.pending_frame.set(None);
                     let at = std::time::Duration::from_secs_f64(ts.max(0.0) / 1000.0);
                     post(HostEvent::Frame { window: w.id, at });
                 }
@@ -270,7 +270,7 @@ impl Win {
                 text,
                 aria,
                 size: Cell::new((0, 0, 1.0)),
-                frame_requested: Cell::new(false),
+                pending_frame: Cell::new(None),
                 raf_cb,
                 observer,
                 _observer_cb: observer_cb,
@@ -437,14 +437,12 @@ impl Win {
     }
 
     pub(crate) fn request_frame(&self) {
-        if self.frame_requested.replace(true) {
+        if self.pending_frame.get().is_some() {
             return;
         }
-        if let Some(w) = web_sys::window()
-            && w.request_animation_frame(self.raf_cb.as_ref().unchecked_ref()).is_err()
-        {
-            self.frame_requested.set(false);
-        }
+        let handle = web_sys::window()
+            .and_then(|w| w.request_animation_frame(self.raf_cb.as_ref().unchecked_ref()).ok());
+        self.pending_frame.set(handle);
     }
 
     /// Shows the canvas of the renderer drawing now.
@@ -843,10 +841,15 @@ impl Win {
         self.listeners.borrow_mut().clear();
         self.drag.borrow_mut().take();
         self.resolution.borrow_mut().take();
-        if let Some(h) = self.pinch.take()
-            && let Some(w) = web_sys::window()
-        {
-            w.clear_timeout_with_handle(h);
+        let frame = self.pending_frame.take();
+        let pinch = self.pinch.take();
+        if let Some(w) = web_sys::window() {
+            if let Some(handle) = frame {
+                let _ = w.cancel_animation_frame(handle);
+            }
+            if let Some(handle) = pinch {
+                w.clear_timeout_with_handle(handle);
+            }
         }
         self.text.end();
         self.frame.remove();
