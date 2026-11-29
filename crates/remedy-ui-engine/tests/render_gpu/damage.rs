@@ -83,6 +83,20 @@ fn frames_at(glass: bool, scale: f32, mut f: impl FnMut(usize, &FramePlan)) {
 }
 
 #[test]
+fn a_retained_frame_with_no_damage_keeps_its_pixels() {
+    let mut compositor = Compositor::new(W, H, 1.0, ScrollPhysics::CLAMPED);
+    compositor.commit(scene(30.0, true));
+    let mut renderer = gpu();
+    let first = renderer.present_to_frame(&compositor.frame(Duration::ZERO), W, H, Color::BLACK);
+    let idle = compositor.frame(Duration::from_millis(16));
+    assert!(idle.damage.is_empty());
+    let second = renderer.present_to_frame(&idle, W, H, Color::BLACK);
+    let (Ok(first), Ok(second)) = (first, second) else { unreachable!("both draw") };
+    assert_eq!(renderer.last_composited(), 0);
+    assert_eq!(worst(&first, &second), 0);
+}
+
+#[test]
 fn gpu_damage_frames_equal_full_redraws() {
     for glass in [false, true] {
         let mut partial = gpu();
