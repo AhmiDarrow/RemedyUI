@@ -1,6 +1,12 @@
 
 # cargo-vet audits file
 
+[[audits.crossbeam-deque]]
+who = "OpenAI Codex (RemedyUI review)"
+criteria = "safe-to-deploy"
+delta = "0.8.5 -> 0.8.8"
+notes = "Reviewed the published library, manifest and build script diff. Queue counters use 64-bit atomics where available, and ring offsets remain masked by buffer capacity. Injector block offsets are reduced modulo the block size before indexing. Injector blocks are zero-allocated with the exact Box layout, including atomic zero state and uninitialized task storage. Worker publication uses a release fence before the relaxed index store, or a release store under ThreadSanitizer. The build script only selects the sanitizer configuration. Runtime dependencies are unchanged."
+
 [[audits.crossbeam-epoch]]
 who = "OpenAI Codex (RemedyUI review)"
 criteria = "safe-to-deploy"
