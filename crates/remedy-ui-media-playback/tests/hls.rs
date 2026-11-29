@@ -16,15 +16,15 @@ use std::time::Duration;
 use remedy_ui_media_playback::*;
 
 #[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
+#[path = "hls/ffi.rs"]
+#[allow(unsafe_code)]
+mod ffi;
+
+#[cfg(all(feature = "portable-libav", any(windows, all(unix, not(target_os = "ios")))))]
 #[test]
 #[ignore = "requires a native build of the decoder shim and platform HTTP and audio backends"]
-#[allow(unsafe_code)]
 fn portable_host_decodes_hls_and_restarts_after_seek() {
-    let library = std::env::var_os("REMEDY_TEST_PORTABLE_LIBAV")
-        .unwrap_or_else(|| unreachable!("point REMEDY_TEST_PORTABLE_LIBAV at the trusted decoder shim"));
-    // SAFETY: this opt-in test uses a shim built expressly for the test from the matching source.
-    let host = unsafe { portable_native_host(std::path::Path::new(&library)) }
-        .unwrap_or_else(|error| unreachable!("load the portable HLS host: {error}"));
+    let host = ffi::portable_test_host();
     let (url, _) = serve_dir("aac", None);
     let mut decoder = host
         .open(&MediaSource::url(&url))
