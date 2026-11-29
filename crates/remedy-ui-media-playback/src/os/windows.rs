@@ -168,9 +168,11 @@ struct WindowsHost {
 }
 
 pub(super) fn host(hls_codec: super::NativeHlsCodec) -> Result<Arc<dyn MediaHost>, MediaError> {
-    // Starting it once proves Media Foundation is there (it is absent on "N" editions
-    // without the Media Feature Pack).
-    drop(Mf::start()?);
+    // Detect a missing Media Feature Pack at construction for the default host. Portable
+    // HLS uses WinHTTP and WASAPI and can open without initializing Media Foundation.
+    if matches!(hls_codec, super::NativeHlsCodec::Platform) {
+        drop(Mf::start()?);
+    }
     Ok(Arc::new(WindowsHost { hls_codec, spare: crate::hls::Spare::default() }))
 }
 
