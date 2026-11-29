@@ -10,6 +10,12 @@ notes = "Reviewed the published library, manifest and build script diff. Queue c
 [[audits.crossbeam-epoch]]
 who = "OpenAI Codex (RemedyUI review)"
 criteria = "safe-to-deploy"
+delta = "0.9.18 -> 0.9.20"
+notes = "Reviewed the published library, manifest and build script diff. Pointer formatting uses the untagged address directly and does not create a reference. Fetch-update returns the previous value, and the deferred-destruction type bound now matches the existing ownership conversion. Epoch arithmetic retains the pin bit and wrapping distance while widening the counter on targets with 64-bit atomics. ThreadSanitizer uses acquire loads for the collected participant epochs, while ordinary builds keep the acquire fence. No runtime dependency changes."
+
+[[audits.crossbeam-epoch]]
+who = "OpenAI Codex (RemedyUI review)"
+criteria = "safe-to-deploy"
 delta = "0.9.20 -> 0.9.21"
 notes = "Reviewed the published source, manifest and build script diff. The null constructors preserve their zero representation and the existing Loom cfg behavior. Epoch advance retains its sequentially consistent fence and uses an acquire load when ThreadSanitizer is active. The build script adds detection of the explicit Linux ThreadSanitizer target and otherwise preserves the existing configuration. No new dependencies."
 
