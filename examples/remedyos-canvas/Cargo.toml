@@ -1,0 +1,22 @@
+[package]
+name = "remedyos-canvas"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "main.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+dlmalloc = { version = "=0.2.14", default-features = false }
+spin = { version = "=0.9.9", default-features = false, features = ["mutex", "spin_mutex"] }
+remedy-ui-engine = { path = "../../crates/remedy-ui-engine", default-features = false, features = ["raster"] }
+remedy-ui-platform = { path = "../../crates/remedy-ui-platform", default-features = false }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+overflow-checks = true
