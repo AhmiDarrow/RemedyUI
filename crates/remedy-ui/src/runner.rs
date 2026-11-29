@@ -3564,6 +3564,7 @@ impl Runner {
             comp.invalidate_tiles();
         }
         let plan = comp.frame(at);
+        let reused_tiles = comp.last_reused_tiles();
         if !on_gpu {
             let picture = (!snaps.is_empty()).then(|| {
                 let background = if w.spec.options.transparent {
@@ -3669,6 +3670,7 @@ impl Runner {
                         drop(present);
                         // What rastering cost here sizes the next zoom's per-frame budget.
                         let (px, took) = cpu.last_raster();
+                        w.ui.record_rendering_stats(plan.raster.len(), reused_tiles, plan.pending, took);
                         if let Some(c) = w.comp.as_mut() {
                             c.record_raster(px, took);
                         }
@@ -3725,7 +3727,13 @@ impl Runner {
                             return;
                         }
                         let started = remedy_ui_core::time::Instant::now();
-                        match gpu.present_to_surface(&plan, surface, background) {
+                        let result = gpu.present_to_surface(&plan, surface, background);
+                        if result.is_ok()
+                            && let Some(took) = gpu.last_raster_time()
+                        {
+                            w.ui.record_rendering_stats(plan.raster.len(), reused_tiles, plan.pending, took);
+                        }
+                        match result {
                             Ok(remedy_ui_engine::render_gpu::Presented::Retry) => again = true,
                             Ok(_) => {
                                 // The GPU's whole present time (recording, submitting, waiting

@@ -73,10 +73,12 @@ fn first_frame_is_fully_damaged_and_an_idle_frame_has_none() {
     let p = c.frame(ms(0));
     assert_eq!(p.damage.rects(), &[Rect::new(0.0, 0.0, 400.0, 300.0)]);
     assert!(!p.raster.is_empty());
+    assert_eq!(c.last_reused_tiles(), 0);
     assert!(!p.animating);
     let p = c.frame(ms(16));
     assert!(p.damage.is_empty(), "nothing changed");
     assert!(p.raster.is_empty(), "nothing re-rasters");
+    assert_eq!(c.last_reused_tiles(), tiles(&p).len());
 }
 
 #[test]
