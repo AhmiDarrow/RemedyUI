@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::compositor::{Compositor, FramePlan, LayerId, TileKey};
+use crate::compositor::{CompositeOp, Compositor, FramePlan, LayerId, TileKey};
 use crate::paint::Affine;
 use crate::render_cpu::{CompositeTarget, Frame, record_ops};
 use remedy_ui_core::{Color, Rect};
@@ -89,15 +89,26 @@ fn damage_rects(plan: &FramePlan, w: u16, h: u16, kept: bool) -> Vec<(u16, u16, 
         .collect()
 }
 
+/// A GPU scene cannot erase what was already in the render target. With holes, clear the
+/// target to transparent and draw the window background inside the scene instead.
+fn clear_color(plan: &FramePlan, background: Color) -> Color {
+    if background.a > 0.0 && plan.ops.iter().any(|op| matches!(op, CompositeOp::Clear { .. })) {
+        Color::TRANSPARENT
+    } else {
+        background
+    }
+}
+
 /// Records the composite of the part of the frame inside `area` (device pixels) as a scene of
-/// `w` × `h` whose origin is `area`'s corner. `background` is drawn under a backdrop that
-/// reaches the frame's start (the target is cleared to it first).
+/// `w` × `h` whose origin is `area`'s corner. A backdrop that reaches the frame's start
+/// uses the original window background regardless of how the target was initialized.
 fn compose(
     tiles: &TileSet,
     plan: &FramePlan,
     area: Rect,
     (w, h): (u16, u16),
     background: Color,
+    clear: Color,
     pictures: Pictures<'_>,
 ) -> (Scene, vello_gpu::TextureBindings) {
     let mut rec = Recorder {
@@ -107,6 +118,9 @@ fn compose(
         pictures,
         next_picture: u64::MAX - 1,
     };
+    if clear != background {
+        rec.fill_color(&kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), background);
+    }
     let shift = kurbo::Affine::translate((-f64::from(area.min.x), -f64::from(area.min.y)));
     record_ops(&mut rec, &plan.ops, 0, area, false, shift, background);
     (rec.scene, rec.bindings)
@@ -382,9 +396,10 @@ impl GpuCompositor {
     ) -> Result<(), GpuError> {
         let mut tiles = std::mem::take(&mut self.tiles);
         let watchdog = self.watchdog.clone();
+        let clear = clear_color(plan, background);
         let done = watchdog.watch(|| {
-            let prepared = self.prepare(&mut tiles, plan, target.width(), target.height(), background);
-            prepared.and_then(|(scene, bindings)| self.renderer.submit(&scene, background, target, &bindings))
+            let prepared = self.prepare(&mut tiles, plan, target.width(), target.height(), background, clear);
+            prepared.and_then(|(scene, bindings)| self.renderer.submit(&scene, clear, target, &bindings))
         });
         self.tiles = tiles;
         self.after_present();
@@ -454,6 +469,7 @@ impl GpuCompositor {
         }
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let ctx = self.renderer.context().clone();
+        let clear = clear_color(plan, background);
         let (vello, resources) = match with {
             Some((v, r)) => (v, r),
             None => (&mut self.renderer.vello, &mut self.renderer.resources),
@@ -462,19 +478,18 @@ impl GpuCompositor {
             let (rw, rh) = (x1 - x0, y1 - y0);
             self.composited += u64::from(rw) * u64::from(rh);
             let area = Rect::new(f32::from(x0), f32::from(y0), f32::from(x1), f32::from(y1));
-            let clear = [vello_gpu::RectU16 { x0, y0, x1, y1 }];
-            let color =
-                vello_gpu::color::AlphaColor::new([background.r, background.g, background.b, background.a]);
+            let rect = [vello_gpu::RectU16 { x0, y0, x1, y1 }];
+            let color = vello_gpu::color::AlphaColor::new([clear.r, clear.g, clear.b, clear.a]);
             let mut options = vello_gpu::RenderOptions::default();
             options.target_init = if (rw, rh) == (w, h) {
                 vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::Viewport { color })
             } else {
-                vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::Rects { color, rects: &clear })
+                vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::Rects { color, rects: &rect })
             };
             // A scene of the rectangle's own size, placed at its corner: the GPU draws only it.
             options.offset = (i32::from(x0), i32::from(y0));
             let pictures = Pictures { ctx: &ctx, vello, resources, matrix: &self.renderer.matrix, format };
-            let (scene, bindings) = compose(tiles, plan, area, (rw, rh), background, pictures);
+            let (scene, bindings) = compose(tiles, plan, area, (rw, rh), background, clear, pictures);
             crate::render_gpu::renderer::submit_scene_with(
                 &ctx,
                 vello,
@@ -515,6 +530,7 @@ impl GpuCompositor {
         width: u32,
         height: u32,
         background: Color,
+        clear: Color,
     ) -> Result<(Scene, vello_gpu::TextureBindings), GpuError> {
         if self.is_lost() {
             return Err(GpuError::Lost);
@@ -524,7 +540,6 @@ impl GpuCompositor {
         }
         self.raster(tiles, plan)?;
         let (w, h) = size16(width, height)?;
-        // The background is the target's clear color; a backdrop at the frame's start draws it.
         let r = &mut self.renderer;
         let pictures = Pictures {
             ctx: &r.ctx,
@@ -534,7 +549,7 @@ impl GpuCompositor {
             format: crate::render_gpu::FORMAT,
         };
         let area = Rect::new(0.0, 0.0, f32::from(w), f32::from(h));
-        let out = compose(tiles, plan, area, (w, h), background, pictures);
+        let out = compose(tiles, plan, area, (w, h), background, clear, pictures);
         self.measure(tiles);
         Ok(out)
     }
