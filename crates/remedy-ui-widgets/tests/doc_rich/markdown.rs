@@ -113,6 +113,17 @@ fn tight_plain_list_items_keep_the_text_and_skip_the_body_wrapper() {
 }
 
 #[test]
+fn tight_plain_list_does_not_add_gaps_between_line_boxes() {
+    let gap = |source: &str| {
+        let (_ui, doc, _) = shown(source);
+        let items = with_role(&doc, Role::ListItem);
+        items[1].bounds().unwrap().min.y - items[0].bounds().unwrap().max.y
+    };
+    assert!(gap("1. First\n2. Second\n").abs() < 0.01);
+    assert!(gap("1. First\n2. **Second**\n") > 0.0);
+}
+
+#[test]
 fn quotes_nested_without_end_keep_their_words_in_a_tree_of_bounded_depth() {
     let (_ui, doc, _) = shown(&format!("{} deep words", ">".repeat(400)));
     let quotes = find(&doc, "md_quote").len();
