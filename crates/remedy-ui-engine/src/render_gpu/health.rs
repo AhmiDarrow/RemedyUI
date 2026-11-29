@@ -479,6 +479,7 @@ impl Watch {
     }
 
     /// One look from the watchdog's thread.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     fn look(&self) {
         self.check();
         self.looked.store(self.now(), Ordering::Release);
