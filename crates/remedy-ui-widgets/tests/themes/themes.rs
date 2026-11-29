@@ -102,3 +102,16 @@ fn widgets_read_well_in_every_theme_and_in_high_contrast() {
         assert!(resolve(t, "label", "code", States::NONE).mono, "{}: codes are monospace", t.name);
     }
 }
+
+#[test]
+fn remedyos_wire_uses_desktop_overrides_and_keeps_missing_tokens() {
+    use remedy_ui_widgets::themes::from_remedyos_wire;
+    let base = Theme::dark_forest();
+    let frame = "REMEDY|theme|name=night|text=e2e8f5|desk_text=abcDef|teal=6ee7b7|teal=123456|bg=bad\r\nREMEDY|theme|bg=ffffff";
+    let t = from_remedyos_wire(frame, &base).expect("theme frame");
+    assert_eq!(t.name, "night");
+    assert_eq!(t.colors.text, Color::rgb8(0xab, 0xcd, 0xef));
+    assert_eq!(t.colors.accent, Color::rgb8(0x6e, 0xe7, 0xb7));
+    assert_eq!(t.colors.bg, base.colors.bg);
+    assert!(from_remedyos_wire("REMEDY|surface|text=000000", &base).is_none());
+}
