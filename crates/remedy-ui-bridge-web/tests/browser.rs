@@ -323,6 +323,42 @@ fn renderer(seen: &Seen) -> Option<RendererKind> {
 }
 
 #[wasm_bindgen_test]
+async fn the_first_pointer_press_brings_keyboard_focus_into_the_app() {
+    let outside: web_sys::HtmlElement =
+        document().create_element("button").must("a host button").dyn_into().must("an HTML element");
+    document().body().must("the page body").append_child(&outside).must("the host button is in the page");
+    outside.focus().must("the host button can take focus");
+
+    let seen = Rc::new(Seen::default());
+    start(AppConfig::new("First pointer press").cpu_only(), seen.clone());
+    let selector = "[role=combobox][aria-label='Fruit']";
+    assert!(until(120, || query(selector).is_some()).await, "the select is mirrored");
+    assert_eq!(document().active_element().as_ref(), Some(outside.as_ref()), "mounting keeps page focus");
+    let canvas: web_sys::EventTarget = document()
+        .query_selector("[data-remedy-window] canvas")
+        .must("query the window's canvas")
+        .must("the window's canvas")
+        .into();
+    let (x, y) = center(&query(selector).must("the select"));
+    pointer(&canvas, "pointerdown", x, y, 1);
+    pointer(&canvas, "pointerup", x, y, 0);
+    assert!(
+        until(30, || document().active_element().and_then(|e| e.get_attribute("role")).as_deref()
+            == Some("option"))
+        .await,
+        "the first click moved the browser's focus onto the opened list"
+    );
+    let option: web_sys::EventTarget = document().active_element().must("the focused option").into();
+    key(&option, "keydown", "Escape", "Escape", false);
+    key(&option, "keyup", "Escape", "Escape", false);
+    assert!(until(30, || query("[role=option]").is_none()).await, "Escape closed the list");
+
+    seen.app.borrow().as_ref().must("the app").quit();
+    outside.remove();
+    assert!(until(30, || !remedy_ui::web::is_running()).await, "quitting ends the app");
+}
+
+#[wasm_bindgen_test]
 async fn an_app_runs_in_the_page() {
     let theme_bg = AppConfig::new("x").theme.colors.bg.to_rgba8();
     let seen = Rc::new(Seen::default());
