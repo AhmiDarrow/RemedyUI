@@ -72,7 +72,12 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif
+typedef struct { uint32_t x, y, w, h; } RuiShellView;
 void *rui_shell_create(void);
+void *rui_shell_create_with_font(const uint8_t *data, size_t len);
+int32_t rui_shell_render_view_v2(void *ctx, const RuiShellBar *bar, const RuiShellItemV2 *items,
+                                const uint8_t *pool, size_t pool_len, RuiShellView view,
+                                uint32_t *pixels, size_t words, size_t stride);
 int32_t rui_shell_render(void *ctx, const RuiShellBar *bar, const RuiShellItem *items,
                          uint32_t *pixels, size_t words, size_t stride);
 int32_t rui_shell_render_v2(void *ctx, const RuiShellBar *bar, const RuiShellItemV2 *items,
