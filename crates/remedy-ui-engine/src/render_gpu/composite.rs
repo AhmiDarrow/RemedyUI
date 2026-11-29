@@ -52,6 +52,7 @@ pub struct GpuCompositor {
     retained: Option<wgpu::Texture>,
     /// Pixels the latest damage-aware present composited.
     composited: u64,
+    pub(super) last_raster_time: Option<std::time::Duration>,
     /// Bytes of tiles and of uploaded images held, for tools.
     gauges: (remedy_ui_core::trace::gauges::Gauge, remedy_ui_core::trace::gauges::Gauge),
     /// Watches presents: one that hangs lets this device go ([`crate::render_gpu::health`]).
@@ -253,11 +254,18 @@ impl GpuCompositor {
             cpu_tiles,
             retained: None,
             composited: 0,
+            last_raster_time: None,
             gauges: (
                 remedy_ui_core::trace::gauges::Gauge::new("gpu tiles"),
                 remedy_ui_core::trace::gauges::Gauge::new("gpu images"),
             ),
         }
+    }
+
+    /// Host-side tile raster time from the latest surface draw, including submission.
+    /// Returns `None` if the draw did not reach the tile stage.
+    pub fn last_raster_time(&self) -> Option<std::time::Duration> {
+        self.last_raster_time
     }
 
     /// The renderer.
@@ -409,7 +417,10 @@ impl GpuCompositor {
         for key in &plan.released {
             tiles.0.remove(key);
         }
+        self.last_raster_time = None;
+        let started = (!plan.raster.is_empty()).then(remedy_ui_core::time::Instant::now);
         remedy_ui_core::phase!("gpu_tile_raster").in_scope(|| self.raster(tiles, plan))?;
+        self.last_raster_time = Some(started.map_or(std::time::Duration::ZERO, |time| time.elapsed()));
         let _composite = remedy_ui_core::phase!("gpu_composite_submit").entered();
         let reuse = frame
             .as_ref()
