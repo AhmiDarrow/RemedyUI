@@ -13,6 +13,7 @@ categories.workspace = true
 
 [features]
 default = []
+geometry-serde = ["dep:serde", "serde/derive"]
 reactive-persist = ["dep:serde", "dep:serde_json", "dep:wasm-bindgen", "dep:web-sys"]
 
 [dependencies]

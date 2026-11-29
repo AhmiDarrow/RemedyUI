@@ -17,6 +17,7 @@ use crate::compositor::tiles::{Cell, LayerTiles, RasterBudget, TileKey, quantize
 /// One step of drawing a frame from rastered tiles.
 #[derive(Clone, Debug, PartialEq)]
 // Exhaustive on purpose: the compositor's operations, which every compositor backend must apply completely, so a new kind is a major change.
+#[cfg_attr(feature = "web-worker-transport", derive(serde::Serialize, serde::Deserialize))]
 pub enum CompositeOp {
     /// Clips what follows to `rect` with `radii`, both in the space `transform` maps to device
     /// pixels.
