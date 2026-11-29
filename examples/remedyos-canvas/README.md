@@ -28,3 +28,15 @@ remedy lab show vello-shm463 -Grep 'client=remedyui-rust'
 ```
 
 The lab samples two pixels on each half of each frame and sends A and B only after the expected colors appear. A successful run reports `canvas_frames=2` and `canvas_ok=1`. The Rust client identifies both frames and its final `result=ok` record with `client=remedyui-rust|raster=vello`. The saved scanouts can also distinguish rasterized edges: relative to the canvas origin, (1, 1) stays the backdrop `#071b29`, while (7, 6) blends to `#0b2438` on the first frame and `#4f3827` on the second.
+
+## Run the slider
+
+The optional `slider` feature uses the same range, keyboard and pointer behavior, and track, fill and thumb painting as `base::slider` on the desktop. The native example supplies colors, a canvas and input events. Right and Left adjust the value, clicking or dragging sets it directly, and Escape closes the window.
+
+Run the build above with `--features slider` on the Cargo command, then link the resulting static library. Set `$elf` to the rebuilt ELF and `$case` to the absolute path of `examples/remedyos-canvas/slider-case.json` from this checkout. From the RemedyOS checkout:
+
+```powershell
+remedy lab run slider463 raw -- -CanvasElf $elf -CanvasCase $case
+```
+
+The fixture checks six pixels on each of three frames. Right advances the value from 25 to 50, then a pointer click sets it to 75. The samples verify each new thumb position, the exposed track, and the growing fill.
