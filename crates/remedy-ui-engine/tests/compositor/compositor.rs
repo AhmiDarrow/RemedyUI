@@ -519,6 +519,29 @@ fn glass_damage_stays_on_the_grid_after_merging_with_a_neighbour() {
 }
 
 #[test]
+fn damage_expansion_clips_and_merges_in_order() {
+    let mut plan = FramePlan::default();
+    for rect in [
+        Rect::new(-2.0, -2.0, 4.0, 4.0),
+        Rect::new(90.0, 30.0, 105.0, 35.0),
+        Rect::new(38.0, 15.0, 42.0, 19.0),
+        Rect::new(6.0, 0.0, 14.0, 4.0),
+    ] {
+        plan.damage.add(rect);
+    }
+    assert_eq!(plan.damage.rects().len(), 4);
+    assert_eq!(
+        plan.redraw_rects(100, 60, true, 0.0),
+        [
+            Rect::new(37.0, 14.0, 43.0, 20.0),
+            Rect::new(89.0, 29.0, 100.0, 36.0),
+            Rect::new(0.0, 0.0, 15.0, 5.0),
+        ],
+    );
+    assert_eq!(plan.redraw_rects(100, 60, true, 10_000.0), [Rect::new(0.0, 0.0, 100.0, 36.0)]);
+}
+
+#[test]
 fn scattered_damage_redraws_one_rect_around_it() {
     let dots: Vec<Rect> = (0..12)
         .map(|i| {
