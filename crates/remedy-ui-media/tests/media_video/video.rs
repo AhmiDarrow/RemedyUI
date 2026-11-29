@@ -1,11 +1,13 @@
 //! Video surfaces on a real view, drawn by the CPU renderer: frames from another thread, the
 //! newest winning, fitting, closing, and what screen readers get.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use remedy_ui_core::input::ScrollPhysics;
 use remedy_ui_core::{Color, Size};
 use remedy_ui_engine::compositor::Compositor;
+use remedy_ui_engine::paint::{CpuPixels, GpuPicture, GpuTexture, PagePlacement};
 use remedy_ui_engine::render_cpu::{CpuCompositor, Frame};
 use remedy_ui_engine::view::{El, Ui};
 use remedy_ui_media::media_video::*;
@@ -118,6 +120,50 @@ fn the_newest_frame_wins_and_the_rest_count_as_dropped() {
     // A repaint with no new frame shows nothing new.
     s.frame();
     assert_eq!(sink.stats().shown, 1);
+}
+
+#[test]
+fn a_replacement_page_video_is_placed_without_waiting_for_resize() {
+    #[derive(Default)]
+    struct PageVideo(Mutex<Vec<Option<PagePlacement>>>);
+
+    impl GpuPicture for PageVideo {
+        fn texture(&self) -> GpuTexture {
+            unreachable!("the page draws this video directly")
+        }
+
+        fn read_back(&self) -> Option<CpuPixels> {
+            None
+        }
+
+        fn shows_itself(&self) -> bool {
+            true
+        }
+
+        fn place(&self, at: Option<PagePlacement>) {
+            self.0.lock().unwrap().push(at);
+        }
+    }
+
+    let (mut screen, _el, sink) = surface(VideoFit::Contain);
+    let push = |source: &Arc<PageVideo>| {
+        assert!(sink.push(Picture::on_gpu(16, 16, YuvMatrix::Bt709, false, source.clone())));
+    };
+    let first = Arc::new(PageVideo::default());
+    push(&first);
+    screen.frame();
+    let first_placement = first.0.lock().unwrap().last().copied().flatten().unwrap();
+    let placements = first.0.lock().unwrap().len();
+
+    push(&first);
+    screen.frame();
+    assert_eq!(first.0.lock().unwrap().len(), placements);
+
+    let replacement = Arc::new(PageVideo::default());
+    push(&replacement);
+    screen.frame();
+    assert_eq!(first.0.lock().unwrap().last(), Some(&None));
+    assert_eq!(replacement.0.lock().unwrap().last(), Some(&Some(first_placement)));
 }
 
 #[test]
