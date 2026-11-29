@@ -3626,7 +3626,9 @@ impl Runner {
                 }
             } else if animating {
                 host.request_frame(w.host);
-            } else if let Some(wait) = wake_in && w.wake.is_none() {
+            } else if let Some(wait) = wake_in
+                && w.wake.is_none()
+            {
                 let timer = host.set_timer(now + wait);
                 w.wake = Some(timer);
                 self.frame_timers.insert(timer, key);
@@ -3643,14 +3645,16 @@ impl Runner {
                 RendererChoice::Cpu => false,
             };
             #[cfg(feature = "gpu")]
-            if gpu_wanted
-                && {
-                    #[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
-                    { !w.worker.selected }
-                    #[cfg(not(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown")))]
-                    { true }
+            if gpu_wanted && {
+                #[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+                {
+                    !w.worker.selected
                 }
-            {
+                #[cfg(not(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown")))]
+                {
+                    true
+                }
+            } {
                 if let Some(gpu) = gpu_device(
                     &mut self.gpu,
                     &mut self.gpu_waiting,
@@ -3708,7 +3712,9 @@ impl Runner {
             match w.present.as_mut() {
                 Some(Present::Cpu(cpu)) => {
                     let started = remedy_ui_core::time::Instant::now();
-                    if changed && let Ok((frame, damage)) = cpu.present_frame_with_damage(&plan, pw, ph, background) {
+                    if changed
+                        && let Ok((frame, damage)) = cpu.present_frame_with_damage(&plan, pw, ph, background)
+                    {
                         // A tile-cache update can leave the retained frame unchanged. Bridges
                         // may interpret an empty rectangle list as a request to copy every pixel.
                         if !damage.is_empty() {
@@ -3729,10 +3735,22 @@ impl Runner {
                         && matches!(self.config.renderer, RendererChoice::Auto | RendererChoice::CpuFirst)
                         && !w.wants_gpu
                         && {
-                            #[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
-                            { !w.worker.selected }
-                            #[cfg(not(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown")))]
-                            { true }
+                            #[cfg(all(
+                                feature = "webgl-worker",
+                                target_arch = "wasm32",
+                                target_os = "unknown"
+                            ))]
+                            {
+                                !w.worker.selected
+                            }
+                            #[cfg(not(all(
+                                feature = "webgl-worker",
+                                target_arch = "wasm32",
+                                target_os = "unknown"
+                            )))]
+                            {
+                                true
+                            }
                         }
                         && w.cost.record(started.elapsed(), GPU_PROMOTE_FRAME_COST)
                     {
