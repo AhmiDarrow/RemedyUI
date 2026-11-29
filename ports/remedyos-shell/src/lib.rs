@@ -4,6 +4,7 @@ extern crate alloc;
 extern crate remedyos_runtime;
 
 mod paint;
+mod v2;
 
 use alloc::boxed::Box;
 use core::{mem, ptr, slice};
@@ -37,6 +38,24 @@ pub struct RuiShellItem {
 
 const _: () = assert!(mem::size_of::<RuiShellBar>() == 36 && mem::size_of::<RuiShellItem>() == 96);
 
+impl RuiShellBar {
+    fn valid(&self, version: u32) -> bool {
+        self.version == version
+            && (1..=5).contains(&self.kind)
+            && (1..=8192).contains(&self.width)
+            && (1..=1024).contains(&self.height)
+            && self.width * self.height <= 2_097_152
+            && self.count <= 256
+    }
+    fn output_len(&self, version: u32, words: usize, stride: usize) -> Option<usize> {
+        if !self.valid(version) || stride < self.width as usize {
+            return None;
+        }
+        let needed = stride.checked_mul(self.height as usize - 1)?.checked_add(self.width as usize)?;
+        (needed <= words && needed <= isize::MAX as usize / mem::size_of::<u32>()).then_some(needed)
+    }
+}
+
 /// Returns a renderer for one shell service. The caller owns the returned handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn rui_shell_create() -> *mut Renderer {
@@ -67,24 +86,9 @@ pub unsafe extern "C" fn rui_shell_render(
         return 0;
     }
     let bar = unsafe { *bar };
-    if bar.version != 1
-        || !(1..=5).contains(&bar.kind)
-        || !(1..=8192).contains(&bar.width)
-        || !(1..=1024).contains(&bar.height)
-        || bar.width * bar.height > 2_097_152
-        || bar.count > 256
-        || stride < bar.width as usize
-    {
-        return 0;
-    }
-    let Some(needed) =
-        stride.checked_mul(bar.height as usize - 1).and_then(|n| n.checked_add(bar.width as usize))
-    else {
+    let Some(needed) = bar.output_len(1, words, stride) else {
         return 0;
     };
-    if needed > words || needed > isize::MAX as usize / mem::size_of::<u32>() {
-        return 0;
-    }
     let entries = if bar.count == 0 {
         &[]
     } else {
@@ -97,7 +101,22 @@ pub unsafe extern "C" fn rui_shell_render(
         return 0;
     }
     let dest = unsafe { slice::from_raw_parts_mut(pixels, needed) };
-    i32::from(unsafe { &mut *ctx }.paint(bar, entries, dest, stride))
+    let records = entries.iter().map(|i| {
+        let end = i.label.iter().position(|&b| b == 0).unwrap_or(i.label.len());
+        (
+            v2::RuiShellItemV2 {
+                x: i.x,
+                y: i.y,
+                w: i.w,
+                h: i.h,
+                role: i.role,
+                flags: i.flags,
+                ..Default::default()
+            },
+            alloc::string::String::from_utf8_lossy(&i.label[..end]),
+        )
+    });
+    i32::from(unsafe { &mut *ctx }.paint(bar, records, dest, stride))
 }
 
 /// # Safety
