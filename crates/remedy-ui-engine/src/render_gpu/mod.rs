@@ -29,6 +29,8 @@ mod video;
 mod webgl_probe;
 
 pub use cache::PipelineCacheStore;
+#[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+pub use composite::WorkerWebGl;
 pub use composite::{AdapterSummary, GpuCompositor};
 pub use context::{GpuContext, LadderOptions, MAX_KEPT_ERRORS, Rung};
 pub use limits::{

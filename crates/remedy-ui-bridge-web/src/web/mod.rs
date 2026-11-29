@@ -67,8 +67,8 @@ pub(crate) struct Driver {
     pub(crate) state: RefCell<State>,
     wake_queued: Cell<bool>,
     timer_cb: Closure<dyn FnMut(JsValue)>,
-    wake_cb: Closure<dyn FnMut()>,
-    work_port: web_sys::MessagePort,
+    work_sender: web_sys::MessagePort,
+    work_receiver: web_sys::MessagePort,
     _work_cb: Closure<dyn FnMut(web_sys::MessageEvent)>,
     globals: RefCell<Vec<Listener>>,
     pub(crate) settings_watch: RefCell<Option<settings::Watch>>,
@@ -129,17 +129,30 @@ impl Driver {
 
     /// Wakes the loop from anywhere on the page's thread: a `Wake` event after the current
     /// task.
-    pub(crate) fn wake(&self) {
+    pub(crate) fn wake(self: &Rc<Self>) {
+        let Ok(window) = web_window() else { return };
         if self.wake_queued.replace(true) {
             return;
         }
-        if let Ok(w) = web_window() {
-            w.queue_microtask(self.wake_cb.as_ref().unchecked_ref());
-        }
+        // A microtask cannot be canceled. Let JavaScript own the one-shot callback so it
+        // can safely run even if the app is torn down before the end of this turn.
+        let driver = Rc::downgrade(self);
+        let callback = Closure::once_into_js(move || {
+            if let Some(driver) = driver.upgrade() {
+                driver.wake_queued.set(false);
+                driver.post(HostEvent::Wake);
+            }
+        });
+        window.queue_microtask(callback.unchecked_ref());
     }
 
     /// Ends the loop: windows leave the page, listeners go, and the app is dropped.
     fn teardown(self: &Rc<Self>) {
+        // A queued message must not call the Rust callback after the driver drops it.
+        self.work_receiver.set_onmessage(None);
+        self.work_receiver.close();
+        self.work_sender.close();
+
         let windows: Vec<Rc<Win>> =
             std::mem::take(&mut self.state.borrow_mut().windows).into_values().collect();
         for w in windows {
@@ -215,16 +228,10 @@ pub(crate) fn start(config: WebConfig, app: Box<dyn App>) -> Result<(), RunError
         web_sys::MessageChannel::new().map_err(|e| RunError::new(format!("no message channel: {e:?}")))?;
     let page = settings::read(&win);
     let d = Rc::new_cyclic(|me: &Weak<Driver>| {
-        let (m1, m2, m3) = (me.clone(), me.clone(), me.clone());
+        let (m1, m3) = (me.clone(), me.clone());
         let timer_cb = Closure::<dyn FnMut(JsValue)>::new(move |id: JsValue| {
             if let (Some(d), Some(id)) = (m1.upgrade(), id.as_f64()) {
                 d.timer_fired(TimerId(id as u64));
-            }
-        });
-        let wake_cb = Closure::<dyn FnMut()>::new(move || {
-            if let Some(d) = m2.upgrade() {
-                d.wake_queued.set(false);
-                d.post(HostEvent::Wake);
             }
         });
         let work_cb = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |_| {
@@ -233,7 +240,8 @@ pub(crate) fn start(config: WebConfig, app: Box<dyn App>) -> Result<(), RunError
                 let _ = remedy_ui_core::exec::run_pending(WORK_SLICE);
             }
         });
-        channel.port2().set_onmessage(Some(work_cb.as_ref().unchecked_ref()));
+        let work_receiver = channel.port2();
+        work_receiver.set_onmessage(Some(work_cb.as_ref().unchecked_ref()));
         Driver {
             app: RefCell::new(Some(app)),
             queue: RefCell::new(VecDeque::new()),
@@ -254,8 +262,8 @@ pub(crate) fn start(config: WebConfig, app: Box<dyn App>) -> Result<(), RunError
             }),
             wake_queued: Cell::new(false),
             timer_cb,
-            wake_cb,
-            work_port: channel.port1(),
+            work_sender: channel.port1(),
+            work_receiver,
             _work_cb: work_cb,
             globals: RefCell::new(Vec::new()),
             settings_watch: RefCell::new(None),
@@ -265,7 +273,7 @@ pub(crate) fn start(config: WebConfig, app: Box<dyn App>) -> Result<(), RunError
     // Work the engine runs off the UI thread runs here in slices, each its own task.
     remedy_ui_core::exec::set_scheduler(Arc::new(|| {
         if let Some(d) = driver() {
-            let _ = d.work_port.post_message(&JsValue::NULL);
+            let _ = d.work_sender.post_message(&JsValue::NULL);
         }
     }));
     // Work that waits for a time (a player's next picture) gets its turn from a browser timer.

@@ -34,6 +34,7 @@ pub fn max_color_matrix_entry() -> f32 {
 /// (clamped once at the end, where CSS clamps between steps: the same unless a step leaves
 /// the 0..1 range, as `saturate(3)` can).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "geometry-serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ColorMatrix(pub [f32; 20]);
 
 impl Default for ColorMatrix {

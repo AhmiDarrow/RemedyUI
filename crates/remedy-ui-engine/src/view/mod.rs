@@ -54,7 +54,7 @@ pub use flow::{
     CaughtError, ErrorHook, FailurePhase, Retry, SUSPENSE_DELAY, SUSPENSE_MIN_SHOWN, Show, SuspenseBoundary,
     Transition, catch_errors, play_enter, play_exit, show, suspense,
 };
-pub use frame::{Frame, FrameStats, Placement, gradient_brush};
+pub use frame::{Frame, FrameStats, Placement, RenderingStats, gradient_brush};
 pub use history::HistoryItem;
 pub use prop::{IntoProp, Prop};
 pub use remedy_ui_core::a11y::Action as A11yAction;

@@ -18,14 +18,14 @@ use objc2::sel;
 use objc2_core_media::{CMTime, kCMTimeInvalid};
 use objc2_core_video::CVPixelBuffer;
 use objc2_foundation::{
-    NSData, NSError, NSHTTPURLResponse, NSMutableURLRequest, NSString, NSURL, NSURLRequest,
-    NSURLRequestCachePolicy, NSURLResponse, NSURLSession, NSURLSessionConfiguration, NSURLSessionDataTask,
+    NSError, NSHTTPURLResponse, NSMutableURLRequest, NSString, NSURL, NSURLRequest, NSURLRequestCachePolicy,
+    NSURLResponse, NSURLSession, NSURLSessionConfiguration, NSURLSessionDownloadTask,
 };
 
 use super::{Asbd, FLOAT_PACKED, LINEAR_PCM, nv12, settings};
 use crate::hls::{
     AudioCodec, AudioConfig, Elementary, Fetch, Unit, VideoConfig, avcc, esds, file_path, first_byte, load,
-    quiet, timed_out,
+    max_fetch, quiet, read_file, read_file_with_limit, timed_out,
 };
 use crate::host::{MediaError, Picture, Sample};
 
@@ -712,13 +712,11 @@ impl Elementary for ToolboxElementary {
     }
 }
 
-/// What a fetch's completion handler brings: the HTTP status and the body, or the
-/// `NSURLError` code and its description.
-type Answer = Result<(isize, Vec<u8>), (isize, String)>;
-
 /// Where a fetch's completion handler leaves its answer.
 struct Slot {
-    answer: Mutex<Option<Answer>>,
+    url: String,
+    limit: usize,
+    answer: Mutex<Option<Result<Vec<u8>, MediaError>>>,
     came: Condvar,
 }
 
@@ -728,14 +726,14 @@ struct BlockDescriptor {
     size: usize,
 }
 
-/// A block (the Blocks ABI's layout) for `dataTaskWithRequest:completionHandler:`. It has no
+/// A block (the Blocks ABI's layout) for `downloadTaskWithRequest:completionHandler:`. It has no
 /// copy or dispose helpers, so the copy the session keeps is these bytes moved to the heap.
 #[repr(C)]
 struct Handler {
     isa: *const c_void,
     flags: i32,
     reserved: i32,
-    invoke: unsafe extern "C" fn(*mut Handler, *mut NSData, *mut NSURLResponse, *mut NSError),
+    invoke: unsafe extern "C" fn(*mut Handler, *mut NSURL, *mut NSURLResponse, *mut NSError),
     descriptor: *const BlockDescriptor,
     /// One strong count of the fetch's slot, taken back when the handler runs (once).
     slot: *const c_void,
@@ -750,17 +748,17 @@ unsafe extern "C" {
 #[link(name = "objc")]
 unsafe extern "C" {
     #[link_name = "objc_msgSend"]
-    fn send_data_task(
+    fn send_download_task(
         session: *const NSURLSession,
         sel: Sel,
         request: *const NSURLRequest,
         handler: *const Handler,
-    ) -> *mut NSURLSessionDataTask;
+    ) -> *mut NSURLSessionDownloadTask;
 }
 
 unsafe extern "C" fn answered(
     block: *mut Handler,
-    data: *mut NSData,
+    location: *mut NSURL,
     response: *mut NSURLResponse,
     error: *mut NSError,
 ) {
@@ -769,13 +767,28 @@ unsafe extern "C" fn answered(
     unsafe {
         let slot = Arc::from_raw((*block).slot.cast::<Slot>());
         let answer = match error.as_ref() {
-            Some(e) => Err((e.code(), e.localizedDescription().to_string())),
+            Some(e) if e.code() == URL_TIMED_OUT => {
+                Err(timed_out(&slot.url, &e.localizedDescription().to_string()))
+            }
+            Some(e) => Err(MediaError::NotFound(format!("{}: {}", slot.url, e.localizedDescription()))),
             None => {
                 let status = response
                     .as_ref()
                     .and_then(|r| r.downcast_ref::<NSHTTPURLResponse>())
-                    .map_or(0, |h| h.statusCode());
-                Ok((status, data.as_ref().map_or_else(Vec::new, NSData::to_vec)))
+                    .and_then(|h| u32::try_from(h.statusCode()).ok())
+                    .unwrap_or(0);
+                if status != 200 {
+                    Err(crate::hls::answered(&slot.url, status))
+                } else {
+                    // Foundation removes the temporary response file when this callback returns.
+                    location
+                        .as_ref()
+                        .and_then(NSURL::path)
+                        .ok_or_else(|| {
+                            MediaError::NotFound(format!("{}: the response file is missing", slot.url))
+                        })
+                        .and_then(|path| read_file_with_limit(&path.to_string(), slot.limit))
+                }
             }
         };
         *slot.answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
@@ -800,12 +813,12 @@ impl UrlFetch {
         UrlFetch { session: NSURLSession::sessionWithConfiguration(&config) }
     }
 
-    fn fetch(&self, url: &str, stop: &AtomicBool) -> Result<Vec<u8>, MediaError> {
+    fn fetch(&self, url: &str, stop: &AtomicBool, limit: usize) -> Result<Vec<u8>, MediaError> {
         let ns_url = NSURL::URLWithString(&NSString::from_str(url))
             .ok_or_else(|| MediaError::NotFound(format!("{url} is not a URL")))?;
         let request = NSMutableURLRequest::requestWithURL(&ns_url);
         request.setCachePolicy(NSURLRequestCachePolicy::ReloadIgnoringLocalCacheData);
-        let slot = Arc::new(Slot { answer: Mutex::new(None), came: Condvar::new() });
+        let slot = Arc::new(Slot { url: url.into(), limit, answer: Mutex::new(None), came: Condvar::new() });
         let handler = Handler {
             // The runtime's stack block class.
             isa: (&raw const _NSConcreteStackBlock).cast(),
@@ -815,31 +828,40 @@ impl UrlFetch {
             descriptor: &DESCRIPTOR,
             slot: Arc::into_raw(slot.clone()).cast(),
         };
-        // SAFETY: `dataTaskWithRequest:completionHandler:` with a live session and request and
+        // A download task writes to disk, so Foundation never buffers the whole response in RAM.
+        // SAFETY: `downloadTaskWithRequest:completionHandler:` with a live session and request and
         // a block it copies before returning; the task comes autoreleased (a pool is around
-        // each fetch) and is retained here. A task that is not made never calls the handler,
-        // whose count of the slot is then left (a few bytes).
+        // each fetch) and is retained here.
         let task = unsafe {
             let request: &NSURLRequest = &request;
-            Retained::retain(send_data_task(
+            Retained::retain(send_download_task(
                 Retained::as_ptr(&self.session),
-                sel!(dataTaskWithRequest:completionHandler:),
+                sel!(downloadTaskWithRequest:completionHandler:),
                 request,
                 &handler,
             ))
         };
-        let task = task.ok_or_else(|| MediaError::NotFound(format!("{url}: no request could be made")))?;
+        let Some(task) = task else {
+            // SAFETY: without a task, the completion handler cannot take the count.
+            unsafe { drop(Arc::from_raw(handler.slot.cast::<Slot>())) };
+            return Err(MediaError::NotFound(format!("{url}: no request could be made")));
+        };
         task.resume();
         // No answer for first_byte(), no byte for quiet() once bytes came, or load() in all: the
         // task is cancelled and the fetch timed out. So is one whose reader is gone (`stop`).
         let started = Instant::now();
         let (mut seen, mut last) = (0i64, started);
         let mut answer = slot.answer.lock().unwrap_or_else(PoisonError::into_inner);
-        let answer = loop {
+        loop {
             if let Some(a) = answer.take() {
-                break a;
+                return a;
             }
             let got = task.countOfBytesReceived();
+            if usize::try_from(got).is_ok_and(|got| got > limit) {
+                drop(answer);
+                task.cancel();
+                return Err(MediaError::Format(format!("{url}: over {limit} bytes")));
+            }
             if got != seen {
                 (seen, last) = (got, Instant::now());
             }
@@ -848,8 +870,8 @@ impl UrlFetch {
                 task.cancel();
                 return Err(timed_out(url, "the reader went away"));
             }
-            let limit = if seen == 0 { first_byte() } else { quiet() };
-            if last.elapsed() > limit || started.elapsed() > load() {
+            let timeout = if seen == 0 { first_byte() } else { quiet() };
+            if last.elapsed() > timeout || started.elapsed() > load() {
                 drop(answer);
                 task.cancel();
                 let why = if seen == 0 { "no answer, or too long in all" } else { "nothing arrived" };
@@ -860,12 +882,6 @@ impl UrlFetch {
                 .wait_timeout(answer, Duration::from_millis(100))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
-        };
-        match answer {
-            Err((URL_TIMED_OUT, why)) => Err(timed_out(url, &why)),
-            Err((_, why)) => Err(MediaError::NotFound(format!("{url}: {why}"))),
-            Ok((200, body)) => Ok(body),
-            Ok((status, _)) => Err(MediaError::NotFound(format!("{url}: the server answered {status}"))),
         }
     }
 }
@@ -873,9 +889,9 @@ impl UrlFetch {
 impl Fetch for UrlFetch {
     fn get(&mut self, url: &str, stop: &AtomicBool) -> Result<Vec<u8>, MediaError> {
         if let Some(path) = file_path(url) {
-            return std::fs::read(&path).map_err(|e| MediaError::NotFound(format!("{path}: {e}")));
+            return read_file(&path);
         }
-        autoreleasepool(|_| self.fetch(url, stop))
+        autoreleasepool(|_| self.fetch(url, stop, max_fetch()))
     }
 }
 

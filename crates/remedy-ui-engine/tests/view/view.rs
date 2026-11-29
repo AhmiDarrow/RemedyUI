@@ -436,15 +436,17 @@ fn scrolling_updates_only_the_accessible_content_origin() {
     ui.root().child(list.clone().child(content));
     ui.connect_accessibility();
     ui.frame(Size::new(200.0, 120.0), 1.5);
-    let initial = ui.take_accessibility_update().unwrap();
+    let Some(initial) = ui.take_accessibility_update() else { unreachable!("initial tree update") };
     assert!(initial.nodes.len() >= 35);
 
     ui.set_scroll_offset(list.id(), Vec2::new(0.0, 20.0));
     ui.frame(Size::new(200.0, 120.0), 1.5);
-    let update = ui.take_accessibility_update().unwrap();
+    let Some(update) = ui.take_accessibility_update() else { unreachable!("updated tree") };
     assert_eq!(update.nodes.len(), 1, "only the scrolling content origin moved");
     let reader = ui.reader_view();
-    let button = reader.iter().find(|node| node.name.as_deref() == Some("Open")).unwrap();
+    let Some(button) = reader.iter().find(|node| node.name.as_deref() == Some("Open")) else {
+        unreachable!("Open button")
+    };
     assert_eq!(button.role, Role::Button);
     assert_eq!(button.bounds, action.bounds());
 }
