@@ -23,9 +23,11 @@
 //! assert_eq!(use_context::<Density>(), None, "outside the scope nothing is provided");
 //! ```
 
-use std::any::{Any, TypeId};
-use std::panic::Location;
-use std::rc::Rc;
+use alloc::borrow::ToOwned;
+use alloc::rc::Rc;
+use alloc::string::String;
+use core::any::{Any, TypeId};
+use core::panic::Location;
 
 use crate::reactive::debug::NodeKey;
 use crate::reactive::error::ReactiveError;
@@ -171,8 +173,8 @@ impl ErrorSink {
     }
 }
 
-impl std::fmt::Debug for ErrorSink {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for ErrorSink {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("ErrorSink")
     }
 }
