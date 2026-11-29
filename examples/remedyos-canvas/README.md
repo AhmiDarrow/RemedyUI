@@ -18,4 +18,13 @@ rustc --edition 2024 --target x86_64-unknown-none --crate-type staticlib -C pani
 ld.lld -static -nostdlib --no-dynamic-linker -e _start --image-base=0x8000000000 -z max-page-size=0x1000 -z norelro --gc-sections --build-id=none -s -o "$dir/remedy-canvas.elf" $crt "$dir/libremedy_canvas.a"
 ```
 
-The ELF uses the native `canvasprobe` lab contract. Stage it as the executable of a `canvasprobe` manifest with `sys,log,canvas,shm` capabilities in a development boot image. The QEMU canvas lab checks two samples on each half of each frame, sends a key only after the expected pixels appear, and checks the final result. The Rust client adds `client=remedyui-rust` to its frame and result records.
+## Run in QEMU
+
+From the RemedyOS checkout, set `$elf` to the absolute path of the built `remedy-canvas.elf`. The boot lab stages it as a native app with the `sys,log,canvas,shm` capabilities.
+
+```powershell
+remedy lab run rustcanvas462 raw -- -CanvasElf $elf
+remedy lab show rustcanvas462 -Grep 'client=remedyui-rust'
+```
+
+The lab samples two pixels on each half of each frame and sends A and B only after the expected colors appear. A successful run reports `canvas_frames=2` and `canvas_ok=1`. The Rust client identifies both frames and its final `result=ok` record with `client=remedyui-rust`.
