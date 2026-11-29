@@ -8,6 +8,22 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-29
+
+### Added
+
+- Opt-in portable HLS playback for native applications and web apps. The software decoder
+  handles H.264 with AAC or MP3. The browser worker supports playback in Firefox over plain
+  HTTP. Applications supply the matching decoder binaries.
+- `cargo remedy package --target web --portable-codecs <dir>` includes the decoder worker
+  and WebAssembly assets. Use `--features <list>` to enable app Cargo features during packaging.
+
+### Fixed
+
+- Exported web ZIPs and their service-worker caches include the JavaScript modules generated
+  by wasm-bindgen.
+- A queued resize callback is skipped when another callback detaches its element.
+
 ## [1.3.1] - 2026-11-29
 
 ### Changed
