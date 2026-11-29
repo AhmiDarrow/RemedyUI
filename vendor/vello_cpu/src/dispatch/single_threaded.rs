@@ -31,6 +31,8 @@ use vello_common::viewport::ViewportState;
 pub(crate) struct SingleThreadedDispatcher {
     /// Reusable coarse bucketer that converts recorded commands into per-row render commands.
     bucketer: RefCell<CommandBucketer>,
+    /// Bounded scratch storage shared by successive filtered frames.
+    filters: RefCell<FilterContext>,
     /// Viewport state.
     viewport: ViewportState,
     /// Recorder for root and filter-layer command streams, plus layer metadata.
@@ -51,6 +53,7 @@ impl SingleThreadedDispatcher {
     pub(crate) fn new(width: u16, height: u16, level: Level) -> Self {
         Self {
             bucketer: RefCell::new(CommandBucketer::from_wh(width, height)),
+            filters: RefCell::new(FilterContext::default()),
             viewport: ViewportState::new(width, height, level),
             recorder: CommandRecorder::new(width, height),
             strip_storage: StripStorage::new(GenerationMode::Append),
@@ -108,7 +111,8 @@ impl SingleThreadedDispatcher {
         encoded_paints: &[EncodedPaint],
         image_resolver: &dyn ImageResolver,
     ) {
-        let filters = self.rasterize_filter_layers::<S, F>(simd, encoded_paints, image_resolver);
+        let mut filters = self.filters.borrow_mut();
+        self.rasterize_filter_layers::<S, F>(simd, encoded_paints, image_resolver, &mut filters);
         let target_init = settings.target_init.map(PremulColor::from_alpha_color);
         let params =
             FineRenderParams { scene_size: (scene_width, scene_height), target_offset: settings.offset };
@@ -125,6 +129,8 @@ impl SingleThreadedDispatcher {
             encoded_paints,
             image_resolver,
         );
+        self.bucketer.borrow_mut().filter_paints.clear();
+        filters.finish_frame();
     }
 
     fn bucket_and_rasterize<S: Simd, F: FineKernel<S>>(
@@ -208,9 +214,8 @@ impl SingleThreadedDispatcher {
         simd: S,
         encoded_paints: &[EncodedPaint],
         image_resolver: &dyn ImageResolver,
-    ) -> FilterContext {
-        // TODO: Reuse across frames so that pixmaps can be reused.
-        let mut filter_ctx = FilterContext::new(self.recorder.layers.len());
+        filter_ctx: &mut FilterContext,
+    ) {
         // We record filter layers upon "push", so nested filter layers get added after their
         // parents. Subsequent sibling filter layers also get added after the previous layer they
         // are composited into. Therefore, iterating in reverse order is enough to ensure that all
@@ -228,16 +233,14 @@ impl SingleThreadedDispatcher {
 
             let width = pixmap_bbox.width();
             let height = pixmap_bbox.height();
-            // TODO: See https://github.com/linebender/vello/pull/1701#discussion_r3400709986, explore
-            // using pools for more resources.
-            let mut pixmap = Pixmap::new(width, height);
+            let mut pixmap = filter_ctx.take_pixmap(width, height);
             let params = FineRenderParams { scene_size: (width, height), target_offset: (0, 0) };
 
             self.bucket_and_rasterize::<S, F>(
                 simd,
                 &self.recorder.layers[id as usize].nodes,
                 pixmap_bbox,
-                &filter_ctx,
+                filter_ctx,
                 (&mut pixmap).into(),
                 params,
                 TargetInit::Clear(PremulColor::from_alpha_color(AlphaColor::TRANSPARENT)),
@@ -254,8 +257,6 @@ impl SingleThreadedDispatcher {
 
             filter_ctx.set_layer(id as usize, pixmap);
         }
-
-        filter_ctx
     }
 }
 
