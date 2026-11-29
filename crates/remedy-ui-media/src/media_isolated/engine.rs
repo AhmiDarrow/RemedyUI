@@ -286,8 +286,9 @@ impl Engine {
         // Until the machine is timed, starting up is not limited: nothing hostile has been
         // read yet, and `helper_main` runs before the app does anything.
         let budget = self.costs.get().map(|c| c.spawn.saturating_mul(slack()));
-        let armed = watchdog::arm(Self::limits(&child.killer(), budget, Duration::ZERO, None), child.killer())
-            .ok_or_else(|| Startup::Failed("the watchdog thread could not start".into()))?;
+        let armed =
+            watchdog::arm(Self::limits(&child.killer(), budget, Duration::ZERO, None), child.killer())
+                .ok_or_else(|| Startup::Failed("the watchdog thread could not start".into()))?;
         let reply = child.recv();
         let fired = armed.disarm();
         match reply.ok().and_then(|p| Reply::decode(&p)) {
