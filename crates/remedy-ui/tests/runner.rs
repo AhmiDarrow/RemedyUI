@@ -40,6 +40,24 @@ fn the_apps_edition_reaches_every_window() {
 }
 
 #[test]
+fn a_cpu_frame_reports_tile_raster_work() {
+    let view = Rc::new(Cell::new(None));
+    let slot = view.clone();
+    let mut runner = Runner::with_geometry(config(), GeometryStore::in_memory(), move |app: &App| {
+        let slot = slot.clone();
+        app.open(WindowSpec::new("Tile statistics").size(200.0, 100.0), move |ui, _| {
+            assert!(ui.last_rendering_stats().is_none());
+            ui.root().child(ui.el("button").width(60.0).height(30.0));
+            slot.set(Some(ui.clone()));
+        });
+    });
+    let mut host = HeadlessHost::new();
+    host.run_frames(&mut runner, 1);
+    let stats = view.take().and_then(|ui| ui.last_rendering_stats());
+    assert!(stats.is_some_and(|stats| stats.rastered_tiles > 0 && stats.pending_tiles == 0));
+}
+
+#[test]
 fn the_app_sets_how_long_quitting_waits_for_keepalive_requests() {
     assert_eq!(AppConfig::new("Default").keepalive_grace, Duration::from_secs(10));
     assert_eq!(config().keepalive_grace(Duration::from_secs(45)).keepalive_grace, Duration::from_secs(45));

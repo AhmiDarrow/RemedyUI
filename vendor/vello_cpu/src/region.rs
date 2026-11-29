@@ -170,10 +170,18 @@ impl<'a> Regions<'a> {
     }
 
     #[cfg(feature = "multithreading")]
-    pub(crate) fn update_par(&mut self, func: impl Fn(&mut Region<'_>) + Send + Sync) {
-        use rayon::iter::{IntoParallelRefMutIterator, ParallelIterator};
-
-        self.regions.par_iter_mut().for_each(func);
+    pub(crate) fn update_par(&mut self, workers: usize, func: impl Fn(&mut Region<'_>) + Sync) {
+        let chunk_size = self.regions.len().div_ceil(workers.max(1)).max(1);
+        let mut chunks = self.regions.chunks_mut(chunk_size);
+        if let Some(first) = chunks.next() {
+            std::thread::scope(|scope| {
+                let func = &func;
+                for chunk in chunks {
+                    scope.spawn(move || chunk.iter_mut().for_each(func));
+                }
+                first.iter_mut().for_each(func);
+            });
+        }
     }
 }
 

@@ -215,8 +215,10 @@ fn damage_under_glass_matches_a_full_frame_exactly() {
             .unwrap_or_else(|e| unreachable!("{e:?}"));
         for rect in damage {
             for y in rect.min.y.floor() as usize..rect.max.y.ceil() as usize {
-                let row = (y * 200 + rect.min.x.floor() as usize) * 4..(y * 200 + rect.max.x.ceil() as usize) * 4;
-                let dst = presented.get_mut(row.clone()).unwrap_or_else(|| unreachable!("damage outside frame"));
+                let row =
+                    (y * 200 + rect.min.x.floor() as usize) * 4..(y * 200 + rect.max.x.ceil() as usize) * 4;
+                let dst =
+                    presented.get_mut(row.clone()).unwrap_or_else(|| unreachable!("damage outside frame"));
                 let src = partial.pixels.get(row).unwrap_or_else(|| unreachable!("damage outside frame"));
                 dst.copy_from_slice(src);
             }

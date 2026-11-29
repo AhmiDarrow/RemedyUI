@@ -2,11 +2,15 @@
 //! them, and a lost device is rebuilt from the retained layer tree.
 
 use std::collections::HashMap;
+#[cfg(windows)]
+use std::sync::{Mutex, PoisonError};
 
-use crate::compositor::{Compositor, FramePlan, LayerId, TileKey};
+use crate::compositor::{CompositeOp, Compositor, FramePlan, LayerId, TileKey, TileRequest};
 use crate::paint::Affine;
+#[cfg(windows)]
+use crate::render_cpu::CpuRenderer;
 use crate::render_cpu::{CompositeTarget, Frame, record_ops};
-use remedy_ui_core::{Color, Rect};
+use remedy_ui_core::{Color, Rect, Vec2};
 use vello_gpu::kurbo;
 use vello_gpu::peniko::{ImageQuality, ImageSampler};
 use vello_gpu::{ImageSource, Scene, TextureId, TextureRegion};
@@ -14,12 +18,18 @@ use vello_gpu::{ImageSource, Scene, TextureId, TextureRegion};
 use crate::render_gpu::renderer::size16;
 use crate::render_gpu::{GpuContext, GpuError, GpuRenderer, LadderOptions};
 
+#[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+mod worker;
+#[cfg(all(feature = "webgl-worker", target_arch = "wasm32", target_os = "unknown"))]
+pub use worker::WorkerWebGl;
+
 /// A window's rastered tiles. Each window keeps its own: layer ids are per window.
 #[derive(Default)]
 pub(crate) struct TileSet(pub(crate) HashMap<(LayerId, TileKey), Tile>);
 
 pub(crate) struct Tile {
     texture: wgpu::Texture,
+    view: wgpu::TextureView,
     id: TextureId,
 }
 
@@ -29,33 +39,84 @@ const ATLAS_TILE: u32 = 256;
 const ATLAS_WIDTH: u32 = 1024;
 const ATLAS_HEIGHT: u32 = 2048;
 
+type AtlasTile<'a> = (&'a TileRequest, [u32; 4]);
+
+/// Packs tiles of one layer at their original offsets when they cover most of a small rectangle.
+/// One draw then paints the whole atlas instead of replaying and clipping the list for every tile.
+fn pack_layer<'a>(tiles: &[&'a TileRequest]) -> Option<(Vec<AtlasTile<'a>>, Affine)> {
+    let first = tiles.first()?;
+    let mut base = first.raster_transform();
+    for tile in tiles {
+        if tile.layer != first.layer
+            || tile.raster_scale != first.raster_scale
+            || !std::sync::Arc::ptr_eq(&tile.content, &first.content)
+        {
+            return None;
+        }
+        let [_, _, _, _, x, y] = tile.raster_transform().0;
+        base.0[4] = base.0[4].max(x);
+        base.0[5] = base.0[5].max(y);
+    }
+    let (mut width, mut height, mut pixels) = (0, 0, 0u64);
+    let mut page = Vec::with_capacity(tiles.len());
+    for &tile in tiles {
+        let transform = tile.raster_transform();
+        let dx = base.0[4] - transform.0[4];
+        let dy = base.0[5] - transform.0[5];
+        if !(0.0..ATLAS_HEIGHT as f32).contains(&dx) || !(0.0..ATLAS_HEIGHT as f32).contains(&dy) {
+            return None;
+        }
+        let (x, y) = (dx as u32, dy as u32);
+        // A rounded offset would shift the tile's sample positions.
+        if dx != x as f32 || dy != y as f32 || transform.then(Affine::translate(Vec2::new(dx, dy))) != base {
+            return None;
+        }
+        width = width.max(x + tile.width);
+        height = height.max(y + tile.height);
+        pixels += tile.pixels();
+        page.push((tile, [x, y, tile.width, tile.height]));
+    }
+    let area = u64::from(width) * u64::from(height);
+    (width <= ATLAS_HEIGHT && height <= ATLAS_HEIGHT && area <= pixels.saturating_mul(2))
+        .then_some((page, base))
+}
+
 #[cfg(windows)]
-fn dx12_cpu_tiles(renderer: &GpuRenderer) -> Option<(crate::render_cpu::CpuRenderer, vello_cpu::Pixmap)> {
+fn dx12_cpu_tiles(renderer: &GpuRenderer) -> Option<(Mutex<CpuRenderer>, vello_cpu::Pixmap)> {
     (renderer.context().adapter.get_info().backend == wgpu::Backend::Dx12
         && std::env::var("REMEDY_DX12_TILE_RASTER").as_deref() != Ok("gpu"))
-        .then(|| (crate::render_cpu::CpuRenderer::new(), vello_cpu::Pixmap::new(0, 0)))
+    .then(|| (Mutex::new(CpuRenderer::new()), vello_cpu::Pixmap::new(0, 0)))
 }
 
 /// Runs [`FramePlan`]s on the GPU. Keep one per window.
 pub struct GpuCompositor {
-    renderer: GpuRenderer,
+    pub(super) renderer: GpuRenderer,
     ladder: LadderOptions,
     tiles: TileSet,
     next_id: u64,
     generation: u64,
     /// The atlas small tiles are rastered in, kept between frames.
     atlas: Option<wgpu::Texture>,
+    /// Keeps the compositor `Sync`. Exclusive access uses `Mutex::get_mut` without locking.
     #[cfg(windows)]
-    cpu_tiles: Option<(crate::render_cpu::CpuRenderer, vello_cpu::Pixmap)>,
+    cpu_tiles: Option<(Mutex<CpuRenderer>, vello_cpu::Pixmap)>,
     /// The frame [`present_to_frame`](Self::present_to_frame) keeps: only damage is drawn
     /// into it again.
     retained: Option<wgpu::Texture>,
     /// Pixels the latest damage-aware present composited.
     composited: u64,
+    pub(super) last_raster_time: Option<std::time::Duration>,
     /// Bytes of tiles and of uploaded images held, for tools.
     gauges: (remedy_ui_core::trace::gauges::Gauge, remedy_ui_core::trace::gauges::Gauge),
     /// Watches presents: one that hangs lets this device go ([`crate::render_gpu::health`]).
     watchdog: crate::render_gpu::health::PresentWatchdog,
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn gpu_compositor_is_sync() {
+    fn require_sync<T: Sync>() {}
+    require_sync::<GpuCompositor>();
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -83,15 +144,26 @@ fn damage_rects(plan: &FramePlan, w: u16, h: u16, kept: bool) -> Vec<(u16, u16, 
         .collect()
 }
 
+/// A GPU scene cannot erase what was already in the render target. With holes, clear the
+/// target to transparent and draw the window background inside the scene instead.
+fn clear_color(plan: &FramePlan, background: Color) -> Color {
+    if background.a > 0.0 && plan.ops.iter().any(|op| matches!(op, CompositeOp::Clear { .. })) {
+        Color::TRANSPARENT
+    } else {
+        background
+    }
+}
+
 /// Records the composite of the part of the frame inside `area` (device pixels) as a scene of
-/// `w` × `h` whose origin is `area`'s corner. `background` is drawn under a backdrop that
-/// reaches the frame's start (the target is cleared to it first).
+/// `w` × `h` whose origin is `area`'s corner. A backdrop that reaches the frame's start
+/// uses the original window background regardless of how the target was initialized.
 fn compose(
     tiles: &TileSet,
     plan: &FramePlan,
     area: Rect,
     (w, h): (u16, u16),
     background: Color,
+    clear: Color,
     pictures: Pictures<'_>,
 ) -> (Scene, vello_gpu::TextureBindings) {
     let mut rec = Recorder {
@@ -101,6 +173,9 @@ fn compose(
         pictures,
         next_picture: u64::MAX - 1,
     };
+    if clear != background {
+        rec.fill_color(&kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), background);
+    }
     let shift = kurbo::Affine::translate((-f64::from(area.min.x), -f64::from(area.min.y)));
     record_ops(&mut rec, &plan.ops, 0, area, false, shift, background);
     (rec.scene, rec.bindings)
@@ -177,7 +252,7 @@ impl CompositeTarget for Recorder<'_> {
         part: &kurbo::Rect,
     ) {
         let Some(tile) = self.tiles.0.get(&tile) else { return };
-        self.bindings.insert(tile.id, tile.texture.create_view(&wgpu::TextureViewDescriptor::default()));
+        self.bindings.insert(tile.id, tile.view.clone());
         self.scene.set_paint(vello_gpu::Image {
             image: ImageSource::external_texture(tile.id, TextureRegion::Full, true),
             sampler: ImageSampler {
@@ -253,11 +328,18 @@ impl GpuCompositor {
             cpu_tiles,
             retained: None,
             composited: 0,
+            last_raster_time: None,
             gauges: (
                 remedy_ui_core::trace::gauges::Gauge::new("gpu tiles"),
                 remedy_ui_core::trace::gauges::Gauge::new("gpu images"),
             ),
         }
+    }
+
+    /// Host-side tile raster time from the latest surface draw, including submission.
+    /// Returns `None` if the draw did not reach the tile stage.
+    pub fn last_raster_time(&self) -> Option<std::time::Duration> {
+        self.last_raster_time
     }
 
     /// The renderer.
@@ -299,7 +381,7 @@ impl GpuCompositor {
         self.atlas = None;
         #[cfg(windows)]
         if let Some((cpu, pixels)) = &mut self.cpu_tiles {
-            cpu.clear_caches();
+            cpu.get_mut().unwrap_or_else(PoisonError::into_inner).clear_caches();
             *pixels = vello_cpu::Pixmap::new(0, 0);
         }
         self.renderer.context().trim_memory();
@@ -369,9 +451,10 @@ impl GpuCompositor {
     ) -> Result<(), GpuError> {
         let mut tiles = std::mem::take(&mut self.tiles);
         let watchdog = self.watchdog.clone();
+        let clear = clear_color(plan, background);
         let done = watchdog.watch(|| {
-            let prepared = self.prepare(&mut tiles, plan, target.width(), target.height(), background);
-            prepared.and_then(|(scene, bindings)| self.renderer.submit(&scene, background, target, &bindings))
+            let prepared = self.prepare(&mut tiles, plan, target.width(), target.height(), background, clear);
+            prepared.and_then(|(scene, bindings)| self.renderer.submit(&scene, clear, target, &bindings))
         });
         self.tiles = tiles;
         self.after_present();
@@ -406,10 +489,10 @@ impl GpuCompositor {
             return Err(GpuError::Lost);
         }
         let (w, h) = size16(width, height)?;
-        for key in &plan.released {
-            tiles.0.remove(key);
-        }
+        self.last_raster_time = None;
+        let started = (!plan.raster.is_empty()).then(remedy_ui_core::time::Instant::now);
         remedy_ui_core::phase!("gpu_tile_raster").in_scope(|| self.raster(tiles, plan))?;
+        self.last_raster_time = Some(started.map_or(std::time::Duration::ZERO, |time| time.elapsed()));
         let _composite = remedy_ui_core::phase!("gpu_composite_submit").entered();
         let reuse = frame
             .as_ref()
@@ -432,8 +515,13 @@ impl GpuCompositor {
         let Some(target) = frame.as_ref() else { return Err(GpuError::BadSize) };
         let rects = damage_rects(plan, w, h, reuse);
         self.composited = 0;
+        if rects.is_empty() {
+            self.measure(tiles);
+            return Ok(rects);
+        }
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let ctx = self.renderer.context().clone();
+        let clear = clear_color(plan, background);
         let (vello, resources) = match with {
             Some((v, r)) => (v, r),
             None => (&mut self.renderer.vello, &mut self.renderer.resources),
@@ -442,21 +530,27 @@ impl GpuCompositor {
             let (rw, rh) = (x1 - x0, y1 - y0);
             self.composited += u64::from(rw) * u64::from(rh);
             let area = Rect::new(f32::from(x0), f32::from(y0), f32::from(x1), f32::from(y1));
-            let clear = [vello_gpu::RectU16 { x0, y0, x1, y1 }];
-            let color =
-                vello_gpu::color::AlphaColor::new([background.r, background.g, background.b, background.a]);
+            let rect = [vello_gpu::RectU16 { x0, y0, x1, y1 }];
+            let color = vello_gpu::color::AlphaColor::new([clear.r, clear.g, clear.b, clear.a]);
             let mut options = vello_gpu::RenderOptions::default();
             options.target_init = if (rw, rh) == (w, h) {
                 vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::Viewport { color })
             } else {
-                vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::Rects { color, rects: &clear })
+                vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::Rects { color, rects: &rect })
             };
             // A scene of the rectangle's own size, placed at its corner: the GPU draws only it.
             options.offset = (i32::from(x0), i32::from(y0));
             let pictures = Pictures { ctx: &ctx, vello, resources, matrix: &self.renderer.matrix, format };
-            let (scene, bindings) = compose(tiles, plan, area, (rw, rh), background, pictures);
+            let (scene, bindings) = compose(tiles, plan, area, (rw, rh), background, clear, pictures);
             crate::render_gpu::renderer::submit_scene_with(
-                &ctx, vello, resources, &scene, &view, &bindings, options, |_| {},
+                &ctx,
+                vello,
+                resources,
+                &scene,
+                &view,
+                &bindings,
+                options,
+                |_| {},
             )?;
         }
         self.measure(tiles);
@@ -488,16 +582,13 @@ impl GpuCompositor {
         width: u32,
         height: u32,
         background: Color,
+        clear: Color,
     ) -> Result<(Scene, vello_gpu::TextureBindings), GpuError> {
         if self.is_lost() {
             return Err(GpuError::Lost);
         }
-        for key in &plan.released {
-            tiles.0.remove(key);
-        }
         self.raster(tiles, plan)?;
         let (w, h) = size16(width, height)?;
-        // The background is the target's clear color; a backdrop at the frame's start draws it.
         let r = &mut self.renderer;
         let pictures = Pictures {
             ctx: &r.ctx,
@@ -507,7 +598,7 @@ impl GpuCompositor {
             format: crate::render_gpu::FORMAT,
         };
         let area = Rect::new(0.0, 0.0, f32::from(w), f32::from(h));
-        let out = compose(tiles, plan, area, (w, h), background, pictures);
+        let out = compose(tiles, plan, area, (w, h), background, clear, pictures);
         self.measure(tiles);
         Ok(out)
     }
@@ -517,6 +608,17 @@ impl GpuCompositor {
     /// atlas in a single render and copied out, since every render has a fixed cost that
     /// dwarfs a small tile's pixels; large ones render on their own.
     fn raster(&mut self, tiles: &mut TileSet, plan: &FramePlan) -> Result<(), GpuError> {
+        // During zoom, old scales often release textures of the same size as the incoming
+        // tiles. Reuse those allocations within this frame and drop any unused textures.
+        let mut released: HashMap<(u32, u32), Vec<Tile>> = HashMap::new();
+        for key in &plan.released {
+            if let Some(tile) = tiles.0.remove(key)
+                && !plan.raster.is_empty()
+            {
+                let size = (tile.texture.width(), tile.texture.height());
+                released.entry(size).or_default().push(tile);
+            }
+        }
         let mut small = Vec::new();
         for req in &plan.raster {
             // A texture of the right size: the tile's own when it has one.
@@ -525,22 +627,36 @@ impl GpuCompositor {
                 .get(&(req.layer, req.key))
                 .is_some_and(|t| (t.texture.width(), t.texture.height()) == (req.width, req.height));
             if !reuse {
-                let texture = self.renderer.create_target(req.width, req.height)?;
-                let id = TextureId(self.next_id);
-                self.next_id += 1;
-                tiles.0.insert((req.layer, req.key), Tile { texture, id });
+                let tile = match released.get_mut(&(req.width, req.height)).and_then(Vec::pop) {
+                    Some(reused) => reused,
+                    None => {
+                        let texture = self.renderer.create_target(req.width, req.height)?;
+                        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                        let id = TextureId(self.next_id);
+                        self.next_id += 1;
+                        Tile { texture, view, id }
+                    }
+                };
+                tiles.0.insert((req.layer, req.key), tile);
             }
             #[cfg(windows)]
-            // Raster ordinary UI tiles on CPU and upload them. DX12 can spend seconds
-            // encoding and submitting these Vello draws on a growing text layer.
-            // GPU textures and video still go through the GPU painter.
+            // DX12 can spend seconds encoding Vello draws for growing text layers. Keep
+            // those on the CPU, but batch image tiles on the GPU to avoid resampling and
+            // uploading each tile on the UI thread.
             if let Some((cpu, pixels)) = &mut self.cpu_tiles
                 && let Some(tile) = tiles.0.get(&(req.layer, req.key))
                 && !req.content.items().iter().any(|item| {
                     matches!(item, crate::paint::Item::Texture { .. } | crate::paint::Item::Video { .. })
                 })
+                && (req.content.items().iter().any(|item| matches!(item, crate::paint::Item::Glyphs(_)))
+                    || !req
+                        .content
+                        .items()
+                        .iter()
+                        .any(|item| matches!(item, crate::paint::Item::Image { .. })))
             {
                 let _upload = remedy_ui_core::phase!("dx12_cpu_tile_upload").entered();
+                let cpu = cpu.get_mut().unwrap_or_else(PoisonError::into_inner);
                 cpu.render_pixmap_into(
                     &req.content,
                     req.width,
@@ -550,7 +666,13 @@ impl GpuCompositor {
                     pixels,
                 )
                 .map_err(|e| GpuError::Render(e.to_string()))?;
-                crate::render_gpu::images::upload(&self.renderer.context().queue, &tile.texture, 0, 0, pixels);
+                crate::render_gpu::images::upload(
+                    &self.renderer.context().queue,
+                    &tile.texture,
+                    0,
+                    0,
+                    pixels,
+                );
                 continue;
             }
             // Filters blur on a grid that starts at the corner of what is drawn: a tile with
@@ -579,26 +701,32 @@ impl GpuCompositor {
             }
             return Ok(());
         }
-        // Shelf packing into atlas pages ATLAS_WIDTH wide, a pixel apart.
-        let mut pages: Vec<Vec<(&crate::compositor::TileRequest, [u32; 4])>> = vec![Vec::new()];
-        let (mut x, mut y, mut shelf) = (0u32, 0u32, 0u32);
-        for req in small {
-            if x + req.width > ATLAS_WIDTH {
-                x = 0;
-                y += shelf + 1;
-                shelf = 0;
+        let (pages, shared) = if let Some((page, base)) = pack_layer(&small) {
+            (vec![page], Some(base))
+        } else {
+            // Shelf packing into atlas pages ATLAS_WIDTH wide, a pixel apart.
+            let mut pages: Vec<Vec<AtlasTile<'_>>> = vec![Vec::new()];
+            let (mut x, mut y, mut shelf) = (0, 0, 0);
+            for req in small {
+                if x + req.width > ATLAS_WIDTH {
+                    x = 0;
+                    y += shelf + 1;
+                    shelf = 0;
+                }
+                if y + req.height > ATLAS_HEIGHT {
+                    pages.push(Vec::new());
+                    (x, y, shelf) = (0, 0, 0);
+                }
+                if let Some(page) = pages.last_mut() {
+                    page.push((req, [x, y, req.width, req.height]));
+                }
+                x += req.width + 1;
+                shelf = shelf.max(req.height);
             }
-            if y + req.height > ATLAS_HEIGHT {
-                pages.push(Vec::new());
-                (x, y, shelf) = (0, 0, 0);
-            }
-            if let Some(page) = pages.last_mut() {
-                page.push((req, [x, y, req.width, req.height]));
-            }
-            x += req.width + 1;
-            shelf = shelf.max(req.height);
-        }
-        for page in pages.iter().filter(|p| !p.is_empty()) {
+            (pages, None)
+        };
+        for page in &pages {
+            let Some((first, _)) = page.first() else { continue };
             let height = page.iter().map(|(_, [_, y, _, h])| y + h).max().unwrap_or(1).max(1);
             let width = page.iter().map(|(_, [x, _, w, _])| x + w).max().unwrap_or(1).max(1);
             let atlas = match self.atlas.take() {
@@ -611,10 +739,12 @@ impl GpuCompositor {
                     self.renderer.create_target(width, height)?
                 }
             };
-            let jobs: Vec<(&crate::paint::DisplayList, Affine, [u32; 4])> =
-                page.iter().map(|(r, slot)| (&*r.content, r.raster_transform(), *slot)).collect();
+            let jobs = match shared {
+                Some(base) => vec![(&*first.content, base, [0, 0, width, height])],
+                None => page.iter().map(|(r, slot)| (&*r.content, r.raster_transform(), *slot)).collect(),
+            };
             // Encode the atlas copies after its draw in the same submission.
-            self.renderer.draw_many(&jobs, &atlas, |encoder| {
+            self.renderer.draw_many(&jobs, &atlas, (width, height), |encoder| {
                 for (req, [x, y, w, h]) in page {
                     let Some(tile) = tiles.0.get(&(req.layer, req.key)) else { continue };
                     encoder.copy_texture_to_texture(

@@ -1,7 +1,7 @@
 //! Tiles: how a layer's content is cut into rasterizable squares, and the grids of earlier
 //! raster scales kept to stand in while a zoom re-rasters.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use remedy_ui_core::{Point, Rect};
@@ -11,6 +11,7 @@ use remedy_ui_core::{Point, Rect};
 /// Tiles of one layer at two scales are different tiles: while a zoom re-rasters at the new
 /// scale, tiles of the old scale stay alive and stand in for the ones not rastered yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "web-worker-transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct TileKey {
     /// Column (may be negative for content left of the origin, such as a shadow).
     pub col: i32,
@@ -49,6 +50,25 @@ const MAX_CELLS: i64 = 1 << 20;
 /// A cell of a grid: column and row.
 pub(crate) type Cell = (i32, i32);
 
+/// A bounded rectangular span of cells, in row-major order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CellSpan {
+    c0: i32,
+    c1: i32,
+    r0: i32,
+    r1: i32,
+}
+
+impl CellSpan {
+    pub(crate) fn contains(self, (col, row): Cell) -> bool {
+        (self.c0..self.c1).contains(&col) && (self.r0..self.r1).contains(&row)
+    }
+
+    pub(crate) fn cells(self) -> impl Iterator<Item = Cell> {
+        (self.r0..self.r1).flat_map(move |row| (self.c0..self.c1).map(move |col| (col, row)))
+    }
+}
+
 /// One layer's tile grid at one raster scale.
 #[derive(Clone, Debug)]
 pub(crate) struct TileGrid {
@@ -57,7 +77,7 @@ pub(crate) struct TileGrid {
     /// The content version each rastered tile holds.
     pub(crate) valid: HashMap<Cell, u64>,
     /// Tiles in the latest frame's prefetch area.
-    pub(crate) wanted: HashSet<Cell>,
+    pub(crate) wanted: CellSpan,
 }
 
 impl TileGrid {
@@ -66,7 +86,7 @@ impl TileGrid {
             raster_scale,
             step: scale_step(raster_scale),
             valid: HashMap::new(),
-            wanted: HashSet::new(),
+            wanted: CellSpan::default(),
         }
     }
 
@@ -88,22 +108,22 @@ impl TileGrid {
     /// Every cell touching `area` (content space). No cells for an area of more than any
     /// window shows ([`MAX_CELLS`]): one that is not finite, or a layer drawn far smaller
     /// than its raster scale.
-    pub(crate) fn cells_in(&self, area: Rect) -> Vec<Cell> {
+    pub(crate) fn cells_in(&self, area: Rect) -> CellSpan {
         let e = self.content_edge();
+        if area.is_empty()
+            || ![area.min.x, area.min.y, area.max.x, area.max.y, e].into_iter().all(f32::is_finite)
+            || e <= 0.0
+        {
+            return CellSpan::default();
+        }
         let (c0, c1) = (to_index((area.min.x / e).floor()), to_index((area.max.x / e).ceil()));
         let (r0, r1) = (to_index((area.min.y / e).floor()), to_index((area.max.y / e).ceil()));
-        // Counted before they are listed, in a width no pair of i32 spans overflows.
-        let span = |a: i32, b: i32| (i64::from(b) - i64::from(a)).max(0);
-        if span(c0, c1).saturating_mul(span(r0, r1)) > MAX_CELLS {
-            return Vec::new();
+        let cols = i64::from(c1) - i64::from(c0);
+        let rows = i64::from(r1) - i64::from(r0);
+        if cols <= 0 || rows <= 0 || cols.saturating_mul(rows) > MAX_CELLS {
+            return CellSpan::default();
         }
-        let mut out = Vec::new();
-        for row in r0..r1 {
-            for col in c0..c1 {
-                out.push((col, row));
-            }
-        }
-        out
+        CellSpan { c0, c1, r0, r1 }
     }
 
     /// Carries tiles whose pixels and clipped extent stay the same across two versions.
@@ -145,7 +165,7 @@ impl TileGrid {
         }
         let cells: Vec<Cell> = self
             .cells_in(area)
-            .into_iter()
+            .cells()
             .filter(|c| self.tile_rect(*c, extent).intersect(area).is_some_and(|r| !r.is_empty()))
             .collect();
         (!cells.is_empty() && cells.iter().all(|c| self.valid.contains_key(c))).then_some(cells)
@@ -155,9 +175,7 @@ impl TileGrid {
 fn tile_rect(edge: f32, scale: f32, (col, row): Cell, extent: Rect) -> Rect {
     let min = Point::new(col as f32 * edge, row as f32 * edge);
     let snap = |v: f32| (v * scale).ceil() / scale;
-    Rect::new(
-        min.x, min.y, (min.x + edge).min(snap(extent.max.x)), (min.y + edge).min(snap(extent.max.y)),
-    )
+    Rect::new(min.x, min.y, (min.x + edge).min(snap(extent.max.x)), (min.y + edge).min(snap(extent.max.y)))
 }
 
 /// A layer's grids: the one at its current raster scale, and grids of earlier scales whose
@@ -272,9 +290,28 @@ mod tests {
     #[test]
     fn an_area_of_endless_cells_lists_none() {
         let grid = TileGrid::new(1.0);
-        assert_eq!(grid.cells_in(Rect::new(0.0, 0.0, 300.0, 300.0)).len(), 4);
-        assert!(grid.cells_in(Rect::new(0.0, 0.0, f32::INFINITY, 1.0e30)).is_empty());
-        assert!(grid.cells_in(Rect::new(f32::NAN, 0.0, f32::NAN, 10.0)).is_empty());
+        assert_eq!(grid.cells_in(Rect::new(0.0, 0.0, 300.0, 300.0)).cells().count(), 4);
+        assert!(grid.cells_in(Rect::new(0.0, 0.0, f32::INFINITY, 1.0e30)).cells().next().is_none());
+        assert!(grid.cells_in(Rect::new(f32::NAN, 0.0, f32::NAN, 10.0)).cells().next().is_none());
         assert_eq!(grid.covering(Rect::new(0.0, 0.0, f32::INFINITY, 10.0), Rect::ZERO), None);
+    }
+
+    #[test]
+    fn cells_reject_invalid_and_unbounded_spans() {
+        let grid = TileGrid::new(1.0);
+        for area in [
+            Rect::new(256.0, -1.0e12, 256.0, 1.0e12),
+            Rect::new(1.0e12, -1.0e12, 2.0e12, 1.0e12),
+            Rect::new(0.0, 0.0, 1.0e12, 1.0e12),
+            Rect::new(f32::NAN, 0.0, 256.0, 256.0),
+            Rect::new(0.0, 0.0, f32::INFINITY, 256.0),
+        ] {
+            assert_eq!(grid.cells_in(area), CellSpan::default(), "{area:?}");
+        }
+        let span = grid.cells_in(Rect::new(-1.0, 255.0, 257.0, 257.0));
+        let cells: Vec<_> = span.cells().collect();
+        assert_eq!(cells, [(-1, 0), (0, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]);
+        assert!(span.contains((-1, 0)));
+        assert!(!span.contains((2, 0)));
     }
 }
