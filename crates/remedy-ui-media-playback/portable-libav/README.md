@@ -2,8 +2,8 @@
 
 This directory builds a decoder library for H.264, AAC, and MP3 from FFmpeg
 9.1. The same C calls work from a native program and an Emscripten worker. The
-shim is a foundation for a Rust playback adapter. It does not change the
-default playback backends.
+shim can be used by the Rust player via the opt-in `portable-libav` feature.
+The default playback backends remain available.
 
 ## Build
 
@@ -47,7 +47,24 @@ exposes tightly packed 8-bit I420 or NV12 planes, or interleaved float32 audio,
 through copying functions. A new receive or flush invalidates the previous
 frame. The caller owns the buffer and can transfer it when copying finishes.
 
-This first ABI bounds packet size, output dimensions, and audio sample counts.
-Other pixel or audio layouts return `RU_AV_UNSUPPORTED`. The eventual adapter
-still needs source I/O, worker lifecycle and backpressure, and audio
-scheduling. Keep the platform's audio device as the playback clock.
+This ABI bounds packet size, output dimensions, and audio sample counts.
+Other pixel or audio layouts return `RU_AV_UNSUPPORTED`.
+
+## Native player
+
+Enable `remedy-ui/portable-libav` and pass a host from
+`remedy_ui::playback::portable_native_host` to `Player::open` or `Player::empty`.
+The constructor accepts the absolute path to a trusted library built from
+the matching shim. Loading a native library runs code, so the application
+must control which library it installs and loads.
+
+The selected host uses the bundled decoders for HLS, the same Rust HLS
+reader as the default host, and the platform's HTTP transport and audio
+output. The decoder reports the first decoded PCM format before the player
+opens its audio device. Other media continue through the platform host.
+
+```sh
+REMEDY_TEST_PORTABLE_LIBAV=/path/to/native-out/libremedy_avcodec.so \
+  cargo test -p remedy-ui-media-playback --features portable-libav --test hls \
+    portable_host_decodes_hls_and_restarts_after_seek -- --ignored
+```

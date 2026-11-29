@@ -407,13 +407,14 @@ fn aaudio() -> Result<&'static AAudio, MediaError> {
 }
 
 struct AndroidHost {
+    hls_codec: super::NativeHlsCodec,
     /// The last HLS stream's decoders, for the next.
     spare: crate::hls::Spare,
 }
 
-pub(super) fn host() -> Result<Arc<dyn MediaHost>, MediaError> {
+pub(super) fn host(hls_codec: super::NativeHlsCodec) -> Result<Arc<dyn MediaHost>, MediaError> {
     ndk()?;
-    Ok(Arc::new(AndroidHost { spare: crate::hls::Spare::default() }))
+    Ok(Arc::new(AndroidHost { hls_codec, spare: crate::hls::Spare::default() }))
 }
 
 impl MediaHost for AndroidHost {
@@ -424,7 +425,7 @@ impl MediaHost for AndroidHost {
     fn open(&self, source: &MediaSource) -> Result<Box<dyn Decoder>, MediaError> {
         // The extractor takes no HLS of its own that seeks and grows as elsewhere: the crate's reader.
         if crate::hls::is_hls(source) {
-            return crate::hls::open(&source.to_url(), Box::new(hls::NdkFetch), &self.spare, || {
+            return self.hls_codec.open(&source.to_url(), Box::new(hls::NdkFetch), &self.spare, || {
                 Ok(Box::new(hls::NdkElementary::new(ndk()?)))
             });
         }
