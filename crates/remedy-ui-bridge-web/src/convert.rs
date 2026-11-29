@@ -529,11 +529,30 @@ pub(crate) fn straight_rgba_into(frame: &[u8], stride: u32, rect: PixelRect, out
     }
 }
 
+static ALPHA_RECIPROCALS: [u32; 256] = {
+    let mut table = [0; 256];
+    let [_, reciprocals @ ..] = &mut table;
+    let mut slots: &mut [u32] = reciprocals;
+    let mut alpha = 1;
+    while let Some((slot, tail)) = slots.split_first_mut() {
+        *slot = (1u32 << 24).div_ceil(alpha);
+        slots = tail;
+        alpha += 1;
+    }
+    table
+};
+
 fn unpremultiply([r, g, b, a]: &mut [u8; 4]) {
-    if *a != 255 && *a != 0 {
-        let a = u32::from(*a);
+    let alpha = *a;
+    if alpha != 255 && alpha != 0 {
+        let reciprocal = ALPHA_RECIPROCALS.get(usize::from(alpha)).copied().unwrap_or_default();
+        let half = u32::from(alpha) / 2;
         for channel in [r, g, b] {
-            *channel = ((u32::from(*channel) * 255 + a / 2) / a).min(255) as u8;
+            // Clamping to alpha preserves saturation and bounds the product below 2^32.
+            // The rounded-up reciprocal adds less than 1/256 to the quotient, below the
+            // 1/alpha gap to the next integer, so truncation gives the exact division.
+            let numerator = u32::from((*channel).min(alpha)) * 255 + half;
+            *channel = (numerator.wrapping_mul(reciprocal) >> 24) as u8;
         }
     }
 }
@@ -960,6 +979,27 @@ mod tests {
         straight_rgba_into(&frame, 5, (4, 0, 1, 1), &mut buffer);
         assert_eq!(buffer, [128, 64, 0, 128]);
         assert_eq!(buffer.as_ptr(), storage);
+    }
+
+    #[test]
+    fn unpremultiply_matches_rounded_division_for_every_byte_and_alpha() {
+        for alpha in 0..=u8::MAX {
+            for channel in 0..=u8::MAX {
+                let rgb = [channel, u8::MAX - channel, channel.rotate_left(3)];
+                let [r, g, b] = rgb;
+                let mut pixel = [r, g, b, alpha];
+                unpremultiply(&mut pixel);
+                let [r, g, b] = rgb.map(|value| {
+                    if matches!(alpha, 0 | 255) {
+                        value
+                    } else {
+                        let alpha = u32::from(alpha);
+                        ((u32::from(value) * 255 + alpha / 2) / alpha).min(255) as u8
+                    }
+                });
+                assert_eq!(pixel, [r, g, b, alpha], "channel {channel}, alpha {alpha}");
+            }
+        }
     }
 
     #[test]
