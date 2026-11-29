@@ -17,9 +17,18 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
 /// The worker confirms that WebGL2 is ready on a 1x1 offscreen canvas.
-const WORKER: &str = "let ready = false; try { if (self.WebGL2RenderingContext && self.OffscreenCanvas) { \
-const gl = new OffscreenCanvas(1, 1).getContext('webgl2'); ready = !!gl; \
-if (gl) { const l = gl.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } } catch (e) {} postMessage(ready);";
+const WORKER: &str = r#"
+let ready = false;
+try {
+    const gl = new OffscreenCanvas(1, 1).getContext("webgl2");
+    ready = !!gl;
+    if (gl) {
+        const loss = gl.getExtension("WEBGL_lose_context");
+        if (loss) loss.loseContext();
+    }
+} catch (_) {}
+postMessage(ready);
+"#;
 
 thread_local! {
     /// The result of the worker probe for this page.
