@@ -227,8 +227,8 @@ fn control(
     bar: RuiShellBar,
     item: &RuiShellItemV2,
     text: &str,
+    screen: kurbo::Rect,
 ) {
-    let screen = kurbo::Rect::new(0., 0., f64::from(bar.width), f64::from(bar.height));
     let raw = kurbo::Rect::new(
         f64::from(item.x),
         f64::from(item.y),
@@ -287,7 +287,7 @@ fn control(
         let cy = raw.y0 + (raw.height() - 16.0) * 0.5;
         let icon = kurbo::Rect::new(cx - 9., cy - 9., cx + 9., cy + 9.);
         if icon.intersect(screen).width() > 0. && icon.intersect(screen).height() > 0. {
-            if item.role == 1 {
+            if item.role == 1 && item.flags & 4 == 0 {
                 for dy in [-6., 1.] {
                     for dx in [-6., 1.] {
                         rounded(
@@ -322,15 +322,14 @@ fn control(
 
 impl Renderer {
     pub(crate) fn new() -> Option<Self> {
-        Some(Self {
-            captions: Captions {
-                font: LabelFont::from_static(FONT)?,
-                raster: GlyphRasterizer::new(),
-                entries: VecDeque::new(),
-                bytes: 0,
-            },
+        Some(Self::with_font(LabelFont::from_static(FONT)?))
+    }
+
+    pub(crate) fn with_font(font: LabelFont) -> Self {
+        Self {
+            captions: Captions { font, raster: GlyphRasterizer::new(), entries: VecDeque::new(), bytes: 0 },
             frame: None,
-        })
+        }
     }
 
     pub(super) fn stops(&mut self, item: &RuiShellItemV2, text: &str) -> Option<Vec<RuiShellStop>> {
@@ -364,13 +363,32 @@ impl Renderer {
         dest: &mut [u32],
         stride: usize,
     ) -> bool {
-        let size = (bar.width as u16, bar.height as u16);
+        self.paint_view(bar, [0, 0, bar.width, bar.height], items, dest, stride)
+    }
+
+    pub(crate) fn paint_view<'a>(
+        &mut self,
+        bar: RuiShellBar,
+        [x, y, w, h]: [u32; 4],
+        items: impl Iterator<Item = (RuiShellItemV2, alloc::borrow::Cow<'a, str>)>,
+        dest: &mut [u32],
+        stride: usize,
+    ) -> bool {
+        let size = (w as u16, h as u16);
         let (f, captions) = self.surface(size);
-        let viewport = kurbo::Rect::new(0., 0., f64::from(bar.width), f64::from(bar.height));
+        let screen = kurbo::Rect::new(0., 0., f64::from(w), f64::from(h));
+        let viewport = kurbo::Rect::new(
+            -f64::from(x),
+            -f64::from(y),
+            f64::from(bar.width - x),
+            f64::from(bar.height - y),
+        );
         solid(&mut f.scene, viewport, bar.border);
         solid(&mut f.scene, viewport.inflate(-1., -1.), bar.panel);
-        for (item, text) in items {
-            control(&mut f.scene, captions, bar, &item, &text);
+        for (mut item, text) in items {
+            item.x = item.x.saturating_sub(x as i32);
+            item.y = item.y.saturating_sub(y as i32);
+            control(&mut f.scene, captions, bar, &item, &text, screen);
         }
         f.scene.flush();
         f.scene.render(&mut f.pixels, &mut f.resources);
