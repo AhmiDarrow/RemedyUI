@@ -1,7 +1,7 @@
 //! Video surfaces on a real view, drawn by the CPU renderer: frames from another thread, the
 //! newest winning, fitting, closing, and what screen readers get.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use remedy_ui_core::input::ScrollPhysics;
@@ -127,6 +127,12 @@ fn a_replacement_page_video_is_placed_without_waiting_for_resize() {
     #[derive(Default)]
     struct PageVideo(Mutex<Vec<Option<PagePlacement>>>);
 
+    impl PageVideo {
+        fn placements(&self) -> MutexGuard<'_, Vec<Option<PagePlacement>>> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+    }
+
     impl GpuPicture for PageVideo {
         fn texture(&self) -> GpuTexture {
             unreachable!("the page draws this video directly")
@@ -141,7 +147,7 @@ fn a_replacement_page_video_is_placed_without_waiting_for_resize() {
         }
 
         fn place(&self, at: Option<PagePlacement>) {
-            self.0.lock().unwrap().push(at);
+            self.placements().push(at);
         }
     }
 
@@ -152,18 +158,19 @@ fn a_replacement_page_video_is_placed_without_waiting_for_resize() {
     let first = Arc::new(PageVideo::default());
     push(&first);
     screen.frame();
-    let first_placement = first.0.lock().unwrap().last().copied().flatten().unwrap();
-    let placements = first.0.lock().unwrap().len();
+    let first_placement = first.placements().last().copied().flatten();
+    assert!(first_placement.is_some());
+    let placements = first.placements().len();
 
     push(&first);
     screen.frame();
-    assert_eq!(first.0.lock().unwrap().len(), placements);
+    assert_eq!(first.placements().len(), placements);
 
     let replacement = Arc::new(PageVideo::default());
     push(&replacement);
     screen.frame();
-    assert_eq!(first.0.lock().unwrap().last(), Some(&None));
-    assert_eq!(replacement.0.lock().unwrap().last(), Some(&Some(first_placement)));
+    assert_eq!(first.placements().last(), Some(&None));
+    assert_eq!(replacement.placements().last(), Some(&first_placement));
 }
 
 #[test]

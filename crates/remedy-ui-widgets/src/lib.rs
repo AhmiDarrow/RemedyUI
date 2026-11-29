@@ -2,6 +2,11 @@
 //!
 //! Each part is a module behind a Cargo feature of the same name.
 
+#![cfg_attr(target_os = "none", no_std)]
+
+#[cfg(feature = "slider")]
+pub mod slider;
+
 #[cfg(feature = "automation")]
 pub mod automation;
 #[cfg(feature = "base")]
