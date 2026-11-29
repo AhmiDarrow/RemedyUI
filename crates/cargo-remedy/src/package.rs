@@ -37,7 +37,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "linux" => crate::platforms::linux(&p, &dist, &mut notes)?,
             "android" => crate::platforms::android(&p, &dist, &mut notes)?,
             "macos" => crate::platforms::macos(&p, &dist, &mut notes)?,
-            "web" => crate::web::package(&p, &crate::web::Options::parse(args), &dist, &mut notes)?,
+            "web" => crate::web::package(&p, &crate::web::Options::parse(args)?, &dist, &mut notes)?,
             other => {
                 return Err(format!("no packaging for `{other}`: use windows, linux, macos, android or web"));
             }
