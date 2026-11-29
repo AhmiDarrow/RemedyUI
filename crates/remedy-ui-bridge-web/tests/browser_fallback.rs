@@ -46,12 +46,12 @@ export function pageContextsTried() { return pageGlAttempts; }
 export function frame() {
   return new Promise(resolve => requestAnimationFrame(resolve));
 }
-export function wheel() {
+export function wheel(x, y) {
   const canvas = document.querySelector('[data-remedy-window] canvas:not([data-raw-handle])');
   if (!canvas) return false;
   const rect = canvas.getBoundingClientRect();
   return !canvas.dispatchEvent(new WheelEvent('wheel', {
-    bubbles: true, cancelable: true, clientX: rect.left + 40, clientY: rect.top + 40, deltaY: 64,
+    bubbles: true, cancelable: true, clientX: rect.left + x, clientY: rect.top + y, deltaY: 64,
   }));
 }
 "#)]
@@ -63,7 +63,7 @@ extern "C" {
     #[wasm_bindgen(js_name = pageContextsTried)]
     fn page_contexts_tried() -> u32;
     fn frame() -> js_sys::Promise;
-    fn wheel() -> bool;
+    fn wheel(x: f64, y: f64) -> bool;
 }
 
 async fn until(mut ready: impl FnMut() -> bool) -> bool {
@@ -85,8 +85,12 @@ async fn blocked_webgl_probe_keeps_cpu_frames_and_wheel_input_working() {
         let app = app.clone();
         let owner = app.clone();
         app.open(WindowSpec::new("WebGL fallback"), move |ui, _| {
-            let content = ui.el("content").height(1024.0);
-            let scroll = ui.el("scroll").scroll().width(200.0).height(160.0).child(content);
+            let content = (0..40).fold(remedy_ui::widgets::column(ui), |column, row| {
+                let label = remedy_ui::widgets::text(ui, format!("Row {row}")).height(32.0);
+                column.child(label)
+            });
+            let scroll = remedy_ui::widgets::scroll(ui).width(200.0).height(160.0).child(content);
+            let scroll = scroll.layout(|layout| layout.grow = 0.0);
             ui.root().child(scroll.clone());
             *shared.borrow_mut() = Some((owner, scroll));
         });
@@ -102,7 +106,10 @@ async fn blocked_webgl_probe_keeps_cpu_frames_and_wheel_input_working() {
             .flatten()
     };
     assert!(until(|| shown_scroll().is_some()).await, "the CPU renderer draws");
-    assert!(wheel(), "the window received and handled wheel input");
+    let bounds = state.borrow().as_ref().and_then(|(_, scroll)| scroll.bounds());
+    let Some(bounds) = bounds else { unreachable!("the scroller was laid out") };
+    let at = bounds.center();
+    assert!(wheel(f64::from(at.x), f64::from(at.y)), "the window received and handled wheel input");
     assert!(until(|| shown_scroll().is_some_and(|offset| offset > 0.0)).await, "scrolling updates the UI");
 
     let attempts = page_contexts_tried();
