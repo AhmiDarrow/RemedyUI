@@ -872,10 +872,17 @@ async fn an_app_runs_in_the_page() {
     // is up, so the renderer waits for a worker's context first (a page froze for minutes
     // before). Making the device itself (pipelines, in a debug build) takes a few seconds.
     watch_gaps();
-    let decided = until(36_000, || renderer(&seen) == Some(RendererKind::Gpu)).await;
+    let graphics_problem = || seen.app.borrow().as_ref().and_then(App::graphics_problem);
+    until(36_000, || renderer(&seen) == Some(RendererKind::Gpu) || graphics_problem().is_some()).await;
+    let decided = renderer(&seen) == Some(RendererKind::Gpu);
     let gap = worst_gap();
     web_sys::console::log_1(&format!("longest stall while the GPU was made: {gap:.0} ms").into());
     assert!(gap < 8000.0, "the page's thread was never stalled for long ({gap:.0} ms)");
+    assert!(
+        decided,
+        "the window moved to the GPU once the browser made the device: {:?}",
+        graphics_problem()
+    );
     let gpu: web_sys::HtmlCanvasElement = document()
         .query_selector("canvas[data-raw-handle]")
         .ok()
@@ -885,7 +892,6 @@ async fn an_app_runs_in_the_page() {
         .must("a canvas");
     let kind = context(&gpu);
     web_sys::console::log_1(&format!("GPU renderer: {decided}, canvas context {kind}").into());
-    assert!(decided, "the window moved to the GPU once the browser made the device");
     assert!(kind == "webgpu" || kind == "webgl2", "the GPU canvas draws with {kind}");
     assert_eq!(
         gpu.style().get_property_value("display").ok().as_deref(),
