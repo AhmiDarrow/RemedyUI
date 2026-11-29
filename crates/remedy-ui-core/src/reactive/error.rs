@@ -1,7 +1,7 @@
 //! Errors from reactive operations.
 
-use std::fmt;
-use std::panic::Location;
+use core::fmt;
+use core::panic::Location;
 
 /// Why a reactive operation could not be done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +38,7 @@ impl fmt::Display for ReactiveError {
     }
 }
 
-impl std::error::Error for ReactiveError {}
+impl core::error::Error for ReactiveError {}
 
 impl ReactiveError {
     /// Turns the error into a panic that names where the node was created. Used by the

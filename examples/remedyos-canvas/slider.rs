@@ -1,10 +1,12 @@
-use super::{HEIGHT, Message, WIDTH, log, present};
+use super::WIDTH;
+#[cfg(not(feature = "retained"))]
+use super::{HEIGHT, Message, log, present};
 use remedy_ui_engine::raster::{RenderContext, kurbo, peniko::Color, rounded_path};
 use remedy_ui_widgets::slider::{SliderKey, SliderRange, SliderStyle};
 
-const RANGE: SliderRange = SliderRange::new(0.0, 100.0, 25.0);
+pub(super) const RANGE: SliderRange = SliderRange::new(0.0, 100.0, 25.0);
 
-fn draw(scene: &mut RenderContext, value: f64) {
+pub(super) fn draw(scene: &mut RenderContext, value: f64, height: f32) {
     let style = SliderStyle {
         track: Color::from_rgb8(0x12, 0x34, 0x56),
         fill: Color::from_rgb8(0xde, 0x70, 0x21),
@@ -12,7 +14,7 @@ fn draw(scene: &mut RenderContext, value: f64) {
         thumb_width: Some(24.0),
         track_height: 8.0,
     };
-    RANGE.paint(value, false, [WIDTH as f32, HEIGHT as f32], style, |bounds, radius, color| {
+    RANGE.paint(value, false, [WIDTH as f32, height], style, |bounds, radius, color| {
         let [x0, y0, x1, y1] = bounds.map(f64::from);
         let rect = kurbo::Rect::new(x0, y0, x1, y1);
         scene.set_paint(color);
@@ -20,7 +22,7 @@ fn draw(scene: &mut RenderContext, value: f64) {
     });
 }
 
-fn extended_key(code: usize) -> Option<SliderKey> {
+pub(super) fn extended_key(code: usize) -> Option<SliderKey> {
     Some(match code {
         72 => SliderKey::Up,
         80 => SliderKey::Down,
@@ -34,6 +36,7 @@ fn extended_key(code: usize) -> Option<SliderKey> {
     })
 }
 
+#[cfg(not(feature = "retained"))]
 pub(super) fn run(id: usize, x: usize, y: usize) -> Option<()> {
     let mut value = 25.0;
     let mut dragging = false;
@@ -41,7 +44,7 @@ pub(super) fn run(id: usize, x: usize, y: usize) -> Option<()> {
     let mut dirty = true;
     loop {
         if dirty {
-            present(id, |scene| draw(scene, value))?;
+            present(id, |scene| draw(scene, value, HEIGHT as f32))?;
             frame += 1;
             log(format_args!("frame={frame}|x={x}|y={y}|control=slider|value={value}"));
             dirty = false;
