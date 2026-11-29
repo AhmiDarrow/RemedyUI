@@ -112,6 +112,31 @@ fn gpu_damage_frames_equal_full_redraws() {
 }
 
 #[test]
+fn gpu_holes_erase_an_opaque_window_background() {
+    let mut gpu = gpu();
+    let mut comp = Compositor::new(W, H, 1.0, ScrollPhysics::CLAMPED);
+    let bounds = Rect::new(0.0, 0.0, W as f32, H as f32);
+    let root = Layer::new(LayerId(1), bounds, DisplayList::new());
+    comp.commit(LayerTree::new(vec![root.clone()]));
+    let first = gpu.present_to_frame(&comp.frame(Duration::ZERO), W, H, Color::BLACK).unwrap();
+    assert_eq!(first.pixel(45, 45), Some([0, 0, 0, 255]));
+
+    let mut hole = Layer::new(LayerId(2), Rect::new(30.0, 30.0, 60.0, 60.0), DisplayList::new());
+    hole.hole = true;
+    comp.commit(LayerTree::new(vec![root.with_child(hole)]));
+    let plan = comp.frame(Duration::from_millis(16));
+    let partial = gpu.present_to_frame(&plan, W, H, Color::BLACK).unwrap();
+    assert!(gpu.last_composited() < u64::from(W * H));
+    assert_eq!(partial.pixel(45, 45), Some([0, 0, 0, 0]));
+    assert_eq!(partial.pixel(10, 10), Some([0, 0, 0, 255]));
+
+    let target = gpu.renderer().create_target(W, H).unwrap();
+    gpu.present(&plan, &target, Color::BLACK).unwrap();
+    let full = gpu.renderer().read_back(&target).unwrap();
+    assert_eq!(worst(&partial, &full), 0);
+}
+
+#[test]
 fn hidpi_damage_frames_equal_full_redraws_and_match_the_cpu() {
     // 512-pixel tiles, glass on a grid twice the blur's reach, filters bounded at scale 2.
     let (w, h) = (W * 2, H * 2);
