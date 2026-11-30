@@ -8,6 +8,24 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-11-30
+
+### Added
+
+- Freestanding apps can embed RemedyUI's reactive runtime and retained element tree in
+  application-owned threads. RemedyOS examples exercise scoped signals, keyboard focus and pointer input.
+- Freestanding rendering supports CPU rasterization, pitched framebuffer output, outline text and
+  shared sliders. The RemedyOS shell port adds a C interface for vector layers, editable text,
+  host-supplied fonts and tiles of larger panels.
+- Freestanding controls can expose a reading-order accessibility tree and incremental AccessKit
+  updates, with protected text redacted.
+- Media players can configure subtitle font families and size.
+
+### Fixed
+
+- Browser playback places a replacement video as soon as it has dimensions, including when
+  playback switches sources in Firefox. It reuses the video element's identity across frames.
+
 ## [1.4.0] - 2026-11-29
 
 ### Added
