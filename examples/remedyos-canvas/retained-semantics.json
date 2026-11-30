@@ -1,0 +1,7 @@
+[
+  {"a":25,"b":75,"focus":"upper","sliders":2,"redacted":1},
+  {"a":50,"b":75,"focus":"upper","sliders":2,"redacted":1},
+  {"a":50,"b":75,"focus":"lower","sliders":2,"redacted":1},
+  {"a":50,"b":50,"focus":"lower","sliders":2,"redacted":1},
+  {"a":75,"b":50,"focus":"upper","sliders":2,"redacted":1}
+]
