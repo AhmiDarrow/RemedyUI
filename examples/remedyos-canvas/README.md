@@ -66,3 +66,12 @@ remedy lab run retained466 raw -- -CanvasElf $elf -CanvasCase $case
 ```
 
 The fixture checks 60 pixels across five scanouts, including the focus indicator and each slider's thumb, track and fill. The final client record reports `retained=1|cleanup=2|tls=preserved|worker=joined` once both controls have released their signals and effects.
+
+The retained app also describes each slider's current value, bounds and focus in its in-process accessibility tree. The frame record reads the two values and the focus from the tree's reading order. Before the first frame a synthetic password field checks that the reader view and AccessKit update both omit its value.
+
+For a boot lab with `-CanvasFrameFields`, pass the semantic expectations alongside the pixel fixture. Each frame must match both before the lab sends the next input.
+
+```powershell
+$fields = Join-Path (Split-Path $case) 'retained-semantics.json'
+remedy lab run retained-semantics raw -- -CanvasElf $elf -CanvasCase $case -CanvasFrameFields $fields
+```
