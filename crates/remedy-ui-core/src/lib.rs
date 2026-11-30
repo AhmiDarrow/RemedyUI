@@ -1,6 +1,7 @@
 //! Base types shared by every RemedyUI crate.
 //!
 //! Freestanding targets (`target_os = "none"`) can use [`Arena`] and [`Id`] with an allocator.
+//! Enable `embedded-a11y` for control semantics, focus and incremental AccessKit updates.
 //! Enable `embedded-reactive` for reactive state in an application with its own thread-local storage.
 
 #![cfg_attr(target_os = "none", no_std)]
@@ -51,7 +52,7 @@ pub mod color_matrix;
 pub mod edition;
 #[cfg(not(target_os = "none"))]
 pub mod exec;
-#[cfg(any(not(target_os = "none"), feature = "embedded-tree"))]
+#[cfg(any(not(target_os = "none"), feature = "embedded-tree", feature = "embedded-a11y"))]
 pub mod geometry;
 #[cfg(not(target_os = "none"))]
 pub mod scrollbar;
@@ -72,7 +73,7 @@ pub use color::Color;
 pub use color_matrix::ColorMatrix;
 #[cfg(not(target_os = "none"))]
 pub use edition::{Edition, ParseEditionError};
-#[cfg(any(not(target_os = "none"), feature = "embedded-tree"))]
+#[cfg(any(not(target_os = "none"), feature = "embedded-tree", feature = "embedded-a11y"))]
 pub use geometry::{CornerRadii, Insets, Point, Rect, Size, Vec2};
 #[cfg(not(target_os = "none"))]
 pub use scrollbar::{ScrollbarColor, ScrollbarVisibility, ScrollbarWidth};
@@ -81,7 +82,7 @@ pub use text::{LineHeight, TextAlign, TextTransform};
 #[cfg(not(target_os = "none"))]
 pub use units::Scale;
 
-#[cfg(not(target_os = "none"))]
+#[cfg(any(not(target_os = "none"), feature = "embedded-a11y"))]
 pub mod a11y;
 #[cfg(not(target_os = "none"))]
 pub mod host;

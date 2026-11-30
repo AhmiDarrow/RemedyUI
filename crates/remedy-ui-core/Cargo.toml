@@ -13,6 +13,7 @@ categories.workspace = true
 
 [features]
 default = []
+embedded-a11y = ["dep:accesskit", "dep:core_maths"]
 embedded-reactive = ["dep:spin"]
 embedded-tree = ["embedded-reactive", "dep:core_maths", "dep:tracing"]
 geometry-serde = ["dep:serde", "serde/derive"]
@@ -28,6 +29,7 @@ taffy = { version = "=0.15.1", default-features = false, features = ["std", "taf
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "none")'.dependencies]
+accesskit = { version = "=0.25.2", optional = true }
 spin = { version = "=0.9.9", default-features = false, features = ["mutex", "spin_mutex", "once"], optional = true }
 core_maths = { version = "=0.1.1", optional = true }
 serde = { version = "=1.0.229", default-features = false, optional = true }
