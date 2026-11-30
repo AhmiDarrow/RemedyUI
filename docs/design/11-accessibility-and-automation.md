@@ -25,7 +25,13 @@ Building it once and building it well serves all three.
 
 ## Platform adapters
 
-AccessKit adapters take the tree to UI Automation on Windows, NSAccessibility on macOS, AT-SPI on Linux and the Android accessibility bridge. On RemedyOS it goes over a semantics wire. The tree is built only when a client connects, then updated incrementally from `SEMANTICS`-dirty elements each frame ([00](00-principles-and-modularity.md)).
+AccessKit adapters take the tree to UI Automation on Windows, NSAccessibility on macOS, AT-SPI on Linux and the Android accessibility bridge. The tree is built only when a client connects, then updated incrementally from `SEMANTICS`-dirty elements each frame ([00](00-principles-and-modularity.md)).
+
+Freestanding apps with an allocator can enable `remedy-ui-core/embedded-a11y` and use
+`A11yTree` directly. The app supplies its controls' semantics, child order and focus.
+`reader_view()` returns the reading order in-process. After a client connects, `take_update()`
+returns AccessKit updates for the host adapter. A RemedyOS adapter would carry those updates
+over the planned semantics wire.
 
 ## Beyond screen readers
 
