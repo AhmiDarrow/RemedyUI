@@ -23,7 +23,12 @@
 //! assert_eq!(update, Some(2));
 //! ```
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use alloc::{borrow::ToOwned, collections::BTreeSet, format, string::String, vec, vec::Vec};
+
+#[cfg(target_os = "none")]
+use alloc::collections::{BTreeMap as NodeMap, BTreeSet as NodeSet};
+#[cfg(not(target_os = "none"))]
+use std::collections::{HashMap as NodeMap, HashSet as NodeSet};
 
 use crate::{Point, Rect, Size, Vec2};
 use accesskit::{Node, NodeId, Rect as AkRect, TreeId, TreeInfo, TreeUpdate};
@@ -589,15 +594,15 @@ impl Semantics {
 #[derive(Debug)]
 pub struct A11yTree {
     root: u64,
-    nodes: HashMap<u64, (Semantics, Vec<u64>)>,
-    parents: HashMap<u64, u64>,
+    nodes: NodeMap<u64, (Semantics, Vec<u64>)>,
+    parents: NodeMap<u64, u64>,
     focus: u64,
     dirty: BTreeSet<u64>,
     connected: bool,
     sent_once: bool,
     /// What a modal showing makes inert: the siblings of it and of each of its ancestors (so
     /// everything outside it), hidden from assistive technology while it shows.
-    inert: HashSet<u64>,
+    inert: NodeSet<u64>,
     /// Device pixels per logical pixel: bounds are logical, assistive technology reads
     /// device pixels, so the root carries this scale.
     scale: f64,
@@ -619,13 +624,13 @@ impl A11yTree {
     pub fn new(root: u64) -> Self {
         A11yTree {
             root,
-            nodes: HashMap::new(),
-            parents: HashMap::new(),
+            nodes: NodeMap::new(),
+            parents: NodeMap::new(),
             focus: root,
             dirty: BTreeSet::new(),
             connected: false,
             sent_once: false,
-            inert: HashSet::new(),
+            inert: NodeSet::new(),
             scale: 1.0,
         }
     }
@@ -660,7 +665,7 @@ impl A11yTree {
     pub fn set_children(&mut self, id: u64, children: &[u64]) {
         let old = match self.nodes.get_mut(&id) {
             Some((_, c)) if c.as_slice() == children => return,
-            Some((_, c)) => std::mem::replace(c, children.to_vec()),
+            Some((_, c)) => core::mem::replace(c, children.to_vec()),
             None => Vec::new(),
         };
         for &c in children {
@@ -669,7 +674,7 @@ impl A11yTree {
         self.mark(id);
         // A child that joins may never have been sent (it was detached, or merged away where
         // it was), nor what is under it.
-        let had: HashSet<u64> = old.into_iter().collect();
+        let had: NodeSet<u64> = old.into_iter().collect();
         for &c in children {
             if !had.contains(&c) {
                 self.mark_subtree(c);
@@ -741,7 +746,7 @@ impl A11yTree {
         if !self.connected || !self.sent_once {
             return;
         }
-        let mut seen = HashSet::new();
+        let mut seen = NodeSet::new();
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
             if !seen.insert(n) {
@@ -758,11 +763,11 @@ impl A11yTree {
     /// those: whether each is inside a merging ancestor (and so not exposed on its own). Each
     /// path up is walked once however many of `ids` share it, so this is linear in the
     /// tree's size at any depth.
-    fn merge_context(&self, ids: &[u64]) -> (BTreeSet<u64>, HashMap<u64, bool>) {
+    fn merge_context(&self, ids: &[u64]) -> (BTreeSet<u64>, NodeMap<u64, bool>) {
         let merges = |id: u64| self.nodes.get(&id).is_some_and(|(s, _)| s.merge);
         // Up from each element, collecting mergers, to the first element already walked
         // past: everything above that one was collected by the walk that first got there.
-        let mut walked: HashSet<u64> = HashSet::new();
+        let mut walked: NodeSet<u64> = NodeSet::new();
         let mut mergers = BTreeSet::new();
         for &id in ids {
             if !walked.insert(id) {
@@ -781,7 +786,7 @@ impl A11yTree {
         }
         // Inside a merger: the parent merges or is inside one. Up to the first element known,
         // then down, so each is worked out once.
-        let mut inside: HashMap<u64, bool> = HashMap::new();
+        let mut inside: NodeMap<u64, bool> = NodeMap::new();
         let mut path = Vec::new();
         for &id in ids.iter().chain(&mergers) {
             path.clear();
@@ -810,7 +815,7 @@ impl A11yTree {
         if s.merge {
             let mut stack: Vec<u64> = children.iter().rev().copied().collect();
             // Child lists that loop, or name one element twice, are read once.
-            let mut seen = HashSet::from([id]);
+            let mut seen = NodeSet::from([id]);
             while let Some(c) = stack.pop() {
                 let Some((cs, cc)) = self.nodes.get(&c) else { continue };
                 if cs.hidden || !seen.insert(c) {
@@ -952,7 +957,7 @@ impl A11yTree {
         let inert = self.inert_now();
         let mut out = Vec::new();
         let mut stack = vec![(self.root, 0usize, Vec2::ZERO)];
-        let mut seen = HashSet::new();
+        let mut seen = NodeSet::new();
         while let Some((id, depth, parent_origin)) = stack.pop() {
             let Some((s, children)) = self.nodes.get(&id) else { continue };
             // Child lists that loop are walked once.
@@ -1025,8 +1030,8 @@ impl A11yTree {
 
     /// What the showing modal makes inert ([`Semantics::modal`]): the siblings of it and of
     /// each of its ancestors. With several, the newest element's.
-    fn inert_now(&self) -> HashSet<u64> {
-        let mut out = HashSet::new();
+    fn inert_now(&self) -> NodeSet<u64> {
+        let mut out = NodeSet::new();
         let modal =
             self.nodes.iter().filter(|(id, (s, _))| s.modal && self.showing(**id)).map(|(id, _)| *id).max();
         let Some(mut cur) = modal else { return out };
@@ -1046,7 +1051,7 @@ impl A11yTree {
     /// still count: they are sent to AccessKit as hidden, not dropped. `known` holds the
     /// answers found so far in one update, so a chain of ancestors is walked once however
     /// many of its nodes are asked about (a tree 20,000 levels deep stays linear work).
-    fn attached(&self, id: u64, known: &mut HashMap<u64, bool>) -> bool {
+    fn attached(&self, id: u64, known: &mut NodeMap<u64, bool>) -> bool {
         let mut path = Vec::new();
         let mut cur = id;
         let answer = loop {
@@ -1111,8 +1116,8 @@ impl A11yTree {
             self.dirty.extend(changed);
             self.inert = inert;
         }
-        let (ids, inside): (Vec<u64>, HashMap<u64, bool>) = if self.sent_once {
-            let changed: Vec<u64> = std::mem::take(&mut self.dirty).into_iter().collect();
+        let (ids, inside): (Vec<u64>, NodeMap<u64, bool>) = if self.sent_once {
+            let changed: Vec<u64> = core::mem::take(&mut self.dirty).into_iter().collect();
             // A change inside a merging element changes its label too.
             let (mergers, inside) = self.merge_context(&changed);
             let ids: BTreeSet<u64> = changed.into_iter().chain(mergers).collect();
@@ -1121,7 +1126,7 @@ impl A11yTree {
             self.dirty.clear();
             let mut all = Vec::new();
             let mut stack = vec![self.root];
-            let mut seen = HashSet::new();
+            let mut seen = NodeSet::new();
             while let Some(id) = stack.pop() {
                 // Child lists that loop, or name one element twice, send it once.
                 if !seen.insert(id) {
@@ -1135,9 +1140,9 @@ impl A11yTree {
                 }
             }
             // The walk never goes into a merging element: nothing in it is merged away.
-            (all, HashMap::new())
+            (all, NodeMap::new())
         };
-        let mut attached = HashMap::new();
+        let mut attached = NodeMap::new();
         self.focus = self.resolved_focus(&mut attached);
         // Orphan dirty nodes must not go in the same update as a parent that dropped them:
         // accesskit_consumer then both "updates" and removes the id, and unwraps at tree.rs:647.
@@ -1168,7 +1173,7 @@ impl A11yTree {
 
     /// A node the AccessKit consumer can look up: attached to the root and not merged away.
     /// Otherwise the nearest exposed ancestor, or the window.
-    fn resolved_focus(&self, attached: &mut HashMap<u64, bool>) -> u64 {
+    fn resolved_focus(&self, attached: &mut NodeMap<u64, bool>) -> u64 {
         let mut cur = self.focus;
         // A cycle or a long parent chain must not loop; the root is always a safe landing.
         for _ in 0..self.nodes.len().saturating_add(1) {
