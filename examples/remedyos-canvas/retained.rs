@@ -3,6 +3,7 @@ use alloc::rc::Rc;
 use core::cell::Cell;
 use remedy_ui_core::{
     Point, Rect,
+    a11y::{A11yTree, Action, Role, Semantics},
     reactive::{Effect, Signal, on_cleanup},
     tree::{ElementId, Phase, Tree},
 };
@@ -62,8 +63,29 @@ impl Control {
     }
 }
 
+fn semantic_id(id: ElementId) -> u64 {
+    (u64::from(id.generation()) << 32) | u64::from(id.index())
+}
+
+fn protected_value_redacted() -> Option<()> {
+    let mut fixture = A11yTree::new(1);
+    fixture.set(1, Semantics::new(Role::PasswordInput).label("Password").value("fixture value"));
+    fixture.connect();
+    let update = fixture.take_update()?;
+    let view = fixture.reader_view();
+    let [field] = view.as_slice() else { return None };
+    let [(_, node)] = update.nodes.as_slice() else { return None };
+    (field.role == Role::PasswordInput
+        && field.name.as_deref() == Some("Password")
+        && field.value.is_none()
+        && node.label() == Some("Password")
+        && node.value().is_none())
+    .then_some(())
+}
+
 struct Window {
     tree: Tree,
+    semantics: A11yTree,
     controls: [Control; 2],
     route: Rc<Cell<u8>>,
 }
@@ -82,13 +104,45 @@ impl Window {
         let a = Control::mount(&tree, "upper", 0, 25.0, route.clone())?;
         let b = Control::mount(&tree, "lower", 1, 75.0, route.clone())?;
         tree.focus(a.id).ok()?.then_some(())?;
-        Some(Self { tree, controls: [a, b], route })
+        let root = semantic_id(tree.root());
+        let mut semantics = A11yTree::new(root);
+        semantics.set(root, Semantics::new(Role::Window).label("Sliders"));
+        Some(Self { tree, semantics, controls: [a, b], route })
     }
 
     fn adjust(&self, id: ElementId, event: Adjust) -> Option<()> {
         self.route.set(0);
         let dispatch = self.tree.dispatch(id, &event).ok()?;
         (dispatch.handlers_run == 3 && dispatch.handled_by == Some(id) && self.route.get() == 3).then_some(())
+    }
+
+    fn report_frame(&mut self, frame: u32, x: usize, y: usize) -> Option<()> {
+        for control in &self.controls {
+            self.semantics.set(
+                semantic_id(control.id),
+                Semantics::new(Role::Slider)
+                    .label(self.tree.name(control.id)?)
+                    .numeric(control.value.get(), 0.0, 100.0)
+                    .bounds(self.tree.bounds(control.id)?)
+                    .action(Action::Increment)
+                    .action(Action::Decrement),
+            );
+        }
+        self.semantics.set_children(
+            semantic_id(self.tree.root()),
+            &self.controls.each_ref().map(|c| semantic_id(c.id)),
+        );
+        self.semantics.set_focus(semantic_id(self.tree.focused()?));
+        let view = self.semantics.reader_view();
+        let [_, a, b] = view.as_slice() else { return None };
+        if a.role != Role::Slider || b.role != Role::Slider || a.focused == b.focused {
+            return None;
+        }
+        let focus = if a.focused { "upper" } else { "lower" };
+        let upper = a.value.as_deref()?.parse::<u32>().ok()?;
+        let lower = b.value.as_deref()?.parse::<u32>().ok()?;
+        log(format_args!("frame={frame}|x={x}|y={y}|a={upper}|b={lower}|focus={focus}|sliders=2|redacted=1"));
+        Some(())
     }
 
     fn draw(&self, scene: &mut RenderContext) {
@@ -118,7 +172,8 @@ impl Window {
 }
 
 fn window(id: usize, x: usize, y: usize) -> Option<()> {
-    let window = Window::new()?;
+    protected_value_redacted()?;
+    let mut window = Window::new()?;
     let mut dirty = true;
     let mut frame = 0;
     let mut dragging = None;
@@ -126,13 +181,7 @@ fn window(id: usize, x: usize, y: usize) -> Option<()> {
         if dirty {
             present(id, |scene| window.draw(scene))?;
             frame += 1;
-            let [a, b] = &window.controls;
-            log(format_args!(
-                "frame={frame}|x={x}|y={y}|a={}|b={}|focus={}",
-                a.painted.get() as u32,
-                b.painted.get() as u32,
-                if window.tree.focused() == Some(a.id) { "upper" } else { "lower" }
-            ));
+            window.report_frame(frame, x, y)?;
             dirty = false;
         }
         let event = Message::call(format_args!("REMEDY|canvas|op=event|id={id}"))?;
