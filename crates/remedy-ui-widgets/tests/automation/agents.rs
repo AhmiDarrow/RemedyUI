@@ -274,6 +274,27 @@ fn confirming_grants_ask_before_every_action() {
 }
 
 #[test]
+fn revoking_access_invalidates_an_open_confirmation() {
+    let mut t = T::new();
+    let (noise, _, _) = settings(&mut t);
+    let agents = Agents::new(&t.ui, None);
+    let token = agents.grant("helper", Scope::ActWithConfirmation, None);
+    t.frame();
+    let id = find(&agents.snapshot(&token).must("granted").tree, "Noise suppression").must("switch").id;
+    let outcome = Rc::new(Cell::new(None));
+    let result = outcome.clone();
+    assert_eq!(agents.act(&token, id, AgentAction::Click, move |r| result.set(Some(r))), Answer::Asking);
+    agents.revoke("helper");
+    let _ = agents.grant("helper", Scope::Act, None);
+    t.fire();
+    let allow = trusted(&t.ui, "Allow").must("asked");
+    assert!(t.ui.accessibility_action(allow.node_id(), remedy_ui_core::a11y::Action::Click));
+    t.frame();
+    assert_eq!(outcome.take(), Some(Err(Refused::NoAccess)));
+    assert!(!noise.get());
+}
+
+#[test]
 fn locked_and_hidden_content_is_out_of_reach_and_grants_expire() {
     let mut t = T::new();
     let _ = settings(&mut t);
