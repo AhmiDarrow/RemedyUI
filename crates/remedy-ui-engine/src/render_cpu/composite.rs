@@ -153,6 +153,8 @@ impl CpuCompositor {
         drop(tile_raster);
         self.last_raster = (pixels, started.elapsed());
         let (w, h) = size16(width, height)?;
+        let stride = usize::from(w) * 4;
+        let frame_len = stride.checked_mul(usize::from(h)).ok_or(RenderError::BadSize)?;
 
         // Keep the last frame and composite each redraw rectangle into it. A new size,
         // the first frame, or damage over most of the window draws it all.
@@ -161,7 +163,7 @@ impl CpuCompositor {
         let damage = plan.redraw_rects(width, height, reuse, 0.0);
         let mut frame = match self.last.take() {
             Some(f) if (f.width, f.height) == (width, height) => f.pixels,
-            _ => vec![0u8; usize::from(w) * usize::from(h) * 4],
+            _ => vec![0u8; frame_len],
         };
         self.composited = 0;
         if !damage.is_empty() {
@@ -193,10 +195,13 @@ impl CpuCompositor {
                         .iter()
                         .any(|region| region.intersect(area).is_some_and(|overlap| !overlap.is_empty()));
                 let ctx = self.record(plan, background, area, rw, rh, serial);
-                // A full redraw can raster directly into the retained frame. Smaller regions
-                // use contiguous scratch pixels because the retained frame has a wider stride.
-                if (rw, rh) == (w, h) {
-                    let target = PixmapMut::new(w, h, &mut frame).ok_or(RenderError::BadSize)?;
+                // Full-width damage is contiguous in the retained frame. Narrower regions
+                // use scratch pixels because the retained frame has a wider stride.
+                if rw == w {
+                    let rows = frame
+                        .get_mut(usize::from(y0) * stride..usize::from(y1) * stride)
+                        .ok_or(RenderError::BadSize)?;
+                    let target = PixmapMut::new(w, rh, rows).ok_or(RenderError::BadSize)?;
                     ctx.render(target, &mut resources);
                     self.ctx.keep(ctx, serial);
                     continue;
