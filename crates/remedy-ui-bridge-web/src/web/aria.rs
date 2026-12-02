@@ -84,22 +84,25 @@ impl Mirror {
             let modified = e
                 .dyn_ref::<web_sys::MouseEvent>()
                 .is_some_and(|m| m.ctrl_key() || m.meta_key() || m.shift_key());
-            if modified && let Some(href) = link_href(e.target()) {
+            let Some(w) = super::driver().and_then(|d| d.window(window)) else { return };
+            if let Some((id, href)) = w.aria.target(e.target(), Action::Click) {
                 e.prevent_default();
-                open_link(&href);
-                return;
-            }
-            if let Some(id) = node_of(e.target()) {
-                e.prevent_default();
-                action(window, id, Action::Click);
+                if modified && let Some(href) = href {
+                    dom::open_link(&href);
+                } else {
+                    action(window, id, Action::Click);
+                }
             }
         });
         // A middle click on a link opens it in a new tab too.
         let middle = Listener::new(&self.root_el, "auxclick", move |e| {
             let is_middle = e.dyn_ref::<web_sys::MouseEvent>().is_some_and(|m| m.button() == 1);
-            if is_middle && let Some(href) = link_href(e.target()) {
+            if is_middle
+                && let Some(w) = super::driver().and_then(|d| d.window(window))
+                && let Some((_, Some(href))) = w.aria.target(e.target(), Action::Click)
+            {
                 e.prevent_default();
-                open_link(&href);
+                dom::open_link(&href);
             }
         });
         let focus = Listener::new(&self.root_el, "focusin", move |e| {
@@ -107,13 +110,38 @@ impl Mirror {
             if w.aria.moving_focus.get() {
                 return;
             }
-            if let Some(id) = node_of(e.target())
+            if let Some((id, _)) = w.aria.target(e.target(), Action::Focus)
                 && w.aria.focus.get() != Some(id)
             {
                 action(window, id, Action::Focus);
             }
         });
         *self.listeners.borrow_mut() = vec![click, middle, focus];
+    }
+
+    // DOM attributes are locators. The live mirror entry determines the action and URL.
+    fn target(
+        &self,
+        target: Option<web_sys::EventTarget>,
+        action: Action,
+    ) -> Option<(NodeId, Option<String>)> {
+        let el = target?.dyn_into::<web_sys::Element>().ok()?.closest("[data-node]").ok()??;
+        let id = NodeId(el.get_attribute("data-node")?.parse().ok()?);
+        let nodes = self.nodes.borrow();
+        let entry = nodes.get(&id)?;
+        let node = &entry.node;
+        if &el != entry.el.unchecked_ref::<web_sys::Element>()
+            || node.is_hidden()
+            || (action == Action::Click && node.is_disabled())
+            || !node.supports_action(action)
+            || el.closest("[inert]").ok().flatten().is_some()
+        {
+            return None;
+        }
+        let href = (action == Action::Click)
+            .then(|| node.url().filter(|url| convert::link_href_allowed(url)).map(str::to_owned))
+            .flatten();
+        Some((id, href))
     }
 
     /// The name of the node with focus, for the hidden text field that stands in for it.
@@ -153,6 +181,10 @@ impl Mirror {
                 match nodes.get_mut(&id) {
                     Some(e) if e.node.url().is_some() == node.url().is_some() => {
                         if e.node.children() != node.children() {
+                            if e.node.children().is_empty() {
+                                // The old leaf's text would otherwise sit beside the new children.
+                                e.el.set_text_content(None);
+                            }
                             reordered.push(id);
                             reposition = true;
                         }
@@ -166,7 +198,7 @@ impl Mirror {
                             }
                         }
                         if e.node != node {
-                            apply(&e.el, &node, id);
+                            apply(&e.el, &node);
                         }
                         e.node = node;
                     }
@@ -178,7 +210,10 @@ impl Mirror {
                         // without letting the browser paint a second ring over it.
                         dom::style(&el, &[("margin", "0"), ("padding", "0"), ("outline", "none")]);
                         let _ = el.set_attribute("data-node", &id.0.to_string());
-                        apply(&el, &node, id);
+                        apply(&el, &node);
+                        if tag == "A" {
+                            let _ = el.set_attribute("rel", "noopener noreferrer");
+                        }
                         if let Some(old) = old {
                             // It became a link or stopped being one: same place, new tag.
                             let _ = old.el.replace_with_with_node_1(&el);
@@ -317,7 +352,7 @@ impl Mirror {
 }
 
 /// Shows a node: its role and ARIA attributes, its text, and whether actions find it.
-fn apply(el: &HtmlElement, node: &Node, _id: NodeId) {
+fn apply(el: &HtmlElement, node: &Node) {
     dom::attr(el, "role", convert::aria_role(node.role()));
     if el.tag_name() == "A" {
         dom::attr(el, "href", node.url().filter(|u| convert::link_href_allowed(u)));
@@ -378,32 +413,6 @@ impl Placement {
     }
 }
 
-/// Opens a mirror link's address in a new tab. The address is the link's own (`#/settings`,
-/// a path under the router's base, `https://…`), so it opens as the browser would open the
-/// `<a href>`: the app's own pages as they are, another site's without a way back into this
-/// page, and nothing that is neither.
-fn open_link(href: &str) {
-    let Some(w) = web_sys::window() else { return };
-    if href.starts_with(['#', '/']) && !href.starts_with("//") {
-        let _ = w.open_with_url_and_target(href, "_blank");
-    } else if remedy_ui_core::host::is_openable_url(href) {
-        let _ = w.open_with_url_and_target_and_features(href, "_blank", "noopener,noreferrer");
-    }
-}
-
-/// The address of the app's link an event happened on (a mirror `<a href>`), if any.
-fn link_href(target: Option<web_sys::EventTarget>) -> Option<String> {
-    let el = target?.dyn_into::<web_sys::Element>().ok()?;
-    el.closest("a[href]").ok()??.get_attribute("href")
-}
-
-/// The node an event happened on (its element or one inside it).
-fn node_of(target: Option<web_sys::EventTarget>) -> Option<NodeId> {
-    let el = target?.dyn_into::<web_sys::Element>().ok()?;
-    let node = el.closest("[data-node]").ok()??;
-    node.get_attribute("data-node")?.parse::<u64>().ok().map(NodeId)
-}
-
 fn action(window: WindowId, target: NodeId, action: Action) {
     let tree = super::driver().and_then(|d| d.window(window)).map_or(TreeId::ROOT, |w| w.aria.tree.get());
     let request = ActionRequest { action, target_tree: tree, target_node: target, data: None };
@@ -418,6 +427,43 @@ mod tests {
     use super::*;
 
     wasm_bindgen_test_configure!(run_in_browser);
+
+    #[wasm_bindgen_test]
+    fn actions_use_live_mirror_entries_and_the_model_url() {
+        let root_el = dom::element::<HtmlElement>("div").unwrap_or_else(|| unreachable!("mirror root"));
+        let mirror = Mirror::new(root_el.clone(), WindowId(1));
+        let (root_id, link_id) = (NodeId(1), NodeId(2));
+        let mut root = Node::new(Role::Window);
+        root.set_children(vec![link_id]);
+        let mut link = Node::new(Role::Link);
+        link.set_url("#/settings");
+        link.add_action(Action::Click);
+        mirror.update(TreeUpdate {
+            nodes: vec![(root_id, root), (link_id, link.clone())],
+            tree: Some(TreeInfo::new(root_id)),
+            tree_id: TreeId::ROOT,
+            focus: link_id,
+        });
+        let el = mirror.focused_element().unwrap_or_else(|| unreachable!("mirrored link"));
+        let _ = el.set_attribute("href", "#/other");
+        assert_eq!(
+            mirror.target(Some(el.clone().unchecked_into()), Action::Click),
+            Some((link_id, Some("#/settings".into())))
+        );
+        let unrelated = dom::element::<HtmlElement>("a").unwrap_or_else(|| unreachable!("test anchor"));
+        let _ = unrelated.set_attribute("data-node", "2");
+        let _ = root_el.append_child(&unrelated);
+        assert!(mirror.target(Some(unrelated.unchecked_into()), Action::Click).is_none());
+
+        link.set_disabled();
+        mirror.update(TreeUpdate {
+            nodes: vec![(link_id, link)],
+            tree: None,
+            tree_id: TreeId::ROOT,
+            focus: link_id,
+        });
+        assert!(mirror.target(Some(el.unchecked_into()), Action::Click).is_none());
+    }
 
     #[wasm_bindgen_test]
     fn moving_an_ancestor_repositions_unchanged_descendants_through_static_nodes() {

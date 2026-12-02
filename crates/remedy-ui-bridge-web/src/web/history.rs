@@ -130,9 +130,7 @@ pub(crate) fn listen(moved: impl Fn(String, Option<u32>) + 'static, hiding: impl
 
 /// Opens `#fragment` of this page in a new tab.
 pub(crate) fn open_in_new_tab(fragment: &str) {
-    if let Some(w) = web_sys::window() {
-        let _ = w.open_with_url_and_target(&address(fragment), "_blank");
-    }
+    super::dom::open_link(&address(fragment));
 }
 
 /// Reloads the page.
