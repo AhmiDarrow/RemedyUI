@@ -200,22 +200,24 @@ export function mouse(target, type, x, y, button, buttons, ctrl) {
 }
 export function recordOpens() {
   window.__opened = [];
-  if (window.__realOpen) return;
-  window.__realOpen = window.open.bind(window);
-  window.open = (url, ...args) => {
-    // Opening the harness URL would start a second copy of this test suite in the tab.
-    const route = new URL(url, location.href);
-    const w = window.__realOpen(`about:blank${route.hash}`, ...args);
-    window.__opened.push(w);
-    return w;
+  if (!window.__realOpen) window.__realOpen = window.open;
+  window.open = (url, target, features) => {
+    const hasNoOpener = (features || '').split(',').includes('noopener');
+    window.__opened.push(target === '_blank' && hasNoOpener
+      ? new URL(url, location.href).hash : 'unsafe');
+    return null;
   };
 }
 export function openedHashes() {
-  return (window.__opened || []).map(w => { try { return w ? w.location.hash : 'blocked'; } catch (e) { return 'other'; } }).join(' ');
+  return (window.__opened || []).join(' ');
 }
-export function closeOpened() {
-  (window.__opened || []).forEach(w => { if (w) w.close(); });
+export function clearOpened() {
   window.__opened = [];
+}
+export function stopRecordingOpens() {
+  if (window.__realOpen) window.open = window.__realOpen;
+  delete window.__realOpen;
+  delete window.__opened;
 }
 export function insertText(text) {
   // As automation, a paste from the context menu or a password manager inserts: no keys.
@@ -262,8 +264,10 @@ extern "C" {
     /// The address fragment of each window opened since, space-separated.
     #[wasm_bindgen(js_name = openedHashes)]
     fn opened_hashes() -> String;
-    #[wasm_bindgen(js_name = closeOpened)]
-    fn close_opened();
+    #[wasm_bindgen(js_name = clearOpened)]
+    fn clear_opened();
+    #[wasm_bindgen(js_name = stopRecordingOpens)]
+    fn stop_recording_opens();
     /// What the browser sends as the page is put away (and before a reload).
     #[wasm_bindgen(js_name = hidePage)]
     fn hide_page_as(cached: bool);
@@ -1542,7 +1546,7 @@ async fn link_clicks_open_tabs_and_mouse_buttons_move_once() {
         "a tab opened at the route: {}",
         opened_hashes()
     );
-    close_opened();
+    clear_opened();
     assert_eq!(router.route_untracked().path(), "/home");
 
     // A middle click on it: another.
@@ -1550,16 +1554,16 @@ async fn link_clicks_open_tabs_and_mouse_buttons_move_once() {
     let _ = mouse(&canvas, "pointerup", lx, ly, 1, 0, false);
     let _ = mouse(&canvas, "auxclick", lx, ly, 1, 0, false);
     assert!(until(120, || opened_hashes() == "#/settings").await, "middle click: {}", opened_hashes());
-    close_opened();
+    clear_opened();
     assert_eq!(router.route_untracked().path(), "/home");
 
     // The mirror's <a> (a screen reader's, or the person's on it): Ctrl-click and middle click.
     let _ = mouse(&link, "click", lx, ly, 0, 0, true);
     assert!(until(120, || opened_hashes() == "#/settings").await, "mirror Ctrl-click: {}", opened_hashes());
-    close_opened();
+    clear_opened();
     let _ = mouse(&link, "auxclick", lx, ly, 1, 0, false);
     assert!(until(120, || opened_hashes() == "#/settings").await, "mirror middle click: {}", opened_hashes());
-    close_opened();
+    stop_recording_opens();
     assert_eq!(router.route_untracked().path(), "/home");
     assert_eq!(location.hash().must("hash"), "#/home");
 
