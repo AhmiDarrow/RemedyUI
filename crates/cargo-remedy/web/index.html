@@ -8,25 +8,24 @@
 <meta name="description" content="@DESCRIPTION@">
 <title>@NAME@</title>
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="modulepreload" href="app.js">
 @ICON_LINKS@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: @THEME@; }
   #remedy { position: fixed; inset: 0; }
-  noscript { display: block; padding: 2em; font: 16px system-ui, sans-serif; color: #fff; }
+  #remedy-startup, noscript { padding: 2em; font: 16px system-ui, sans-serif; }
+  #remedy-startup { position: fixed; inset: 0 auto auto 0; color: CanvasText; background: Canvas; }
+  #remedy-startup button { font: inherit; }
 </style>
 </head>
 <body>
 <!-- The app's first window mounts here (remedy_ui::web::Mount::Auto). -->
 <div id="remedy"></div>
 <noscript>@NAME@ needs JavaScript and WebAssembly.</noscript>
-<script type="module">
-  import init from './app.js';
-@WEBGL_WORKER@@PORTABLE_CODECS@  init().catch((e) => {
-    document.body.textContent = @NAME_JS@ + ' could not start: ' + e;
-  });
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-  }
-</script>
+<div id="remedy-startup" hidden>
+  <p role="status">Loading @NAME@…</p>
+  <button type="button" hidden>Reload app</button>
+</div>
+<script type="module" src="remedy-startup.js"></script>
 </body>
 </html>
