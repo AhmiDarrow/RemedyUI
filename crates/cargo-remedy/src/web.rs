@@ -167,7 +167,19 @@ pub fn package(
         optimize(&module, notes)?;
     }
 
-    // 3. What the module fetches later.
+    // 3. Generate the worker before copying marked assets, so the collision check
+    // also covers any snippets wasm-bindgen emits.
+    let worker_files = if let Some(worker) = worker {
+        bindgen(&worker, &out, WEBGL_WORKER_MODULE)?;
+        let module = format!("{WEBGL_WORKER_MODULE}_bg.wasm");
+        if !opts.dev {
+            optimize(&out.join(&module), notes)?;
+        }
+        write(&out.join(WEBGL_WORKER_ENTRY), WEBGL_WORKER)?;
+        Some([WEBGL_WORKER_ENTRY.into(), format!("{WEBGL_WORKER_MODULE}.js"), module])
+    } else {
+        None
+    };
     let mut later: Vec<String> = Vec::new();
     for (served, source) in assets(&built)? {
         let to = out.join(&served);
@@ -180,15 +192,7 @@ pub fn package(
         std::fs::copy(&source, &to).map_err(|e| format!("{} -> {}: {e}", source.display(), to.display()))?;
         later.push(served);
     }
-    if let Some(worker) = worker {
-        bindgen(&worker, &out, WEBGL_WORKER_MODULE)?;
-        let module = format!("{WEBGL_WORKER_MODULE}_bg.wasm");
-        if !opts.dev {
-            optimize(&out.join(&module), notes)?;
-        }
-        write(&out.join(WEBGL_WORKER_ENTRY), WEBGL_WORKER)?;
-        later.extend([WEBGL_WORKER_ENTRY.into(), format!("{WEBGL_WORKER_MODULE}.js"), module]);
-    }
+    later.extend(worker_files.into_iter().flatten());
 
     let has_portable_codecs = portable_codecs.is_some();
     if let Some(assets) = portable_codecs {
@@ -461,13 +465,15 @@ fn marks(module: &[u8]) -> Vec<(std::ops::Range<usize>, String)> {
 /// The files `module` fetches when it needs them, from its marks: where each is served (a
 /// path beside the page) and the file it is copied from.
 pub fn assets(module: &[u8]) -> Result<Vec<(String, PathBuf)>, String> {
-    let mut out: Vec<(String, PathBuf)> = Vec::new();
-    for (_, line) in marks(module) {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let marks = marks(module);
+    for (_, line) in &marks {
         let (served, source) = line.split_once('\t').ok_or_else(|| format!("not an asset mark: {line}"))?;
         if !asset_path(served) {
             return Err(format!("an asset may not be served at {served}"));
         }
-        if !out.iter().any(|(s, _)| s == served) {
+        if seen.insert(served) {
             out.push((served.to_owned(), PathBuf::from(source)));
         }
     }
