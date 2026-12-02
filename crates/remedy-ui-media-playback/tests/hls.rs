@@ -53,6 +53,16 @@ fn portable_host_decodes_hls_and_restarts_after_seek() {
     assert!(sample.is_some_and(|sample| sample.at() < Duration::from_millis(100)));
     drop(decoder);
 
+    let (mp3_url, _) = serve_dir("mp3", None);
+    let mut mp3 = host
+        .open(&MediaSource::url(mp3_url))
+        .unwrap_or_else(|error| unreachable!("open HLS with MP3 through the portable host: {error}"));
+    assert_eq!(mp3.info().audio, Some(AudioFormat::new(44100, 2)));
+    let (mp3_pictures, mp3_duration) = read_all(mp3.as_mut());
+    assert_eq!(mp3_pictures.len(), 50);
+    assert!(about(Some(mp3_duration), Duration::from_secs(2)), "MP3 duration {mp3_duration:?}");
+    drop(mp3);
+
     let theme = remedy_ui_widgets::themes::ThemeChoice::default().resolve(None, false);
     let ui = remedy_ui_engine::view::Ui::new(
         theme.clone(),
