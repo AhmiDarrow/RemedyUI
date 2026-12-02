@@ -1,10 +1,18 @@
 # GitHub Actions does not run on pushes or pull requests; this workflow only runs when started
-# by hand, as a second opinion on Linux and Windows runners. The checks to run before a merge
+# by hand, to check Linux, Windows and macOS. The checks to run before a merge
 # are in docs/RELEASING.md.
 name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_only:
+        description: Run only the native macOS and portable codec checks
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -12,6 +20,7 @@ env:
 
 jobs:
   check:
+    if: ${{ !inputs.macos_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -46,3 +55,39 @@ jobs:
       - name: Supply chain
         if: matrix.os == 'ubuntu-latest'
         uses: EmbarkStudios/cargo-deny-action@v2
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Lint the macOS workspace
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: Build decoder shim from verified source
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -m
+          rustc -vV
+          xcodebuild -version
+          curl --fail --silent --show-error --location --retry 2 --output "$RUNNER_TEMP/ffmpeg-9.1.tar.xz" https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+          printf '%s  %s\n' 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433 "$RUNNER_TEMP/ffmpeg-9.1.tar.xz" | shasum -a 256 -c -
+          tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/ffmpeg-9.1.tar.xz"
+          sh crates/remedy-ui-media-playback/portable-libav/build.sh native "$RUNNER_TEMP/ffmpeg-9.1" "$RUNNER_TEMP/portable-avcodec"
+          file "$RUNNER_TEMP/portable-avcodec/libremedy_avcodec.dylib"
+          otool -L "$RUNNER_TEMP/portable-avcodec/libremedy_avcodec.dylib"
+      - name: Check the bound on local and chunked HTTP HLS inputs
+        shell: bash
+        run: cargo test --locked -p remedy-ui-media-playback --features portable-libav --test limits -- --nocapture
+      - name: Decode, seek and play the HLS fixture using the portable shim
+        shell: bash
+        run: |
+          set -euo pipefail
+          export REMEDY_TEST_PORTABLE_LIBAV="$RUNNER_TEMP/portable-avcodec/libremedy_avcodec.dylib"
+          cargo test --locked -p remedy-ui-media-playback --features portable-libav --test hls portable_host_decodes_hls_and_restarts_after_seek -- --ignored --nocapture
+      - name: Exercise HLS fetching and playback with macOS system codecs
+        shell: bash
+        run: cargo test --locked -p remedy-ui-media-playback --features portable-libav --test hls -- --nocapture
