@@ -1,6 +1,6 @@
 # Releasing RemedyUI
 
-Everything below runs before changes are merged and released.
+Run the merge checks before integrating changes. macOS artifacts follow a separate release schedule.
 
 ## Tools
 
@@ -18,7 +18,7 @@ locally, from the repository root:
 
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings`, for the host and for
-  the Linux, macOS and Android targets
+  the Linux and Android targets
 - `cargo clippy --workspace --exclude cargo-remedy --exclude xtask --all-targets --all-features
   --target wasm32-unknown-unknown -- -D warnings` for the browser. The CLI and repository tools
   run on the build host.
@@ -63,6 +63,14 @@ locally, from the repository root:
    `remedy-ui-widgets`, `remedy-ui-widgets-term`, `remedy-ui-media-playback`, `remedy-ui`,
    `cargo-remedy`. crates.io lets five new crates through at once and then one every ten
    minutes; new versions of existing crates are not held back that way.
+
+## macOS release
+
+Run the manual CI workflow against the macOS release revision with `macos_only=true`.
+Select `macos_runner` for the target architecture. The workflow runs native workspace
+Clippy, then checks HLS input limits and playback through the portable and system decoders.
+Finish the native checks before publishing macOS artifacts. The general release can proceed
+while these checks run.
 
 ## Editions
 
