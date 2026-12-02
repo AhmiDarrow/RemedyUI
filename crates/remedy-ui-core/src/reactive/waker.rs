@@ -7,7 +7,6 @@
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
-use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "none")]
 use spin::{Mutex, MutexGuard};
@@ -136,8 +135,8 @@ pub struct PostReport {
 /// Runs every closure posted so far, in one batch. A panicking closure is contained and
 /// counted; the others still run. Closures posted while these run wait for the next call.
 pub fn run_posted() -> PostReport {
-    let posts: Vec<Post> = match with_rt(|rt| core::mem::take(&mut *lock(&rt.posts.queue))) {
-        Ok(q) => q.into_iter().collect(),
+    let posts = match with_rt(|rt| core::mem::take(&mut *lock(&rt.posts.queue))) {
+        Ok(queue) => queue,
         Err(_) => return PostReport::default(),
     };
     let mut report = PostReport::default();

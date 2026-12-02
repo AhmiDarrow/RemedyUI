@@ -155,15 +155,14 @@ static QUEUE: Mutex<Vec<(Arc<AtomicBool>, Job)>> = Mutex::new(Vec::new());
 
 /// Runs the newest job not cancelled; false when none is left.
 fn step() -> bool {
-    let job = {
-        let mut q = QUEUE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        loop {
-            // Newest first: what was asked for last is what is on screen now.
-            match q.pop() {
-                Some((cancelled, _)) if cancelled.load(Ordering::Relaxed) => {}
-                Some((_, job)) => break job,
-                None => return false,
-            }
+    let job = loop {
+        // Drop cancelled closures after releasing the lock. Their captures can queue more work.
+        let next = QUEUE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop();
+        // Newest first: what was asked for last is what is on screen now.
+        match next {
+            Some((cancelled, _)) if cancelled.load(Ordering::Relaxed) => {}
+            Some((_, job)) => break job,
+            None => return false,
         }
     };
     let _span = remedy_ui_core::phase!("image work").entered();

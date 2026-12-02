@@ -544,3 +544,25 @@ fn a_mounted_image_outlives_its_reactive_scope() {
     ui.root().clear();
     frame(&ui);
 }
+
+#[test]
+fn a_cancelled_image_job_can_drop_a_capture_that_queues_more_work() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct QueueOnDrop(Arc<AtomicBool>);
+
+    impl Drop for QueueOnDrop {
+        fn drop(&mut self) {
+            let finished = self.0.clone();
+            spawn_job(Arc::new(AtomicBool::new(false)), move || finished.store(true, Ordering::Release));
+        }
+    }
+
+    let finished = Arc::new(AtomicBool::new(false));
+    let capture = QueueOnDrop(finished.clone());
+    spawn_job(Arc::new(AtomicBool::new(true)), move || drop(capture));
+    let start = Instant::now();
+    while !finished.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(finished.load(Ordering::Acquire));
+}
