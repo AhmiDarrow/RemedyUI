@@ -441,22 +441,25 @@ impl Agents {
         vec![content, overlays]
     }
 
-    fn node_of(el: &El) -> Option<Vec<Node>> {
-        let info = el.info()?;
+    fn append_nodes(el: &El, out: &mut Vec<Node>) {
+        let Some(info) = el.info() else { return };
         if info.hidden || info.widget == "lock_screen" {
-            return Some(Vec::new());
+            return;
         }
-        let sem = el.composed_semantics()?;
-        // Plain containers pass their children up; hidden ones leave the tree.
-        if sem.is_hidden() {
-            return Some(Vec::new());
-        }
-        let children: Vec<Node> = el.child_elements().iter().filter_map(Self::node_of).flatten().collect();
+        let Some(sem) = el.composed_semantics().filter(|sem| !sem.is_hidden()) else { return };
+        // Plain containers append directly into their parent's list.
         if sem.role() == Role::Group && sem.name().is_none() && sem.actions().is_empty() {
-            return Some(children);
+            for child in el.child_elements() {
+                Self::append_nodes(&child, out);
+            }
+            return;
+        }
+        let mut children = Vec::new();
+        for child in el.child_elements() {
+            Self::append_nodes(&child, &mut children);
         }
         let secret = sem.role() == Role::PasswordInput;
-        Some(vec![Node {
+        out.push(Node {
             id: el.node_id(),
             role: role_name(sem.role()),
             name: sem.name().map(str::to_owned),
@@ -467,7 +470,7 @@ impl Agents {
             disabled: info.states.contains(remedy_ui_core::style::States::DISABLED),
             actions: sem.actions().iter().filter(|_| !secret).map(|a| a.name().to_owned()).collect(),
             children,
-        }])
+        });
     }
 
     /// The element with `id` within an agent's reach.
@@ -494,7 +497,10 @@ impl Agents {
     /// What the window shows and offers, for the agent holding `token`.
     pub fn snapshot(&self, token: &str) -> Result<Snapshot, Refused> {
         self.grant_for(token).ok_or(Refused::NoAccess)?;
-        let tree = self.reachable().iter().filter_map(Self::node_of).flatten().collect();
+        let mut tree = Vec::new();
+        for root in self.reachable() {
+            Self::append_nodes(&root, &mut tree);
+        }
         let commands = self
             .commands
             .as_ref()

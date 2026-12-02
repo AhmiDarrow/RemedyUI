@@ -866,3 +866,11 @@ fn aac_config_becomes_esds() {
     assert_eq!(e[26..33], [0x05, 0x80, 0x80, 0x80, 2, 0x11, 0x90]);
     assert_eq!(e[33..], [0x06, 0x80, 0x80, 0x80, 1, 0x02]);
 }
+
+#[test]
+fn local_path_decoding_preserves_plain_and_partial_escapes() {
+    assert_eq!(super::unescape("plain/café.ts"), "plain/café.ts");
+    assert_eq!(super::unescape("a%20b/%C3%A9.ts"), "a b/é.ts");
+    assert_eq!(super::unescape("clip%2G.ts%"), "clip%2G.ts%");
+    assert_eq!(super::unescape("clip%FF.ts"), "clip�.ts");
+}

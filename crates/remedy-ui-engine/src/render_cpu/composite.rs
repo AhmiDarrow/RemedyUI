@@ -163,7 +163,12 @@ impl CpuCompositor {
         let damage = plan.redraw_rects(width, height, reuse, 0.0);
         let mut frame = match self.last.take() {
             Some(f) if (f.width, f.height) == (width, height) => f.pixels,
-            _ => vec![0u8; frame_len],
+            _ => {
+                let mut pixels = Vec::new();
+                pixels.try_reserve_exact(frame_len).map_err(|_| RenderError::BadSize)?;
+                pixels.resize(frame_len, 0);
+                pixels
+            }
         };
         self.composited = 0;
         if !damage.is_empty() {
