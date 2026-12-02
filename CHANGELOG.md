@@ -8,6 +8,15 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Fixed
+
+- Web pages draw a window whole again when the browser drops what its canvas showed. Moving
+  the browser window (to another monitor, or a tab dragged into another window), resizing it or
+  changing its pixel ratio, focusing it, restoring the page from the back-forward cache and a
+  canvas losing or regaining its context now present everything, once the change has settled.
+  Before, only a tab becoming visible did, and the page stayed grey until something in it
+  changed.
+
 ## [1.5.0] - 2026-11-30
 
 ### Added

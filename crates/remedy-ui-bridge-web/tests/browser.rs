@@ -65,6 +65,20 @@ export function syntheticClipboardReadable() {
   window.removeEventListener('paste', f, true);
   return seen === 'probe';
 }
+export function fireEvent(target, type, persisted) {
+  const e = new Event(type);
+  e.persisted = persisted;
+  target.dispatchEvent(e);
+}
+let screenXOriginal = null;
+export function moveWindow(x) {
+  if (!screenXOriginal) screenXOriginal = Object.getOwnPropertyDescriptor(window, 'screenX');
+  Object.defineProperty(window, 'screenX', { configurable: true, get: () => x });
+}
+export function unmoveWindow() {
+  if (screenXOriginal) Object.defineProperty(window, 'screenX', screenXOriginal);
+  screenXOriginal = null;
+}
 export function contextClick(target, x, y) {
   const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y,
     pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 2 };
@@ -261,6 +275,14 @@ extern "C" {
     fn clipboard(target: &web_sys::EventTarget, kind: &str, text: Option<String>) -> String;
     #[wasm_bindgen(js_name = syntheticClipboardReadable)]
     fn synthetic_clipboard_readable() -> bool;
+    /// Dispatches an event with a `persisted` flag, as `pageshow` carries.
+    #[wasm_bindgen(js_name = fireEvent)]
+    fn fire_event(target: &web_sys::EventTarget, kind: &str, persisted: bool);
+    /// Makes the browser window report another `screenX`.
+    #[wasm_bindgen(js_name = moveWindow)]
+    fn move_window(x: i32);
+    #[wasm_bindgen(js_name = unmoveWindow)]
+    fn unmove_window();
     /// A right click; true when the page's context menu was cancelled.
     #[wasm_bindgen(js_name = contextClick)]
     fn context_click(target: &web_sys::EventTarget, x: f64, y: f64) -> bool;
@@ -1691,4 +1713,105 @@ extern "C" {
     /// The longest gap since `watch_gaps`, in milliseconds.
     #[wasm_bindgen(js_name = worstGap)]
     fn worst_gap() -> f64;
+}
+
+/// A canvas the browser lost the picture of (a window moved to another monitor, a tab dragged
+/// into another window, a restored 2D context) is drawn whole again without the app changing.
+#[wasm_bindgen_test]
+async fn a_canvas_the_browser_blanked_is_presented_whole_again() {
+    use remedy_ui::a11y::{Role, Semantics};
+    use remedy_ui::core::Color;
+    use remedy_ui::layout::Length;
+    let held: Rc<RefCell<Option<App>>> = Rc::default();
+    let h = held.clone();
+    let run = remedy_ui::run(AppConfig::new("Repaint test").cpu_only(), move |app: &App| {
+        *h.borrow_mut() = Some(app.clone());
+        app.open(WindowSpec::new("Repaint"), |ui, _| {
+            let look = remedy_ui::style::StylePatch::default().background(Color::rgb8(200, 30, 30));
+            let card = ui
+                .el("card")
+                .style(look)
+                .layout(|l| {
+                    l.width = Length::Px(120.0);
+                    l.height = Length::Px(80.0);
+                })
+                .semantics(Semantics::new(Role::Group).label("Card"));
+            let _ = ui.root().child(card);
+        });
+    });
+    run.must("the app starts in the page");
+    assert!(until(120, || query("[aria-label='Card']").is_some()).await, "the card is mirrored");
+    frames(3).await;
+    let canvas: web_sys::HtmlCanvasElement = document()
+        .query_selector("[data-remedy-window] canvas")
+        .ok()
+        .flatten()
+        .must("a canvas")
+        .dyn_into()
+        .must("a canvas");
+    let ctx: web_sys::CanvasRenderingContext2d =
+        canvas.get_context("2d").ok().flatten().must("the 2D context").dyn_into().must("a 2D context");
+    let card = query("[aria-label='Card']").must("the card").get_bounding_client_rect();
+    let cr = canvas.get_bounding_client_rect();
+    let scale = f64::from(canvas.width()) / cr.width();
+    let (x, y) =
+        (((card.left() + 4.0 - cr.left()) * scale).floor(), ((card.top() + 4.0 - cr.top()) * scale).floor());
+    // The card's red as the canvas holds it, give or take a shade; blank is transparent.
+    let drawn = |px: [u8; 4]| px[0] > 140 && px[1] < 90 && px[3] == 255;
+    assert!(until_ms(2000, || drawn(pixel(&ctx, x, y))).await, "the card is drawn");
+    let win = web_sys::window().must("a window");
+    // Blank, once the repaints still owed from before have gone by.
+    let blank = || ctx.clear_rect(0.0, 0.0, f64::from(canvas.width()), f64::from(canvas.height()));
+
+    // The picture lost, the 2D context restored: drawn again, without anything changing.
+    wait_ms(1500).await;
+    blank();
+    assert!(!drawn(pixel(&ctx, x, y)), "the canvas is blank");
+    fire_event(&canvas, "contextrestored", false);
+    assert!(until_ms(2000, || drawn(pixel(&ctx, x, y))).await, "a restored context is drawn again");
+
+    // The window gaining focus.
+    wait_ms(1500).await;
+    blank();
+    fire_event(&win, "focus", false);
+    assert!(until_ms(2000, || drawn(pixel(&ctx, x, y))).await, "a focused window is drawn again");
+
+    // A page restored from the back-forward cache, but not a page that was just loaded.
+    wait_ms(1500).await;
+    blank();
+    fire_event(&win, "pageshow", false);
+    wait_ms(1500).await;
+    assert!(!drawn(pixel(&ctx, x, y)), "a first load changes nothing");
+    fire_event(&win, "pageshow", true);
+    assert!(until_ms(2000, || drawn(pixel(&ctx, x, y))).await, "a restored page is drawn again");
+
+    // The window moved to another place: nothing while it moves, drawn again once it stops.
+    wait_ms(1500).await;
+    blank();
+    move_window(640);
+    assert!(until_ms(3000, || drawn(pixel(&ctx, x, y))).await, "a moved window is drawn again");
+    unmove_window();
+
+    // A drawn, undisturbed window is left alone.
+    wait_ms(2500).await;
+    blank();
+    wait_ms(1500).await;
+    assert!(!drawn(pixel(&ctx, x, y)), "nothing presents without a reason");
+
+    let app = held.borrow_mut().take().must("the app");
+    app.quit();
+    assert!(until(30, || !remedy_ui::web::is_running()).await);
+}
+
+/// Waits (up to `limit` milliseconds) for `ok`.
+async fn until_ms(limit: u32, ok: impl Fn() -> bool) -> bool {
+    let mut waited = 0;
+    while waited < limit {
+        if ok() {
+            return true;
+        }
+        wait_ms(50).await;
+        waited += 50;
+    }
+    ok()
 }

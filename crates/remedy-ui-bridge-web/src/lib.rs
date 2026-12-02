@@ -10,6 +10,10 @@
 //!   framed by the bridge when decorated; frameless ones move and resize from the app's own
 //!   chrome. Frames run on `requestAnimationFrame`; a hidden tab occludes every window, and a
 //!   page the browser freezes or puts in its back-forward cache suspends the app.
+//!   A browser can drop what a canvas showed without the page changing (a window moved to
+//!   another monitor, a tab dragged into another window, a lost 2D context); the bridge notices
+//!   the move, a change of size or pixel ratio, focus, a page restored from the cache and a
+//!   canvas context lost or restored, and once things settle presents every window whole again.
 //! - **Rendering.** Each window holds two canvases: the GPU renderer draws on one through
 //!   wgpu (WebGPU, or WebGL2 where the browser has no WebGPU; a WebGL2 device belongs to one
 //!   canvas, so other windows then use the CPU), the CPU renderer on the other with
@@ -62,6 +66,8 @@
 
 pub mod convert;
 pub mod files;
+#[cfg_attr(not(all(target_arch = "wasm32", target_os = "unknown")), allow(dead_code))]
+mod repaint;
 #[cfg_attr(not(all(target_arch = "wasm32", target_os = "unknown")), allow(dead_code))]
 mod share;
 
