@@ -504,29 +504,31 @@ pub fn straight_rgba(frame: &[u8], stride: u32, rect: PixelRect) -> Vec<u8> {
 pub(crate) fn straight_rgba_into(frame: &[u8], stride: u32, rect: PixelRect, out: &mut Vec<u8>) {
     let (x, y, w, h) = rect;
     out.clear();
-    let Some(row_bytes) = (w as usize).checked_mul(4) else { return };
-    let Some(len) = row_bytes.checked_mul(h as usize) else { return };
+    let (x, y, w, h, stride) = (x as usize, y as usize, w as usize, h as usize, stride as usize);
+    if w == 0 || h == 0 || x > stride || w > stride - x {
+        return;
+    }
+    let Some(row_stride) = stride.checked_mul(4) else { return };
+    let Some(mut start) = y.checked_mul(row_stride).and_then(|offset| offset.checked_add(x * 4)) else {
+        return;
+    };
+    let row_bytes = w * 4;
     // A truncated frame falls through to copy just the complete rows.
     if x == 0
         && w == stride
-        && let Some(start) = row_bytes.checked_mul(y as usize)
-        && let Some(end) = start.checked_add(len)
+        && let Some(end) = row_bytes.checked_mul(h).and_then(|len| start.checked_add(len))
         && let Some(rows) = frame.get(start..end)
     {
         out.extend_from_slice(rows);
-        unpremultiply_pixels(out);
-        return;
+    } else {
+        for _ in 0..h {
+            let Some(line) = frame.get(start..).and_then(|row| row.get(..row_bytes)) else { break };
+            out.extend_from_slice(line);
+            let Some(next) = start.checked_add(row_stride) else { break };
+            start = next;
+        }
     }
-
-    out.reserve(len);
-    for row in y..y + h {
-        let start = (row as usize * stride as usize + x as usize) * 4;
-        let Some(line) = frame.get(start..start + row_bytes) else { break };
-        let offset = out.len();
-        out.extend_from_slice(line);
-        let Some(copied) = out.get_mut(offset..) else { continue };
-        unpremultiply_pixels(copied);
-    }
+    unpremultiply_pixels(out);
 }
 
 fn unpremultiply_pixels(pixels: &mut [u8]) {
@@ -1013,6 +1015,15 @@ mod tests {
         let truncated = frame.get(..32).unwrap_or_else(|| unreachable!("test frame size"));
         assert_eq!(straight_rgba(truncated, 3, rect), [10, 20, 30, 255, 128, 64, 0, 128, 111, 17, 11, 0]);
         assert_eq!(straight_rgba(truncated, 3, (1, 1, 1, 2)), [128, 64, 0, 128, 128, 64, 13, 20]);
+    }
+
+    #[test]
+    fn straight_pixels_bound_the_copy_by_the_frame_and_stride() {
+        let pixel = [10, 20, 30, 255];
+        assert_eq!(straight_rgba(&pixel, 1, (0, 0, 1, u32::MAX)), pixel);
+        assert!(straight_rgba(&pixel, 1, (0, u32::MAX, 1, 2)).is_empty());
+        assert!(straight_rgba(&pixel, 1, (1, 0, 1, 1)).is_empty());
+        assert!(straight_rgba(&pixel, u32::MAX, (0, 0, u32::MAX, u32::MAX)).is_empty());
     }
 
     #[test]
