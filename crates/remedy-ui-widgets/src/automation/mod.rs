@@ -446,12 +446,12 @@ impl Agents {
         if info.hidden || info.widget == "lock_screen" {
             return Some(Vec::new());
         }
-        let children: Vec<Node> = el.child_elements().iter().filter_map(Self::node_of).flatten().collect();
         let sem = el.composed_semantics()?;
         // Plain containers pass their children up; hidden ones leave the tree.
         if sem.is_hidden() {
             return Some(Vec::new());
         }
+        let children: Vec<Node> = el.child_elements().iter().filter_map(Self::node_of).flatten().collect();
         if sem.role() == Role::Group && sem.name().is_none() && sem.actions().is_empty() {
             return Some(children);
         }
@@ -465,12 +465,7 @@ impl Agents {
             selected: sem.selected_state(),
             expanded: sem.expanded_state(),
             disabled: info.states.contains(remedy_ui_core::style::States::DISABLED),
-            actions: sem
-                .actions()
-                .iter()
-                .filter(|a| !(secret && **a == Action::SetValue))
-                .map(|a| a.name().to_owned())
-                .collect(),
+            actions: sem.actions().iter().filter(|_| !secret).map(|a| a.name().to_owned()).collect(),
             children,
         }])
     }
@@ -532,19 +527,36 @@ impl Agents {
             return Answer::Refused(Refused::ReadOnly);
         }
         let Some(el) = self.find(node) else { return Answer::Refused(Refused::NoSuchElement) };
-        let sem = el.composed_semantics();
-        let offered = sem.as_ref().is_some_and(|s| s.actions().contains(&action.a11y()))
-            && sem.as_ref().is_none_or(|s| !(s.role() == Role::PasswordInput));
-        if !offered {
+        let offered = |sem: &remedy_ui_core::a11y::Semantics, action: Action| {
+            sem.role() != Role::PasswordInput && sem.actions().contains(&action)
+        };
+        let a11y = action.a11y();
+        let Some(sem) = el.composed_semantics().filter(|sem| offered(sem, a11y)) else {
             return Answer::Refused(Refused::NotOffered);
-        }
-        let name = sem.and_then(|s| s.name().map(str::to_owned)).unwrap_or_default();
+        };
+        let name = sem.name().unwrap_or_default().to_owned();
         let what = describe(&self.ui, &action, &name);
         let me = self.clone();
         let agent = grant.agent.clone();
         let run = move || me.perform(&agent, &el, &action, &what);
         if grant.scope == Scope::ActWithConfirmation {
-            self.confirm(&grant.agent, &describe_question(&self.ui, &grant.agent, &name), run, done);
+            let me = self.clone();
+            let question = describe_question(&self.ui, &grant.agent, &name);
+            let role = sem.role();
+            self.confirm(
+                &grant,
+                &question,
+                move || {
+                    let current = me.find(node).ok_or(Refused::NoSuchElement)?;
+                    if !current.composed_semantics().is_some_and(|s| {
+                        s.role() == role && s.name().unwrap_or_default() == name && offered(&s, a11y)
+                    }) {
+                        return Err(Refused::NotOffered);
+                    }
+                    run()
+                },
+                done,
+            );
             return Answer::Asking;
         }
         match run() {
@@ -630,20 +642,26 @@ impl Agents {
             return Answer::Refused(Refused::NoSuchCommand);
         };
         let (ui, agent, cid) = (self.ui.clone(), grant.agent.clone(), id.to_owned());
+        let question = (info.destructive || grant.scope == Scope::ActWithConfirmation).then(|| {
+            STRINGS.format(
+                &self.ui,
+                "agent-let-command",
+                &[("agent", (&grant.agent).into()), ("command", info.label.to_lowercase().into())],
+            )
+        });
+        let confirm = question.is_some();
         let run = move || {
+            if confirm
+                && !commands.info(&cid).is_some_and(|current| {
+                    current.enabled && current.label == info.label && current.destructive == info.destructive
+                })
+            {
+                return Err(Refused::NoSuchCommand);
+            }
             if ui.acting_as(&agent, || commands.run(&cid)) { Ok(()) } else { Err(Refused::NoSuchCommand) }
         };
-        if info.destructive || grant.scope == Scope::ActWithConfirmation {
-            self.confirm(
-                &grant.agent,
-                &STRINGS.format(
-                    &self.ui,
-                    "agent-let-command",
-                    &[("agent", (&grant.agent).into()), ("command", info.label.to_lowercase().into())],
-                ),
-                run,
-                done,
-            );
+        if let Some(question) = question {
+            self.confirm(&grant, &question, run, done);
             return Answer::Asking;
         }
         match run() {
@@ -656,17 +674,25 @@ impl Agents {
     /// agent go ahead.
     fn confirm(
         &self,
-        agent: &str,
+        grant: &Grant,
         question: &str,
         run: impl Fn() -> Result<(), Refused> + 'static,
         done: impl Fn(Result<(), Refused>) + 'static,
     ) {
+        let (me, token) = (self.clone(), grant.token.clone());
         let _ = w::trusted_prompt(
             &self.ui,
-            STRINGS.format(&self.ui, "agent-asks", &[("agent", agent.into())]),
+            STRINGS.format(&self.ui, "agent-asks", &[("agent", (&grant.agent).into())]),
             question,
             move |yes| {
-                done(if yes { run() } else { Err(Refused::Declined) });
+                let result = if !yes {
+                    Err(Refused::Declined)
+                } else if me.grant_for(&token).is_none() {
+                    Err(Refused::NoAccess)
+                } else {
+                    run()
+                };
+                done(result);
             },
         );
     }
