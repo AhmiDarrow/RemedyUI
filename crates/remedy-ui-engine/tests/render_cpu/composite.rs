@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use remedy_ui_core::input::ScrollPhysics;
 use remedy_ui_core::{Color, CornerRadii, Point, Rect, Size, Vec2};
-use remedy_ui_engine::compositor::{Compositor, Layer, LayerId, LayerTree};
+use remedy_ui_engine::compositor::{CompositeOp, Compositor, Damage, Layer, LayerId, LayerTree};
 use remedy_ui_engine::paint::{Affine, Blend, Brush, DisplayList, GlyphRun, Item};
 use remedy_ui_engine::render_cpu::{CpuCompositor, CpuRenderer, Frame};
 use remedy_ui_text::{Antialias, FontCollection, Hinting, ParagraphOptions, RichText, TextEngine, TextStyle};
@@ -183,6 +183,40 @@ fn composites_only_the_damage_and_matches_a_full_frame() {
         let worst = partial.pixels.iter().zip(&full.pixels).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
         assert!(worst <= 1, "frame {k}: kept pixels plus redrawn damage equal a full frame (worst {worst})");
     }
+}
+
+#[test]
+fn full_width_damage_at_nonzero_y_preserves_rows_and_replaces_pixels() {
+    let (width, height) = (128, 96);
+    let mut cpu = CpuCompositor::new();
+    let mut plan = Compositor::new(width, height, 1.0, ScrollPhysics::CLAMPED).frame(Duration::ZERO);
+    let strip = Rect::new(0.0, 24.0, 128.0, 48.0);
+    let before = cpu.present(&plan, width, height, Color::BLACK).unwrap_or_else(|e| unreachable!("{e:?}"));
+
+    plan.damage = Damage::new();
+    plan.damage.add(strip);
+    plan.ops.extend([
+        CompositeOp::Clear { transform: Affine::IDENTITY, rect: strip, radii: CornerRadii::ZERO },
+        CompositeOp::Fill {
+            transform: Affine::IDENTITY,
+            rect: Rect::new(64.0, 30.0, 128.0, 42.0),
+            radii: CornerRadii::ZERO,
+            color: Color::WHITE,
+        },
+    ]);
+    let (frame, damage) = cpu
+        .present_frame_with_damage(&plan, width, height, Color::BLACK)
+        .unwrap_or_else(|e| unreachable!("{e:?}"));
+    assert_eq!(damage, &[Rect::new(0.0, 23.0, 128.0, 49.0)]);
+    let stride = width as usize * 4;
+    assert_eq!(frame.pixels.get(..23 * stride), before.pixels.get(..23 * stride));
+    assert_eq!(frame.pixels.get(49 * stride..), before.pixels.get(49 * stride..));
+    assert_eq!(frame.pixel(32, 34), Some([0, 0, 0, 0]));
+    assert_eq!(frame.pixel(96, 34), Some([255, 255, 255, 255]));
+    let full = CpuCompositor::new()
+        .present(&plan, width, height, Color::BLACK)
+        .unwrap_or_else(|e| unreachable!("{e:?}"));
+    assert_eq!(*frame, full);
 }
 
 /// A tree with frosted glass the square passes under.
