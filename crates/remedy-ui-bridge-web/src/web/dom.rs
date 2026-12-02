@@ -86,6 +86,15 @@ pub(crate) fn attr(el: &web_sys::Element, name: &str, value: Option<&str>) {
     }
 }
 
+/// Opens a route or an allowed URL in a new tab without granting it access to this window.
+pub(crate) fn open_link(href: &str) {
+    if crate::convert::link_href_allowed(href)
+        && let Some(window) = web_sys::window()
+    {
+        let _ = window.open_with_url_and_target_and_features(href, "_blank", "noopener,noreferrer");
+    }
+}
+
 /// Focuses `el` without scrolling the page to it.
 pub(crate) fn focus(el: &web_sys::HtmlElement) {
     let opts = web_sys::FocusOptions::new();
