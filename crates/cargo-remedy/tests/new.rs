@@ -176,6 +176,7 @@ fn a_generated_app_packages_as_an_installable_page() {
         "manifest.webmanifest",
         "app.js",
         "app_bg.wasm",
+        "remedy-startup.js",
         "sw.js",
         "icon-192.png",
         "icon-512.png",
@@ -194,7 +195,9 @@ fn a_generated_app_packages_as_an_installable_page() {
     assert!(manifest.contains("\"name\": \"Web Notes\"") && manifest.contains("512x512"), "{manifest}");
     let worker = std::fs::read_to_string(out.join("sw.js")).unwrap_or_default();
     assert!(
-        worker.contains("\"./app_bg.wasm\"") && worker.contains("remedy-app.remedy.web-notes-"),
+        worker.contains("\"./app_bg.wasm\"")
+            && worker.contains("\"./remedy-startup.js\"")
+            && worker.contains(r#"self.registration.scope, "app.remedy.web-notes""#),
         "{worker}"
     );
     assert!(said.contains("_web.zip"), "the page is zipped for uploading: {said}");

@@ -371,7 +371,7 @@ fn apply(el: &HtmlElement, node: &Node) {
     }
     // Elements a screen reader may move to: those the engine can focus or activate.
     let operable = node.supports_action(Action::Focus) || node.supports_action(Action::Click);
-    if operable && el.tab_index() != -1 {
+    if operable && el.get_attribute("tabindex").as_deref() != Some("-1") {
         el.set_tab_index(-1);
     } else if !operable && el.has_attribute("tabindex") {
         let _ = el.remove_attribute("tabindex");
@@ -445,6 +445,7 @@ mod tests {
             focus: link_id,
         });
         let el = mirror.focused_element().unwrap_or_else(|| unreachable!("mirrored link"));
+        assert_eq!(el.get_attribute("tabindex").as_deref(), Some("-1"));
         let _ = el.set_attribute("href", "#/other");
         assert_eq!(
             mirror.target(Some(el.clone().unchecked_into()), Action::Click),

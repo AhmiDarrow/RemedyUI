@@ -171,6 +171,9 @@ pub fn package(
     let mut later: Vec<String> = Vec::new();
     for (served, source) in assets(&built)? {
         let to = out.join(&served);
+        if to.exists() {
+            return Err(format!("marked web asset conflicts with {}", to.display()));
+        }
         if let Some(dir) = to.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
@@ -214,8 +217,12 @@ pub fn package(
     for f in files.iter().chain(&later) {
         contents.push(std::fs::read(out.join(f)).map_err(|e| format!("{}: {e}", out.join(f).display()))?);
     }
-    std::fs::write(out.join("sw.js"), service_worker(&p.id, &files, &later, &contents))
-        .map_err(|e| format!("{}: {e}", out.join("sw.js").display()))?;
+    let worker = out.join("sw.js");
+    if worker.exists() {
+        return Err(format!("generated web file conflicts with {}", worker.display()));
+    }
+    std::fs::write(&worker, service_worker(&p.id, &files, &later, &contents))
+        .map_err(|e| format!("{}: {e}", worker.display()))?;
     files.push("sw.js".into());
     files.extend(later);
 
@@ -457,7 +464,7 @@ pub fn assets(module: &[u8]) -> Result<Vec<(String, PathBuf)>, String> {
     let mut out: Vec<(String, PathBuf)> = Vec::new();
     for (_, line) in marks(module) {
         let (served, source) = line.split_once('\t').ok_or_else(|| format!("not an asset mark: {line}"))?;
-        if served.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
+        if !asset_path(served) {
             return Err(format!("an asset may not be served at {served}"));
         }
         if !out.iter().any(|(s, _)| s == served) {
@@ -465,6 +472,14 @@ pub fn assets(module: &[u8]) -> Result<Vec<(String, PathBuf)>, String> {
         }
     }
     Ok(out)
+}
+
+// The same path becomes a filesystem destination and a relative browser URL.
+fn asset_path(path: &str) -> bool {
+    !path.chars().any(|c| c.is_control() || matches!(c, '\\' | ':' | '?' | '#' | '%'))
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && !part.ends_with(['.', ' ']) && !part.starts_with(' '))
 }
 
 /// `module` with every mark's bytes zeroed, so the shipped module holds no paths of this
@@ -612,10 +627,17 @@ pub fn page_files(
 /// new build replaces the old cache and other apps on the same site keep theirs. `files` are
 /// cached as it installs; `later` as each is first fetched or warmed after activation.
 pub fn service_worker(id: &str, files: &[String], later: &[String], contents: &[Vec<u8>]) -> String {
-    // FNV-1a over every file, in order: a name for this build's cache.
+    // FNV-1a over length-prefixed records, including the asset's precache class.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for (name, data) in files.iter().chain(later).zip(contents) {
-        for b in name.bytes().chain(data.iter().copied()) {
+    let classes = files.iter().map(|name| (0, name)).chain(later.iter().map(|name| (1, name)));
+    for ((class, name), data) in classes.zip(contents) {
+        let bytes = [class]
+            .into_iter()
+            .chain((name.len() as u64).to_le_bytes())
+            .chain(name.bytes())
+            .chain((data.len() as u64).to_le_bytes())
+            .chain(data.iter().copied());
+        for b in bytes {
             hash ^= u64::from(b);
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
@@ -763,6 +785,30 @@ mod tests {
         assert!(!a.contains("caches.match("), "{a}");
         assert_ne!(a, b, "a new build is a new cache");
         assert!(!a.contains('@'), "{a}");
+    }
+
+    #[test]
+    fn asset_paths_are_relative_to_both_the_package_and_the_page() {
+        assert!(asset_path("fonts/Readable Face.woff2"));
+        for ambiguous in ["", "/icons/app.svg", "fonts//face.woff2", "fonts/.", "fonts/base.", "fonts/a#b"] {
+            assert!(!asset_path(ambiguous), "{ambiguous}");
+        }
+    }
+
+    #[test]
+    fn worker_build_ids_distinguish_file_boundaries_and_cache_classes() {
+        let files = ["app.js".to_owned(), "font.woff2".to_owned()];
+        let build = |files: &[String], later: &[String], contents: &[Vec<u8>]| {
+            service_worker("sample", files, later, contents)
+                .lines()
+                .find(|line| line.starts_with("const CACHE ="))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let merged = vec![b"jsfont.woff2data".to_vec()];
+        let separate = vec![b"js".to_vec(), b"data".to_vec()];
+        assert_ne!(build(&files[..1], &[], &merged), build(&files, &[], &separate));
+        assert_ne!(build(&files[..1], &files[1..], &separate), build(&files, &[], &separate));
     }
 
     #[test]
