@@ -12,6 +12,7 @@ mod input;
 pub(crate) mod instance;
 mod notify;
 mod print;
+mod repaint;
 mod settings;
 mod share;
 mod text;
@@ -72,6 +73,7 @@ pub(crate) struct Driver {
     _work_cb: Closure<dyn FnMut(web_sys::MessageEvent)>,
     globals: RefCell<Vec<Listener>>,
     pub(crate) settings_watch: RefCell<Option<settings::Watch>>,
+    repaint_watch: RefCell<Option<repaint::Watcher>>,
 }
 
 thread_local! {
@@ -166,6 +168,7 @@ impl Driver {
         }
         self.globals.borrow_mut().clear();
         self.settings_watch.borrow_mut().take();
+        self.repaint_watch.borrow_mut().take();
         self.queue.borrow_mut().clear();
         let app = self.app.borrow_mut().take();
         drop(app);
@@ -267,6 +270,7 @@ pub(crate) fn start(config: WebConfig, app: Box<dyn App>) -> Result<(), RunError
             _work_cb: work_cb,
             globals: RefCell::new(Vec::new()),
             settings_watch: RefCell::new(None),
+            repaint_watch: RefCell::new(None),
         }
     });
     DRIVER.with_borrow_mut(|slot| *slot = Some(d.clone()));
@@ -290,6 +294,7 @@ pub(crate) fn start(config: WebConfig, app: Box<dyn App>) -> Result<(), RunError
     clipboard::install(&d, &win, &document);
     gamepad::install(&d, &win);
     *d.settings_watch.borrow_mut() = Some(settings::watch(&win));
+    *d.repaint_watch.borrow_mut() = Some(repaint::watch(&win));
     let s = d.state.borrow().settings.clone();
     d.post(HostEvent::Settings(s));
     d.post(HostEvent::Resumed);
