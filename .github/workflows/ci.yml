@@ -10,6 +10,13 @@ on:
         description: Run only the native macOS and portable codec checks
         type: boolean
         default: false
+      macos_runner:
+        description: Architecture for native macOS validation
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+        default: macos-15
 
 permissions:
   contents: read
@@ -57,7 +64,7 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@v2
 
   macos:
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_runner == 'macos-15-intel' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
