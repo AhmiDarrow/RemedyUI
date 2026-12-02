@@ -34,6 +34,7 @@ use crate::project::{Project, cargo, status};
 
 const TARGET: &str = "wasm32-unknown-unknown";
 const INDEX: &str = include_str!("../web/index.html");
+const STARTUP: &str = include_str!("../web/startup.js");
 const MANIFEST: &str = include_str!("../web/manifest.webmanifest");
 const WORKER: &str = include_str!("../web/sw.js");
 const WEBGL_WORKER: &str = include_str!("../web/webgl-worker/worker.js");
@@ -202,7 +203,11 @@ pub fn package(
     let icons = icons(p, notes)?;
     let mut files = initial_web_files(&out)?;
     for (file, data) in page_files(p, &icons, opts.webgl_worker, has_portable_codecs) {
-        std::fs::write(out.join(&file), data).map_err(|e| format!("{}: {e}", out.join(&file).display()))?;
+        let path = out.join(&file);
+        if path.exists() {
+            return Err(format!("generated web file conflicts with {}", path.display()));
+        }
+        std::fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))?;
         files.push(file);
     }
     let mut contents = Vec::new();
@@ -548,7 +553,7 @@ fn json(s: &str) -> String {
     serde_json::Value::String(s.to_owned()).to_string()
 }
 
-/// `index.html`, `manifest.webmanifest` and the icons, with their names.
+/// The HTML shell, startup module, web manifest and icons, with their names.
 pub fn page_files(
     p: &Project,
     icons: &Icons,
@@ -575,6 +580,10 @@ pub fn page_files(
     let description = if p.description.is_empty() { p.name.clone() } else { p.description.clone() };
     let index = INDEX
         .replace("@ICON_LINKS@", &links)
+        .replace("@DESCRIPTION@", &html(&description))
+        .replace("@THEME@", &html(&p.web_theme))
+        .replace("@NAME@", &html(&p.name));
+    let startup = STARTUP
         .replace("@WEBGL_WORKER@", if webgl_worker {
             "  globalThis.__remedyWebGlWorker = new URL('./remedy-webgl-worker.js', import.meta.url).href;\n"
         } else {
@@ -584,11 +593,7 @@ pub fn page_files(
             "  globalThis.__remedyPortableCodecWorker = new URL('./remedy-portable-codec-worker.mjs', import.meta.url).href;\n"
         } else {
             ""
-        })
-        .replace("@NAME_JS@", &json(&p.name))
-        .replace("@NAME@", &html(&p.name))
-        .replace("@DESCRIPTION@", &html(&description))
-        .replace("@THEME@", &html(&p.web_theme));
+        });
     let manifest = MANIFEST
         .replace("@ICONS@", &list.to_string())
         .replace("@ID@", &json(&format!("./?app={}", p.id)))
@@ -596,6 +601,7 @@ pub fn page_files(
         .replace("@SHORT@", &json(&short))
         .replace("@DESCRIPTION@", &json(&description))
         .replace("@THEME@", &json(&p.web_theme));
+    files.push(("remedy-startup.js".into(), startup.into_bytes()));
     files.insert(0, ("manifest.webmanifest".into(), manifest.into_bytes()));
     files.insert(0, ("index.html".into(), index.into_bytes()));
     files
@@ -604,8 +610,7 @@ pub fn page_files(
 /// The service worker for a build of `files` and the files fetched `later`, with `contents`
 /// (of both, in that order): its cache is named after the app and the build's contents, so a
 /// new build replaces the old cache and other apps on the same site keep theirs. `files` are
-/// cached as it installs; `later` as each is first fetched and in the background once it
-/// runs, so they hold up nothing.
+/// cached as it installs; `later` as each is first fetched or warmed after activation.
 pub fn service_worker(id: &str, files: &[String], later: &[String], contents: &[Vec<u8>]) -> String {
     // FNV-1a over every file, in order: a name for this build's cache.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -615,13 +620,12 @@ pub fn service_worker(id: &str, files: &[String], later: &[String], contents: &[
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
     }
-    let prefix = format!("remedy-{id}-");
     let mut list: Vec<String> = vec![json("./")];
     list.extend(files.iter().map(|f| json(&format!("./{f}"))));
     let later: Vec<String> = later.iter().map(|f| json(&format!("./{f}"))).collect();
     WORKER
-        .replace("@CACHE@", &json(&format!("{prefix}{hash:016x}")))
-        .replace("@PREFIX@", &json(&prefix))
+        .replace("@BUILD@", &json(&format!("{hash:016x}")))
+        .replace("@APP@", &json(id))
         .replace("@FILES@", &format!("[{}]", list.join(", ")))
         .replace("@LATER@", &format!("[{}]", later.join(", ")))
 }
@@ -682,7 +686,10 @@ mod tests {
         let p = project();
         let files = page_files(&p, &Icons::Png { small: b"s".to_vec(), large: b"l".to_vec() }, false, false);
         let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, ["index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png"]);
+        assert_eq!(
+            names,
+            ["index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "remedy-startup.js"]
+        );
         let file =
             |files: &[(String, Vec<u8>)], i: usize| files.get(i).map(|(_, d)| d.clone()).unwrap_or_default();
         let at = |v: &serde_json::Value, path: &str| {
@@ -706,7 +713,7 @@ mod tests {
         assert_eq!(at(&manifest, "/icons/0/type"), "image/svg+xml");
 
         let worker_page = page_files(&p, &Icons::Svg(b"<svg/>".to_vec()), true, true);
-        let index = String::from_utf8_lossy(&file(&worker_page, 0)).to_string();
+        let index = String::from_utf8_lossy(&file(&worker_page, 3)).to_string();
         assert!(index.contains("globalThis.__remedyPortableCodecWorker = new URL('./remedy-portable-codec-worker.mjs', import.meta.url).href;"));
         assert!(
             index.contains(
@@ -715,6 +722,22 @@ mod tests {
             "{index}"
         );
         assert!(!index.contains('@'), "every placeholder filled: {index}");
+    }
+
+    #[test]
+    fn app_metadata_stays_out_of_executable_startup_code() {
+        let mut p = project();
+        p.name = "</script><script>boom</script>".into();
+        let files = page_files(&p, &Icons::Svg(b"<svg/>".to_vec()), false, false);
+        let shell = files.iter().find(|(name, _)| name == "index.html");
+        let startup = files.iter().find(|(name, _)| name == "remedy-startup.js");
+        let shell = shell.map(|(_, bytes)| String::from_utf8_lossy(bytes)).unwrap_or_default();
+        let startup = startup.map(|(_, bytes)| String::from_utf8_lossy(bytes)).unwrap_or_default();
+        assert!(shell.contains("&lt;/script&gt;&lt;script&gt;boom&lt;/script&gt;"));
+        assert!(shell.contains(r#"<script type="module" src="remedy-startup.js"></script>"#));
+        assert!(!shell.contains("<script>boom"));
+        assert!(!startup.contains("boom"));
+        assert!(startup.contains("await import('./app.js')"));
     }
 
     #[test]
@@ -735,7 +758,9 @@ mod tests {
         );
         assert!(a.contains(r#"const FILES = ["./", "./index.html", "./app.js"];"#), "{a}");
         assert!(a.contains(r#"const LATER = ["./fonts/NotoSansSC-Regular.woff2"];"#), "{a}");
-        assert!(a.contains(r#"k.startsWith("remedy-app.remedy.notes-")"#), "{a}");
+        assert!(a.contains(r#"self.registration.scope, "app.remedy.notes""#), "{a}");
+        assert!(a.contains("caches.open(CACHE)"), "{a}");
+        assert!(!a.contains("caches.match("), "{a}");
         assert_ne!(a, b, "a new build is a new cache");
         assert!(!a.contains('@'), "{a}");
     }
