@@ -480,6 +480,7 @@ mod tests {
         group.set_children(vec![item_id]);
         let mut item = Node::new(Role::Button);
         item.set_label("Item");
+        item.add_action(Action::Focus);
         item.set_bounds(Rect::new(10.0, 30.0, 50.0, 60.0));
 
         mirror.update(TreeUpdate {
@@ -489,6 +490,7 @@ mod tests {
             focus: item_id,
         });
         let el = mirror.focused_element().unwrap_or_else(|| unreachable!("mirrored button"));
+        assert_eq!(el.get_attribute("tabindex").as_deref(), Some("-1"));
         assert_eq!(el.style().get_property_value("top").ok().as_deref(), Some("10px"));
         assert_eq!(el.parent_element().and_then(|p| p.get_attribute("data-node")).as_deref(), Some("2"));
 
