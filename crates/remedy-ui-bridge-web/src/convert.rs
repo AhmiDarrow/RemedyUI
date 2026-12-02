@@ -504,28 +504,46 @@ pub fn straight_rgba(frame: &[u8], stride: u32, rect: PixelRect) -> Vec<u8> {
 pub(crate) fn straight_rgba_into(frame: &[u8], stride: u32, rect: PixelRect, out: &mut Vec<u8>) {
     let (x, y, w, h) = rect;
     out.clear();
-    out.reserve(w as usize * h as usize * 4);
+    let Some(row_bytes) = (w as usize).checked_mul(4) else { return };
+    let Some(len) = row_bytes.checked_mul(h as usize) else { return };
+    // A truncated frame falls through to copy just the complete rows.
+    if x == 0
+        && w == stride
+        && let Some(start) = row_bytes.checked_mul(y as usize)
+        && let Some(end) = start.checked_add(len)
+        && let Some(rows) = frame.get(start..end)
+    {
+        out.extend_from_slice(rows);
+        unpremultiply_pixels(out);
+        return;
+    }
+
+    out.reserve(len);
     for row in y..y + h {
         let start = (row as usize * stride as usize + x as usize) * 4;
-        let Some(line) = frame.get(start..start + w as usize * 4) else { break };
+        let Some(line) = frame.get(start..start + row_bytes) else { break };
         let offset = out.len();
         out.extend_from_slice(line);
         let Some(copied) = out.get_mut(offset..) else { continue };
-        let (pairs, tail) = copied.as_chunks_mut::<8>();
-        const ALPHAS: u64 = 0xff00_0000_ff00_0000;
-        for pair in pairs {
-            // Opaque pairs are the common case on a dashboard. A video hole's
-            // transparent pairs also copy unchanged.
-            let alphas = u64::from_le_bytes(*pair) & ALPHAS;
-            if alphas != ALPHAS && alphas != 0 {
-                for pixel in pair.as_chunks_mut::<4>().0 {
-                    unpremultiply(pixel);
-                }
+        unpremultiply_pixels(copied);
+    }
+}
+
+fn unpremultiply_pixels(pixels: &mut [u8]) {
+    let (pairs, tail) = pixels.as_chunks_mut::<8>();
+    const ALPHAS: u64 = 0xff00_0000_ff00_0000;
+    for pair in pairs {
+        // Opaque pairs are the common case on a dashboard. A video hole's
+        // transparent pairs also copy unchanged.
+        let alphas = u64::from_le_bytes(*pair) & ALPHAS;
+        if alphas != ALPHAS && alphas != 0 {
+            for pixel in pair.as_chunks_mut::<4>().0 {
+                unpremultiply(pixel);
             }
         }
-        for pixel in tail.as_chunks_mut::<4>().0 {
-            unpremultiply(pixel);
-        }
+    }
+    for pixel in tail.as_chunks_mut::<4>().0 {
+        unpremultiply(pixel);
     }
 }
 
@@ -979,6 +997,22 @@ mod tests {
         straight_rgba_into(&frame, 5, (4, 0, 1, 1), &mut buffer);
         assert_eq!(buffer, [128, 64, 0, 128]);
         assert_eq!(buffer.as_ptr(), storage);
+    }
+
+    #[test]
+    fn straight_pixels_copy_odd_full_width_rows_and_keep_complete_truncated_rows() {
+        let frame = [
+            17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, // Prefix row outside the damage.
+            10, 20, 30, 255, 64, 32, 0, 128, 111, 17, 11, 0, 0, 0, 0, 0, 10, 5, 1, 20, 2, 3, 4, 255,
+        ];
+        let rect = (0, 1, 3, 2);
+        assert_eq!(
+            straight_rgba(&frame, 3, rect),
+            [10, 20, 30, 255, 128, 64, 0, 128, 111, 17, 11, 0, 0, 0, 0, 0, 128, 64, 13, 20, 2, 3, 4, 255],
+        );
+        let truncated = frame.get(..32).unwrap_or_else(|| unreachable!("test frame size"));
+        assert_eq!(straight_rgba(truncated, 3, rect), [10, 20, 30, 255, 128, 64, 0, 128, 111, 17, 11, 0]);
+        assert_eq!(straight_rgba(truncated, 3, (1, 1, 1, 2)), [128, 64, 0, 128, 128, 64, 13, 20]);
     }
 
     #[test]
