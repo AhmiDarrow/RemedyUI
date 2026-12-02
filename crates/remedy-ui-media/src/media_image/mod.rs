@@ -263,16 +263,22 @@ fn build(ui: &Ui, source: Source, alt: String, fit: Fit, loader: Loader, options
     // What is drawn: the last decoded pixels stay up while a sharper version loads.
     let shown: Signal<Option<(Image, (u32, u32))>> = Signal::new(None);
     let failed: Signal<Option<String>> = Signal::new(None);
-    let _ = Effect::new(move || match state.get() {
-        ImageState::Ready(img, size) => {
-            shown.set(Some((img, size)));
-            failed.set(None);
+    let _ = Effect::new(move || match state.try_get() {
+        Ok(ImageState::Ready(img, size)) => {
+            let _ = shown.try_set(Some((img, size)));
+            let _ = failed.try_set(None);
         }
-        ImageState::Failed(e) => failed.set(Some(e.to_string())),
-        ImageState::Loading | ImageState::Sized(_) => {}
+        Ok(ImageState::Failed(e)) => {
+            let _ = failed.try_set(Some(e.to_string()));
+        }
+        _ => {}
     });
     if let Some(f) = on_state {
-        let _ = Effect::new(move || state.with(|s| f(s)));
+        let _ = Effect::new(move || {
+            if let Ok(value) = state.try_get() {
+                f(&value);
+            }
+        });
     }
     // An address's size comes with its bytes: the fetch goes with the element. A lazy image
     // fetches nothing until it is near.
@@ -290,8 +296,15 @@ fn build(ui: &Ui, source: Source, alt: String, fit: Fit, loader: Loader, options
     let has_fallback = fallback.is_some();
     if let Some(f) = fallback {
         let fb = fill(
-            show(ui, move || failed.with(Option::is_some) && shown.with(Option::is_none), move || fill(f()))
-                .el(),
+            show(
+                ui,
+                move || {
+                    failed.try_with(Option::is_some).is_ok_and(|value| value)
+                        && shown.try_with(Option::is_none).is_ok_and(|value| value)
+                },
+                move || fill(f()),
+            )
+            .el(),
         );
         el = el.child(fb);
     }
@@ -347,12 +360,14 @@ fn build(ui: &Ui, source: Source, alt: String, fit: Fit, loader: Loader, options
     // Size from the image once it is known.
     let (e2, ui3) = (el.clone(), ui.clone());
     let el = el.bind(move || {
-        let size = match state.get() {
+        let Ok(value) = state.try_get() else { return };
+        let Ok(ready) = shown.try_with(Option::is_some) else { return };
+        let Ok(failed) = failed.try_with(Option::is_some) else { return };
+        let size = match value {
             ImageState::Sized(s) | ImageState::Ready(_, s) => Some(s),
             _ => None,
         };
-        let ready = shown.with(Option::is_some);
-        let waiting = !ready && !failed.with(Option::is_some);
+        let waiting = !ready && !failed;
         let _ = e2.clone().variant(if waiting && !own_placeholder { "loading" } else { "" });
         if let Some(p) = &placeholder {
             let _ = p.clone().hidden(!waiting);
@@ -379,7 +394,7 @@ fn build(ui: &Ui, source: Source, alt: String, fit: Fit, loader: Loader, options
             return Semantics::new(Role::Image).hidden(true);
         }
         let s = Semantics::new(Role::Image).label(alt2.clone());
-        match failed.get() {
+        match failed.try_get().ok().flatten() {
             // The reason is the decoder's or loader's own (English) words.
             Some(why) => s.description(STRINGS.format(&ui4, "image-not-shown", &[("reason", why.into())])),
             None => s,
@@ -388,7 +403,9 @@ fn build(ui: &Ui, source: Source, alt: String, fit: Fit, loader: Loader, options
 
     el.paint(move |cx| {
         let (w, h) = (cx.size.width, cx.size.height);
-        if failed.with(Option::is_some) && shown.with(Option::is_none) {
+        let Ok(failed) = failed.try_with(Option::is_some) else { return };
+        let Ok(shown) = shown.try_get() else { return };
+        if failed && shown.is_none() {
             if has_fallback {
                 return;
             }
@@ -412,7 +429,7 @@ fn build(ui: &Ui, source: Source, alt: String, fit: Fit, loader: Loader, options
             });
             return;
         }
-        let Some((img, source)) = shown.get() else { return };
+        let Some((img, source)) = shown else { return };
         let rect = place_px(
             fit,
             (source.0 as f32, source.1 as f32),

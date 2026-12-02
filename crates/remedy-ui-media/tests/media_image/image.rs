@@ -527,3 +527,20 @@ fn late_results_for_a_disposed_signal_are_dropped() {
     settle(&ui);
     drop(fresh);
 }
+
+#[test]
+fn a_mounted_image_outlives_its_reactive_scope() {
+    let ui = ui();
+    let (element, scope) = remedy_ui_core::reactive::Scope::new(|| {
+        let source = Source::Bytes(png(6, 4, |_, _| [9, 9, 9, 255], None).into());
+        image(&ui, source, "Poster", Fit::Contain)
+    });
+    ui.root().child(element.clone());
+    scope.dispose();
+    frame(&ui);
+    assert!(ui.last_frame_stats().repainted.contains(&element.id()));
+    let semantics = element.composed_semantics();
+    assert_eq!(semantics.as_ref().and_then(|semantics| semantics.name()), Some("Poster"));
+    ui.root().clear();
+    frame(&ui);
+}
