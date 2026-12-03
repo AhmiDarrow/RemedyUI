@@ -63,13 +63,18 @@ impl Frame {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RenderError {
-    /// The size is zero or larger than the CPU renderer's 65,535-pixel axis.
+    /// An axis is empty, exceeds Vello's tile-aligned viewport limit, or the frame cannot be allocated.
     BadSize,
 }
 
 impl std::fmt::Display for RenderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the frame size is zero or beyond 65,535 pixels on an axis")
+        write!(
+            f,
+            "the CPU renderer cannot allocate this frame or its size is outside 1..={} by 1..={} pixels",
+            RenderContext::MAX_WIDTH,
+            RenderContext::MAX_HEIGHT
+        )
     }
 }
 
@@ -523,7 +528,7 @@ fn pixmap_from(width: u32, height: u32, rgba: Vec<u8>) -> Option<Pixmap> {
 fn size16(width: u32, height: u32) -> Result<(u16, u16), RenderError> {
     let w = u16::try_from(width).map_err(|_| RenderError::BadSize)?;
     let h = u16::try_from(height).map_err(|_| RenderError::BadSize)?;
-    if w == 0 || h == 0 {
+    if w == 0 || h == 0 || w > RenderContext::MAX_WIDTH || h > RenderContext::MAX_HEIGHT {
         return Err(RenderError::BadSize);
     }
     Ok((w, h))
@@ -605,6 +610,9 @@ impl CpuRenderer {
         }
         let area = Rect::new(0.0, 0.0, f32::from(w), f32::from(h));
         self.painter.draw_within(&mut ctx, list, base, Some(area));
+        // Only GPU renderers have downstream caches to notify about evictions.
+        self.painter.evicted.clear();
+        self.painter.evicted_videos.clear();
         ctx.flush();
         if (target.width(), target.height()) != (w, h) {
             target.resize(w, h);
@@ -1293,6 +1301,49 @@ impl Painter {
 mod tests {
     use super::*;
     use crate::paint::Stop;
+
+    #[test]
+    fn cpu_renderer_discards_image_and_video_eviction_notifications() {
+        use crate::paint::{PixelFormat, Plane, YuvMatrix};
+
+        let mut renderer = CpuRenderer::new();
+        let rect = Rect::new(0.0, 0.0, 1.0, 1.0);
+        for stream in 1..=4 {
+            let mut list = DisplayList::new();
+            list.push(Item::Image {
+                image: Image::new(1, 1, Arc::from([255u8; 4])),
+                rect,
+                radii: CornerRadii::ZERO,
+                sampling: Sampling::Nearest,
+            });
+            list.push(Item::Video {
+                frame: VideoFrame {
+                    stream,
+                    id: 1,
+                    width: 1,
+                    height: 1,
+                    format: PixelFormat::Rgba,
+                    matrix: YuvMatrix::default(),
+                    full_range: true,
+                    planes: [Plane { offset: 0, stride: 4 }, Plane::default(), Plane::default()],
+                    data: Arc::from([255u8; 4]),
+                    gpu: None,
+                },
+                rect,
+                radii: CornerRadii::ZERO,
+            });
+            assert!(renderer.render(&list, 1, 1, 1.0, Color::TRANSPARENT).is_ok());
+            assert_eq!(renderer.cached_images(), 1);
+            assert_eq!(renderer.painter.videos.len(), 1);
+            assert!(renderer.painter.evicted.is_empty());
+            assert!(renderer.painter.evicted_videos.is_empty());
+        }
+        assert!(renderer.render(&DisplayList::new(), 1, 1, 1.0, Color::TRANSPARENT).is_ok());
+        assert_eq!(renderer.cached_images(), 0);
+        assert!(renderer.painter.videos.is_empty());
+        assert!(renderer.painter.evicted.is_empty());
+        assert!(renderer.painter.evicted_videos.is_empty());
+    }
 
     #[test]
     fn stops_never_go_back_or_leave_the_gradient() {
