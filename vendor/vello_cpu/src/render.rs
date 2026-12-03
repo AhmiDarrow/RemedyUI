@@ -139,6 +139,7 @@ pub struct RenderContext {
     pub(crate) aliasing_threshold: Option<u8>,
     pub(crate) encoded_paints: Vec<EncodedPaint>,
     pub(crate) filter: Option<Filter>,
+    filter_bounds_exceeded: bool,
     #[cfg_attr(not(feature = "text"), allow(dead_code, reason = "used when the `text` feature is enabled"))]
     pub(crate) render_settings: RenderSettings,
     dispatcher: Box<dyn Dispatcher>,
@@ -208,6 +209,7 @@ impl RenderContext {
             temp_path,
             encoded_paints,
             filter: None,
+            filter_bounds_exceeded: false,
         }
     }
 
@@ -510,7 +512,11 @@ impl RenderContext {
         let blend_mode = blend_mode.unwrap_or_default();
         let opacity = opacity.unwrap_or(1.0).clamp(0.0, 1.0);
         let layer_transform = self.root_transforms.effective_path_transform(self.transforms());
-        let filter_data = filter.map(|filter| FilterData::new(filter, layer_transform));
+        let filter_data = filter.map(|filter| FilterData::new(filter, layer_transform)).filter(|data| {
+            let fits = self.dispatcher.filter_fits(data);
+            self.filter_bounds_exceeded |= !fits;
+            fits
+        });
 
         // The important part! Let's say we have an element placed in a way such that
         // its drop shadow starts at (0, 0). In order for it to render correctly, we would
@@ -570,11 +576,25 @@ impl RenderContext {
     /// particular, they will lead to a panic when used in combination with
     /// multi-threaded rendering.
     ///
+    /// If the padded filter viewport would exceed the coordinate range, an
+    /// ordinary layer is pushed and [`Self::filter_bounds_exceeded`] reports it.
+    ///
     /// # Panics
     ///
     /// Panics when this context uses multi-threaded rendering.
     pub fn push_filter_layer(&mut self, filter: Filter) {
         self.push_layer(None, None, None, None, Some(filter));
+    }
+
+    /// Whether a padded filter viewport exceeded the coordinate range since the last reset.
+    pub fn filter_bounds_exceeded(&self) -> bool {
+        self.filter_bounds_exceeded
+    }
+
+    /// Reports a filter bounds error from a subpicture rendered with a separate context.
+    #[doc(hidden)]
+    pub fn merge_filter_bounds_error(&mut self, picture: &Self) {
+        self.filter_bounds_exceeded |= picture.filter_bounds_exceeded;
     }
 
     /// Set the aliasing threshold.
@@ -736,6 +756,7 @@ impl RenderContext {
         self.state.reset();
         self.aliasing_threshold = None;
         self.filter = None;
+        self.filter_bounds_exceeded = false;
     }
 
     /// Reset the render context and free the memory it grew for earlier contents.
@@ -1121,6 +1142,39 @@ mod tests {
 
         assert_eq!(ctx.aliasing_threshold, None);
         assert!(ctx.filter.is_none());
+    }
+
+    #[test]
+    fn nested_filters_reserve_space_for_the_enclosing_filter_output() {
+        use crate::RenderSettings;
+        use vello_common::filter::FilterData;
+        use vello_common::filter_effects::EdgeMode;
+        use vello_common::kurbo::Affine;
+
+        let blur = Filter::from_primitive(FilterPrimitive::GaussianBlur {
+            std_deviation_x: 4.0,
+            std_deviation_y: 0.0,
+            edge_mode: EdgeMode::None,
+        });
+        let data = FilterData::new(blur.clone(), Affine::IDENTITY);
+        let source_width = data.source_padding.left + data.source_padding.right;
+        let width = RenderContext::MAX_WIDTH - 2 * source_width - data.filter_padding.right;
+        let settings = RenderSettings { num_threads: 0, ..Default::default() };
+        let mut ctx = RenderContext::new_with(width, 16, settings);
+
+        ctx.push_filter_layer(blur.clone());
+        assert!(!ctx.filter_bounds_exceeded());
+        ctx.push_filter_layer(blur.clone());
+        assert!(ctx.filter_bounds_exceeded());
+        ctx.pop_layer();
+        ctx.pop_layer();
+
+        ctx.reset();
+        for _ in 0..2 {
+            ctx.push_filter_layer(blur.clone());
+            assert!(!ctx.filter_bounds_exceeded());
+            ctx.pop_layer();
+        }
     }
 
     #[test]

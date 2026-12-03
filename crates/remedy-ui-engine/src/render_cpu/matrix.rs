@@ -131,10 +131,18 @@ pub(crate) fn place<S: Surface>(s: &mut S, source: ImageSource, [x, y, w, h]: [u
 }
 
 /// Renders `ctx` (a whole picture) to pixels and runs them through `matrix`.
-pub(crate) fn finish(mut ctx: vello_cpu::RenderContext, matrix: &ColorMatrix) -> Pixmap {
+pub(crate) fn finish(
+    outer: &mut vello_cpu::RenderContext,
+    mut ctx: vello_cpu::RenderContext,
+    matrix: &ColorMatrix,
+) -> Option<Pixmap> {
+    outer.merge_filter_bounds_error(&ctx);
+    if ctx.filter_bounds_exceeded() {
+        return None;
+    }
     ctx.flush();
     let mut pix = Pixmap::new(ctx.width(), ctx.height());
     ctx.render(&mut pix, &mut vello_cpu::Resources::new());
     matrix.apply_to_pixels(pix.data_as_u8_slice_mut());
-    pix
+    Some(pix)
 }

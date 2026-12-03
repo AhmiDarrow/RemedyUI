@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use crate::paint::Image;
+use crate::render_cpu::rgba8_len;
 
 /// Smaller copies of one image, each half the size of the one before (rounded up).
 #[derive(Default)]
@@ -68,7 +69,7 @@ impl Levels {
     /// Level `k` (1 or more) of `image`, built (with those above it) the first time it is asked
     /// for. `None` for an image whose pixels do not match its size.
     pub(crate) fn get(&mut self, image: &Image, k: usize) -> Option<Image> {
-        if k == 0 || image.pixels.len() != image.width as usize * image.height as usize * 4 {
+        if k == 0 || image.pixels.len() != rgba8_len(image.width, image.height)? {
             return None;
         }
         while self.levels.len() < k {

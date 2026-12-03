@@ -19,6 +19,9 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
   outside its tile-aligned viewport.
 - A window's CPU compositor redraws when its background changes, even on an otherwise idle frame.
 - The CPU renderer releases image and video eviction notifications after each draw.
+- CPU rendering returns a size error when a padded filter exceeds the viewport limit.
+- The renderer skips malformed images with oversized dimensions and uses each transform axis
+  to choose mipmaps for nonuniformly scaled images.
 
 ## [1.6.0] - 2026-12-03
 
