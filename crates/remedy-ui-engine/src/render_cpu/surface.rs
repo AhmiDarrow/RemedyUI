@@ -161,8 +161,9 @@ impl Surface for RenderContext {
         let outer = std::mem::replace(self, RenderContext::new_with(w, h, crate::render_cpu::settings(0)));
         draw(self);
         let picture = std::mem::replace(self, outer);
-        let pix = crate::render_cpu::matrix::finish(picture, matrix);
-        crate::render_cpu::matrix::place(self, ImageSource::Pixmap(Arc::new(pix)), rect);
+        if let Some(pix) = crate::render_cpu::matrix::finish(self, picture, matrix) {
+            crate::render_cpu::matrix::place(self, ImageSource::Pixmap(Arc::new(pix)), rect);
+        }
         true
     }
 }

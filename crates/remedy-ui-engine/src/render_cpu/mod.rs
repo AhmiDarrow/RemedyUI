@@ -63,7 +63,7 @@ impl Frame {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RenderError {
-    /// An axis is empty, exceeds Vello's tile-aligned viewport limit, or the frame cannot be allocated.
+    /// A frame size is empty or cannot be allocated, or the frame or padded filter exceeds the viewport limits.
     BadSize,
 }
 
@@ -71,7 +71,7 @@ impl std::fmt::Display for RenderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "the CPU renderer cannot allocate this frame or its size is outside 1..={} by 1..={} pixels",
+            "the CPU renderer cannot allocate this frame or its viewport (including filter padding) is outside 1..={} by 1..={} pixels",
             RenderContext::MAX_WIDTH,
             RenderContext::MAX_HEIGHT
         )
@@ -514,10 +514,17 @@ fn grow(r: Rect, by: f32) -> Rect {
     Rect::new(r.min.x - by, r.min.y - by, r.max.x + by, r.max.y + by)
 }
 
+fn rgba8_len(width: u32, height: u32) -> Option<usize> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    usize::try_from(width).ok()?.checked_mul(usize::try_from(height).ok()?)?.checked_mul(4)
+}
+
 /// Premultiplied RGBA8 pixels as a pixmap, or `None` if the sizes do not fit.
 fn pixmap_from(width: u32, height: u32, rgba: Vec<u8>) -> Option<Pixmap> {
     let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
-    if rgba.len() != width as usize * height as usize * 4 || w == 0 || h == 0 {
+    if rgba.len() != rgba8_len(width, height)? {
         return None;
     }
     let mut p = Pixmap::new(w, h);
@@ -613,6 +620,10 @@ impl CpuRenderer {
         // Only GPU renderers have downstream caches to notify about evictions.
         self.painter.evicted.clear();
         self.painter.evicted_videos.clear();
+        if ctx.filter_bounds_exceeded() {
+            self.ctx.keep(ctx, serial);
+            return Err(RenderError::BadSize);
+        }
         ctx.flush();
         if (target.width(), target.height()) != (w, h) {
             target.resize(w, h);
@@ -790,7 +801,7 @@ impl Painter {
                 }
                 s.set_transform(kaffine(t));
                 s.reset_paint_transform();
-                self.image(s, image, (*rect, *radii), *sampling, t.scale_factor(), *clip);
+                self.image(s, image, (*rect, *radii), *sampling, t, *clip);
                 continue;
             }
             // Culling is conservative: transformed bounds are boxes around the item.
@@ -857,7 +868,7 @@ impl Painter {
                 }
                 Item::Glyphs(run) => self.glyph_run(s, run, t, scale, groups == 0),
                 Item::Image { image, rect, radii, sampling } => {
-                    self.image(s, image, (*rect, *radii), *sampling, t.scale_factor(), *rect)
+                    self.image(s, image, (*rect, *radii), *sampling, t, *rect)
                 }
                 Item::Video { frame, rect, radii } => self.video(s, frame, *rect, *radii),
                 Item::Texture { texture, rect, radii } => texture_item(s, texture, *rect, *radii),
@@ -1016,15 +1027,16 @@ impl Painter {
         image: &Image,
         (rect, radii): (Rect, CornerRadii),
         sampling: Sampling,
-        scale: f32,
+        transform: Affine,
         fill: Rect,
     ) {
         // Drawn smoothly at less than half its size: from the mipmap level drawn at more
         // than half its own.
         let level = (sampling == Sampling::Linear)
             .then(|| {
-                let sx = scale * rect.width().abs() / image.width.max(1) as f32;
-                let sy = scale * rect.height().abs() / image.height.max(1) as f32;
+                let [a, b, c, d, ..] = transform.0;
+                let sx = a.hypot(b) * rect.width().abs() / image.width.max(1) as f32;
+                let sy = c.hypot(d) * rect.height().abs() / image.height.max(1) as f32;
                 mip::level_for(sx.max(sy), mip::level_count(image.width, image.height))
             })
             .filter(|k| *k > 0)

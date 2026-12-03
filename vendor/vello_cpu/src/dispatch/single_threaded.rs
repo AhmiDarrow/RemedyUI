@@ -1,7 +1,6 @@
 // Copyright 2025 the Vello Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use crate::RasterizerSettings;
 use crate::coarse::CommandBucketer;
 use crate::coarse::depth::DepthBuffer;
 use crate::dispatch::Dispatcher;
@@ -11,6 +10,8 @@ use crate::kurbo::{Affine, BezPath, Rect, Stroke};
 use crate::peniko::{BlendMode, Fill};
 use crate::record::RecordedFill;
 use crate::region::Regions;
+use crate::{RasterizerSettings, RenderContext};
+use alloc::vec::Vec;
 use core::cell::RefCell;
 use vello_common::TargetInit;
 use vello_common::color::AlphaColor;
@@ -35,6 +36,8 @@ pub(crate) struct SingleThreadedDispatcher {
     filters: RefCell<FilterContext>,
     /// Viewport state.
     viewport: ViewportState,
+    /// Right and bottom output padding reserved by all the open filters.
+    filter_outsets: Vec<(u32, u32)>,
     /// Recorder for root and filter-layer command streams, plus layer metadata.
     recorder: CommandRecorder<RecordedFill>,
     /// Storage for generated strips and alpha coverage data.
@@ -55,6 +58,7 @@ impl SingleThreadedDispatcher {
             bucketer: RefCell::new(CommandBucketer::from_wh(width, height)),
             filters: RefCell::new(FilterContext::default()),
             viewport: ViewportState::new(width, height, level),
+            filter_outsets: Vec::new(),
             recorder: CommandRecorder::new(width, height),
             strip_storage: StripStorage::new(GenerationMode::Append),
             level,
@@ -261,6 +265,25 @@ impl SingleThreadedDispatcher {
 }
 
 impl Dispatcher for SingleThreadedDispatcher {
+    fn filter_fits(&self, filter: &FilterData) -> bool {
+        let source = filter.source_padding;
+        let output = filter.filter_padding;
+        let (right, bottom) = self.filter_outsets.last().copied().unwrap_or_default();
+        // A child's shifted source and its filter output must fit with room for
+        // all the enclosing filters' outputs, which can grow the bounds again.
+        let width = u32::from(self.viewport.width())
+            + u32::from(source.left)
+            + u32::from(source.right)
+            + u32::from(output.right)
+            + right;
+        let height = u32::from(self.viewport.height())
+            + u32::from(source.top)
+            + u32::from(source.bottom)
+            + u32::from(output.bottom)
+            + bottom;
+        width <= u32::from(RenderContext::MAX_WIDTH) && height <= u32::from(RenderContext::MAX_HEIGHT)
+    }
+
     fn has_layers(&self) -> bool {
         self.recorder.has_layers()
     }
@@ -336,6 +359,9 @@ impl Dispatcher for SingleThreadedDispatcher {
         filter_data: Option<FilterData>,
     ) {
         if let Some(filter_data) = &filter_data {
+            let (right, bottom) = self.filter_outsets.last().copied().unwrap_or_default();
+            let padding = filter_data.filter_padding;
+            self.filter_outsets.push((right + u32::from(padding.right), bottom + u32::from(padding.bottom)));
             self.viewport.push_root_viewport(filter_data);
         }
 
@@ -369,6 +395,7 @@ impl Dispatcher for SingleThreadedDispatcher {
             PoppedLayer::Regular => {}
             PoppedLayer::Filter => {
                 self.viewport.pop_root_viewport();
+                self.filter_outsets.pop();
             }
         }
     }
@@ -378,6 +405,7 @@ impl Dispatcher for SingleThreadedDispatcher {
         self.recorder.reset(width, height);
         self.strip_storage.clear();
         self.viewport.reset(width, height);
+        self.filter_outsets.clear();
     }
 
     fn flush(&mut self) {

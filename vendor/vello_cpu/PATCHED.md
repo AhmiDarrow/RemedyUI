@@ -40,6 +40,8 @@ The rasterizer clips depth-bucket runs to the viewport before converting them
 to pixel spans, including when the rightmost partial bucket would extend past
 the 16-bit coordinate range. The viewport limits reserve space for a rectangle
 strip's trailing tile, and RemedyUI rejects dimensions beyond those limits.
+The CPU renderer also checks the expanded source and output bounds of nested
+filters before recording them.
 
 ## Raster optimizations
 
