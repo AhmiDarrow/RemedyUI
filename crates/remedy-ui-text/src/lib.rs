@@ -29,6 +29,7 @@ mod raster;
 mod shape;
 pub use raster::{
     Antialias, GlyphImage, GlyphImageFormat, GlyphRasterizer, Hinting, SUBPIXEL_BINS, size_64, subpixel_bin,
+    tone, tone_coverage,
 };
 pub use shape::{PositionedGlyph, RunFont};
 
