@@ -47,14 +47,14 @@ wasmi = { version = "=2.0.3", default-features = false, features = ["std", "vali
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "wgsl"], optional = true }
 
 [target.'cfg(target_os = "none")'.dependencies]
-vello_cpu = { package = "remedy-vello-cpu", path = "../../vendor/vello_cpu", version = "=0.4.1", default-features = false, features = ["libm", "u8_pipeline"], optional = true }
+vello_cpu = { package = "remedy-vello-cpu", path = "../../vendor/vello_cpu", version = "=0.4.2", default-features = false, features = ["libm", "u8_pipeline"], optional = true }
 
 [target.'cfg(not(target_os = "none"))'.dependencies]
-vello_cpu = { package = "remedy-vello-cpu", path = "../../vendor/vello_cpu", version = "=0.4.1", default-features = false, features = ["std", "u8_pipeline"], optional = true }
+vello_cpu = { package = "remedy-vello-cpu", path = "../../vendor/vello_cpu", version = "=0.4.2", default-features = false, features = ["std", "u8_pipeline"], optional = true }
 
 # The CPU renderer draws on every core where the platform has threads (not a browser page).
 [target.'cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies]
-vello_cpu = { package = "remedy-vello-cpu", path = "../../vendor/vello_cpu", version = "=0.4.1", default-features = false, features = ["std", "u8_pipeline", "multithreading"], optional = true }
+vello_cpu = { package = "remedy-vello-cpu", path = "../../vendor/vello_cpu", version = "=0.4.2", default-features = false, features = ["std", "u8_pipeline", "multithreading"], optional = true }
 
 [dev-dependencies]
 log = { version = "=0.4.35" }
