@@ -30,7 +30,7 @@ use crate::paint::{
     Sampling, Stroke, StrokeCap, StrokeJoin, VideoFrame,
 };
 use remedy_ui_core::{Color, CornerRadii, Point, Rect};
-use remedy_ui_text::{Antialias, GlyphRasterizer, Hinting, size_64, subpixel_bin};
+use remedy_ui_text::{Antialias, GlyphRasterizer, Hinting, size_64, subpixel_bin, tone, tone_coverage};
 use vello_cpu::color::{AlphaColor, Srgb};
 use vello_cpu::kurbo::{self, BezPath};
 use vello_cpu::peniko::{self, ColorStop, Extend, ImageQuality, ImageSampler};
@@ -89,7 +89,8 @@ struct GlyphKey {
     /// part in 1/4096ths, and the vertical subpixel bin (`bin` is the horizontal one).
     turn: Option<([i32; 4], u8)>,
     /// Packed RGBA of the run's color, only for color glyphs that may use the foreground
-    /// palette entry. Zero for coverage glyphs so one cache entry serves every text color.
+    /// palette entry. For coverage glyphs the text color's [`tone`], so a cache entry serves
+    /// every color as light.
     fg: u32,
 }
 
@@ -1158,7 +1159,7 @@ impl Painter {
                 let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
                 q(r) << 24 | q(g) << 16 | q(bl) << 8 | q(al)
             } else {
-                0
+                u32::from(tone(run.color, hinting))
             };
             let key = GlyphKey {
                 font: run.font.id(),
@@ -1195,6 +1196,10 @@ impl Painter {
                         self.raster.rasterize_foreground(&run.font, *id, px_size, bin, hinting, aa, run.color)
                     }
                 };
+                let img = img.map(|mut g| {
+                    tone_coverage(&mut g, tone(run.color, hinting));
+                    g
+                });
                 let id = self.next_glyph;
                 self.next_glyph += 2;
                 let cached = img.and_then(|g| {
@@ -1296,6 +1301,67 @@ mod tests {
             .map(|s| s.offset)
             .collect();
         assert_eq!(fixed, [0.0, 0.6, 0.6, 0.6, 1.0]);
+    }
+
+    #[test]
+    fn smooth_text_is_spaced_evenly_and_light_text_is_not_thin() {
+        let mut fonts = remedy_ui_text::FontCollection::new();
+        for face in remedy_ui_fonts::all() {
+            let _ = fonts.add_static(face.data);
+        }
+        let mut engine = remedy_ui_text::TextEngine::new(fonts);
+        let mut style = remedy_ui_text::TextStyle::default();
+        style.size = 13.0;
+        let text = remedy_ui_text::RichText::plain("l l l l l l l l l l l l"); // apart, so no two share a column
+        let p = engine.layout(&text, &style, remedy_ui_text::ParagraphOptions::default());
+        // The ink of each column, 0 to 255 a pixel, whatever the colors.
+        let draw = |hinting, ink: Color, paper: Color| -> Vec<f32> {
+            let mut list = DisplayList::new();
+            for run in p.glyph_runs() {
+                list.push(Item::Glyphs(GlyphRun {
+                    font: run.font,
+                    size: run.size,
+                    color: ink,
+                    glyphs: run.glyphs.iter().map(|g| (g.id, Point::new(4.0 + g.x, 4.0 + g.y))).collect(),
+                    hinting,
+                    antialias: Antialias::Grayscale,
+                }));
+            }
+            let Ok(frame) = CpuRenderer::new().render(&list, 120, 28, 1.0, paper) else { unreachable!() };
+            let back = paper.r * 255.0;
+            let mut columns = vec![0.0; 120];
+            for row in frame.pixels.as_chunks::<{ 120 * 4 }>().0 {
+                for (sum, px) in columns.iter_mut().zip(row.iter().step_by(4)) {
+                    *sum += (f32::from(*px) - back).abs();
+                }
+            }
+            columns
+        };
+        // The distance between the middles of neighboring strokes, at its least and most.
+        let spread = |ink: &[f32]| {
+            let (mut mids, mut sum, mut at) = (Vec::new(), 0.0, 0.0);
+            for (x, v) in ink.iter().enumerate() {
+                if *v > 0.5 {
+                    sum += v;
+                    at += v * x as f32;
+                } else if sum > 0.0 {
+                    mids.push(at / sum);
+                    (sum, at) = (0.0, 0.0);
+                }
+            }
+            assert_eq!(mids.len(), 12, "twelve strokes");
+            let gaps: Vec<f32> = mids.iter().zip(mids.iter().skip(1)).map(|(a, b)| b - a).collect();
+            gaps.iter().copied().fold(0.0, f32::max) - gaps.iter().copied().fold(f32::MAX, f32::min)
+        };
+        let light = draw(Hinting::Light, Color::WHITE, Color::BLACK);
+        let dark = draw(Hinting::Light, Color::BLACK, Color::WHITE);
+        let full = draw(Hinting::Full, Color::WHITE, Color::BLACK);
+        // Measured on the uncorrected strokes: the correction moves a stroke's weight, not its place.
+        assert!(spread(&dark) <= 0.3, "to a quarter pixel: {}", spread(&dark));
+        assert!(spread(&full) >= 0.9, "whole pixels cannot: {}", spread(&full));
+        let total = |v: &[f32]| v.iter().sum::<f32>();
+        assert!(total(&light) > total(&dark) * 1.04, "{} against {}", total(&light), total(&dark));
+        assert_eq!(full, draw(Hinting::Full, Color::WHITE, Color::BLACK), "other modes are as they were");
     }
 
     #[test]

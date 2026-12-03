@@ -641,6 +641,10 @@ pub(crate) struct ElData {
     pub(crate) layout_tokens: Vec<(crate::view::tokens::LayoutField, remedy_ui_core::style::Dp)>,
     /// Values animations hold now, over its own style.
     pub(crate) anim_style: StylePatch,
+    /// The background a hover or release is fading from and when it began ([`Ui::set_hover_fade`]),
+    /// and the pointer states it was last styled with.
+    pub(crate) hover_fade: Option<(remedy_ui_core::Color, std::time::Duration)>,
+    pub(crate) hover_was: (bool, bool),
     /// Animations running on it.
     pub(crate) anims: Vec<crate::view::motion::Running>,
     /// Its animated offset and scale (about its center), drawn without relayout.
@@ -667,26 +671,40 @@ pub struct TextRendering {
     /// Letters fitted to the pixel grid with the font's own hinting (crisper on low-density
     /// screens); false draws them exactly as designed, a little softer.
     pub sharp: bool,
+    /// Letters fitted to the pixel grid up and down only, placed to a quarter pixel across, with
+    /// the weight of light text on dark corrected ([`TextRendering::smooth`]). Wins over `sharp`.
+    pub smooth: bool,
     /// The edges of letters.
     pub antialias: TextAntialias,
 }
 
 impl Default for TextRendering {
     fn default() -> Self {
-        TextRendering { sharp: true, antialias: TextAntialias::Grayscale }
+        TextRendering { sharp: true, smooth: false, antialias: TextAntialias::Grayscale }
     }
 }
 
 impl TextRendering {
     /// `sharp` letters with `antialias` edges.
     pub fn new(sharp: bool, antialias: TextAntialias) -> Self {
-        TextRendering { sharp, antialias }
+        TextRendering { sharp, smooth: false, antialias }
+    }
+
+    /// Even letter spacing and even strokes, as DirectWrite and Core Text draw: lines and
+    /// x-heights stay crisp, and letters keep their own shapes and distances instead of moving
+    /// to whole pixels. Light text is drawn a little heavier, so it does not look thin on dark.
+    pub fn smooth(antialias: TextAntialias) -> Self {
+        TextRendering { sharp: false, smooth: true, antialias }
     }
 
     /// The hinting and coverage for a system that uses subpixel text as `system` says.
     pub fn resolve(self, system: Option<bool>) -> (remedy_ui_text::Hinting, remedy_ui_text::Antialias) {
         use remedy_ui_text::{Antialias, Hinting};
-        let hinting = if self.sharp { Hinting::Full } else { Hinting::None };
+        let hinting = match (self.smooth, self.sharp) {
+            (true, _) => Hinting::Light,
+            (_, true) => Hinting::Full,
+            _ => Hinting::None,
+        };
         let aa = match self.antialias {
             TextAntialias::Grayscale => Antialias::Grayscale,
             TextAntialias::Subpixel => Antialias::Lcd { bgr: system.unwrap_or(false) },
@@ -758,6 +776,9 @@ pub(crate) struct Inner {
     /// How text is drawn ([`Ui::set_text_rendering`]) and whether the system uses subpixel
     /// text (`Some(bgr)`).
     pub(crate) text_rendering: TextRendering,
+    /// Backgrounds fade as the pointer comes and goes, and the elements fading now.
+    pub(crate) fades_hover: bool,
+    pub(crate) fading: Vec<ElementId>,
     pub(crate) system_subpixel: Option<bool>,
     /// The app's edition: which default behaviors this window follows.
     pub(crate) edition: remedy_ui_core::Edition,
@@ -1047,6 +1068,8 @@ impl Ui {
             group_memory: HashMap::new(),
             spatial_tuning: crate::view::SpatialTuning::default(),
             text_rendering: TextRendering::default(),
+            fades_hover: false,
+            fading: Vec::new(),
             system_subpixel: None,
             edition: remedy_ui_core::Edition::FIRST,
             locale: remedy_ui_core::reactive::Signal::new(String::from("en-US")),
@@ -1393,6 +1416,13 @@ impl Ui {
         Self::repaint_all_text(&mut i);
         drop(i);
         self.request(Request::Frame);
+    }
+
+    /// Fades an element's background over the theme's quick time when the pointer comes, goes
+    /// or lets go, instead of changing it at once. A press always shows at once. Off unless
+    /// asked for; nothing fades under reduced motion.
+    pub fn set_hover_fade(&self, on: bool) {
+        self.0.borrow_mut().fades_hover = on;
     }
 
     /// How this window draws text.
@@ -2120,6 +2150,8 @@ impl ElData {
             style_bound: None,
             layout_tokens: Vec::new(),
             anim_style: StylePatch::default(),
+            hover_fade: None,
+            hover_was: (false, false),
             anims: Vec::new(),
             shift: (Vec2::ZERO, 1.0),
             flip: None,
