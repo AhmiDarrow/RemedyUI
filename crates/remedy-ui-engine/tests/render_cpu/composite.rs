@@ -158,6 +158,35 @@ fn changing_the_background_redraws_an_undamaged_frame() {
 }
 
 #[test]
+fn a_padded_filter_outside_the_viewport_limit_returns_bad_size() {
+    use remedy_ui_engine::paint::Filter;
+    use remedy_ui_engine::render_cpu::RenderError;
+
+    let (width, height) = (65_528, 16);
+    let mut cpu = CpuCompositor::new();
+    let mut plan = Compositor::new(width, height, 1.0, ScrollPhysics::CLAMPED).frame(Duration::ZERO);
+    let rect = Rect::new(65_520.0, 8.0, 65_528.0, 16.0);
+    plan.ops.extend([
+        CompositeOp::PushFilter {
+            transform: Affine::IDENTITY,
+            filter: Filter::Blur { radius: 4.0 },
+            region: rect,
+        },
+        CompositeOp::Fill {
+            transform: Affine::IDENTITY,
+            rect,
+            radii: CornerRadii::ZERO,
+            color: Color::BLACK,
+        },
+        CompositeOp::PopFilter,
+    ]);
+    assert_eq!(cpu.present(&plan, width, height, Color::WHITE), Err(RenderError::BadSize));
+    plan.ops.clear();
+    let frame = cpu.present(&plan, width, height, Color::WHITE).unwrap_or_else(|err| unreachable!("{err}"));
+    assert_eq!(frame.pixel(width - 1, height - 1), Some([255; 4]));
+}
+
+#[test]
 fn a_frame_of_no_size_still_frees_released_tiles() {
     let mut c = Compositor::new(340, 230, 1.0, ScrollPhysics::CLAMPED);
     let mut cpu = CpuCompositor::new();

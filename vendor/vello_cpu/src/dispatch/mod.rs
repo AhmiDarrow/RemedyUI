@@ -17,6 +17,9 @@ use vello_common::pixmap::PixmapMut;
 
 pub(crate) trait Dispatcher: Debug + Send {
     fn has_layers(&self) -> bool;
+    fn filter_fits(&self, _filter: &FilterData) -> bool {
+        true
+    }
     fn fill_path(
         &mut self,
         path: &BezPath,

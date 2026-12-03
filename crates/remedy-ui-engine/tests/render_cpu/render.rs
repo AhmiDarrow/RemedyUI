@@ -326,6 +326,86 @@ fn viewport_sizes_respect_the_tile_alignment_limit() {
 }
 
 #[test]
+fn a_filter_viewport_that_exceeds_the_coordinate_range_returns_bad_size() {
+    let mut renderer = CpuRenderer::new();
+    let mut list = DisplayList::new();
+    list.push_filter(Filter::Blur { radius: 4.0 });
+    list.fill_rect(Rect::new(65_520.0, 8.0, 65_528.0, 16.0), Brush::Solid(Color::WHITE));
+    list.pop_filter();
+
+    assert_eq!(renderer.render(&list, 65_528, 16, 1.0, Color::TRANSPARENT), Err(RenderError::BadSize));
+
+    // Retry on the same renderer. The rejected filter must not poison a reused context.
+    let frame = renderer
+        .render_with(&list, 32, 16, Affine::translate(Vec2::new(-65_496.0, 0.0)), Color::TRANSPARENT)
+        .unwrap_or_else(|err| unreachable!("{err}"));
+    let alpha = px(&frame, 22, 11)[3];
+    assert!(alpha > 0 && alpha < 255, "the blur spreads past the rectangle");
+}
+
+#[test]
+fn an_oversized_filter_in_a_color_matrix_picture_returns_bad_size() {
+    use remedy_ui_core::ColorMatrix;
+
+    let mut list = DisplayList::new();
+    list.push_filter(Filter::ColorMatrix { matrix: ColorMatrix::invert(1.0) });
+    list.push_filter(Filter::Blur { radius: 4.0 });
+    list.fill_rect(Rect::new(65_520.0, 8.0, 65_528.0, 16.0), Brush::Solid(Color::WHITE));
+    list.pop_filter();
+    // Keep the matrix picture wide by drawing at both ends.
+    list.fill_rect(Rect::new(0.0, 0.0, 8.0, 8.0), Brush::Solid(Color::WHITE));
+    list.pop_filter();
+    assert_eq!(
+        CpuRenderer::new().render(&list, 65_528, 16, 1.0, Color::TRANSPARENT),
+        Err(RenderError::BadSize)
+    );
+}
+
+#[test]
+fn malformed_downscaled_images_are_skipped() {
+    let mut list = DisplayList::new();
+    for (width, height) in [(u32::MAX, u32::MAX), (64, 64), (0, 64)] {
+        list.push(Item::Image {
+            image: Image::new(width, height, Arc::from([0, 0, 0, 255])),
+            rect: Rect::new(0.0, 0.0, 1.0, 1.0),
+            radii: CornerRadii::ZERO,
+            sampling: Sampling::Linear,
+        });
+    }
+    list.fill_rect(Rect::new(2.0, 0.0, 3.0, 1.0), Brush::Solid(Color::BLACK));
+    let frame = render(&list, 4, 4, 1.0);
+    assert_eq!(px(&frame, 0, 0), WHITE);
+    assert_eq!(px(&frame, 2, 0), [0, 0, 0, 255]);
+}
+
+#[test]
+fn mipmap_selection_uses_each_axis_of_the_image_transform() {
+    let pixels: Vec<u8> = (0..64 * 64)
+        .flat_map(|i| {
+            let shade = if i % 2 == 0 { 0 } else { 255 };
+            [shade, shade, shade, 255]
+        })
+        .collect();
+    let image = Image::new(64, 64, Arc::from(pixels));
+    let sample = |rect: Rect, transform: Affine| {
+        let mut list = DisplayList::new();
+        list.push(Item::Image {
+            image: image.clone(),
+            rect,
+            radii: CornerRadii::ZERO,
+            sampling: Sampling::Linear,
+        });
+        CpuRenderer::new()
+            .render_with(&list, 48, 4, transform, Color::TRANSPARENT)
+            .unwrap_or_else(|err| unreachable!("{err}"))
+    };
+    let direct = sample(Rect::new(0.0, 0.0, 48.0, 4.0), Affine::IDENTITY);
+    let transformed = sample(Rect::new(0.0, 0.0, 8.0, 8.0), Affine::scale(6.0, 0.5));
+    assert_ne!(px(&direct, 0, 1), px(&direct, 2, 1), "the stripes remain visible");
+    assert_eq!(direct, transformed);
+}
+
+#[test]
 fn images_the_app_drops_leave_the_cache() {
     let mut r = CpuRenderer::new();
     let image = |id: u64| Image { id, width: 2, height: 2, pixels: Arc::from(vec![255u8; 16]) };

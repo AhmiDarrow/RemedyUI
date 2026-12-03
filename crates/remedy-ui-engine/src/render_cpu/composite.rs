@@ -207,6 +207,10 @@ impl CpuCompositor {
                         .iter()
                         .any(|region| region.intersect(area).is_some_and(|overlap| !overlap.is_empty()));
                 let ctx = self.record(plan, background, area, rw, rh, serial);
+                if ctx.filter_bounds_exceeded() {
+                    self.ctx.keep(ctx, serial);
+                    return Err(RenderError::BadSize);
+                }
                 // Full-width damage is contiguous in the retained frame. Narrower regions
                 // use scratch pixels because the retained frame has a wider stride.
                 if rw == w {
@@ -352,8 +356,9 @@ impl CompositeTarget for Recorder<'_> {
             std::mem::replace(&mut *self.ctx, RenderContext::new_with(w, h, crate::render_cpu::settings(0)));
         draw(self);
         let picture = std::mem::replace(&mut *self.ctx, outer);
-        let pix = crate::render_cpu::matrix::finish(picture, matrix);
-        crate::render_cpu::matrix::place(&mut *self.ctx, ImageSource::Pixmap(Arc::new(pix)), rect);
+        if let Some(pix) = crate::render_cpu::matrix::finish(self.ctx, picture, matrix) {
+            crate::render_cpu::matrix::place(self.ctx, ImageSource::Pixmap(Arc::new(pix)), rect);
+        }
         true
     }
 }
