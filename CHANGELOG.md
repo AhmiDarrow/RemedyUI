@@ -22,6 +22,8 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 - CPU rendering returns a size error when a padded filter exceeds the viewport limit.
 - The renderer skips malformed images with oversized dimensions and uses each transform axis
   to choose mipmaps for nonuniformly scaled images.
+- Box shadows respect individual corner radii and disappear when negative spread collapses them.
+- Vello CPU applies inline filters to blurred rounded rectangles.
 
 ## [1.6.0] - 2026-12-03
 

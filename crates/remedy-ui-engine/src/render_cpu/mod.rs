@@ -213,7 +213,7 @@ pub(crate) fn has_filters(items: &[Item]) -> bool {
     items.iter().any(|i| match i {
         Item::PushFilter(f) => !matches!(f, crate::paint::Filter::ColorMatrix { .. }),
         Item::Backdrop { .. } => true,
-        _ => false,
+        _ => i.shadow_needs_filter(),
     })
 }
 
@@ -837,23 +837,25 @@ impl Painter {
                     s.fill_path(&p);
                     s.set_fill_rule(peniko::Fill::NonZero);
                 }
-                Item::Shadow { rect, radii, offset, blur, spread, color: c } => {
-                    let r = rect.translate(*offset);
-                    let grown = remedy_ui_core::Rect::new(
-                        r.min.x - spread,
-                        r.min.y - spread,
-                        r.max.x + spread,
-                        r.max.y + spread,
-                    );
-                    let radius = radii.fit(rect.size());
-                    let radius =
-                        radius.top_start.max(radius.top_end).max(radius.bottom_end).max(radius.bottom_start);
+                Item::Shadow { color: c, .. } => {
+                    let Some(shape) = item.shadow_shape() else { continue };
                     s.set_paint(color(*c));
-                    s.fill_blurred_rounded_rect(
-                        &krect(grown),
-                        radius + spread.max(0.0),
-                        (blur / 2.0).max(0.0),
-                    );
+                    if let Some(radius) = shape.uniform_radius() {
+                        s.fill_blurred_rounded_rect(&krect(shape.rect), radius, shape.std_dev);
+                    } else {
+                        let path = rounded(shape.rect, shape.radii);
+                        let blur = crate::paint::Filter::Blur { radius: shape.std_dev };
+                        let (blur, _) = left.limit(&blur, t.scale_factor());
+                        if layers < self.matrices.limits.group_depth
+                            && let Some(filter) = vello_filter(&blur)
+                        {
+                            s.push_filter_layer(filter);
+                            s.fill_path(&path);
+                            s.pop_layer();
+                        } else {
+                            s.fill_path(&path);
+                        }
+                    }
                 }
                 Item::FillPath { path, brush, even_odd } => {
                     set_brush(s, brush);

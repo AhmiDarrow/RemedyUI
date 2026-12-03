@@ -133,6 +133,36 @@ fn filtered_content_is_seamless_across_tiles() {
 }
 
 #[test]
+fn an_asymmetric_box_shadow_matches_across_tile_edges() {
+    let (w, h) = (320, 280);
+    let mut content = DisplayList::new();
+    content.push(Item::Shadow {
+        rect: Rect::new(244.0, 244.0, 268.0, 268.0),
+        radii: CornerRadii { top_start: 12.0, ..CornerRadii::ZERO },
+        offset: Vec2::ZERO,
+        blur: 4.0,
+        spread: 0.0,
+        color: Color::BLACK,
+    });
+    let mut comp = Compositor::new(w, h, 1.0, ScrollPhysics::CLAMPED);
+    comp.commit(LayerTree::new(vec![Layer::new(
+        LayerId(1),
+        Rect::new(0.0, 0.0, w as f32, h as f32),
+        content.clone(),
+    )]));
+    let plan = comp.frame(Duration::ZERO);
+    assert!(plan.raster.len() > 1);
+    let direct = CpuRenderer::new().render(&content, w, h, 1.0, Color::WHITE);
+    let cpu = CpuCompositor::new().present(&plan, w, h, Color::WHITE);
+    let gpu = GpuCompositor::new(gpu(), LadderOptions::default()).present_to_frame(&plan, w, h, Color::WHITE);
+    let (Ok(direct), Ok(cpu), Ok(gpu)) = (direct, cpu, gpu) else { unreachable!("all draw") };
+    let (count, worst) = differing(&direct, &cpu, 2);
+    assert_eq!(count, 0, "CPU tile edges differ by up to {worst}");
+    let (count, worst) = differing(&direct, &gpu, 8);
+    assert_eq!(count, 0, "GPU tile edges differ by up to {worst}");
+}
+
+#[test]
 #[ignore = "writes pictures for a person to look at"]
 fn dump_filters() {
     let dir = std::env::var("DUMP_DIR").unwrap_or_else(|_| ".".into());
