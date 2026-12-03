@@ -70,7 +70,7 @@ impl<T: Clone + 'static> ListItems<T> {
     /// widget that compares the whole contents by key, as a chat list does).
     pub fn get(&self) -> Vec<T> {
         match self {
-            ListItems::Signal(s) => s.get(),
+            ListItems::Signal(s) => s.try_get().unwrap_or_default(),
             ListItems::Vec(v) => v.with(<[T]>::to_vec).unwrap_or_default(),
         }
     }
@@ -112,20 +112,22 @@ impl<T: Clone + 'static> Feed<T> {
         Feed { items, reader }
     }
 
-    fn read(&self) -> Change<T> {
+    /// `None` when the items are gone: their owner was disposed while the list still
+    /// stands. The rows stay as they are; the binding must not panic over it.
+    fn read(&self) -> Option<Change<T>> {
         match (&self.items, &self.reader) {
-            (ListItems::Signal(s), _) => Change::All(s.get()),
+            (ListItems::Signal(s), _) => s.try_get().ok().map(Change::All),
             (ListItems::Vec(v), Some(r)) => {
-                let ops = r.take_diffs().unwrap_or_default();
+                let ops = r.take_diffs().ok()?;
                 // An operation this list does not know (a newer `SignalVec`) is applied by
                 // comparing the whole contents by key instead.
                 if ops.iter().all(known) {
-                    Change::Ops(ops)
+                    Some(Change::Ops(ops))
                 } else {
-                    Change::All(v.with(<[T]>::to_vec).unwrap_or_default())
+                    v.with(<[T]>::to_vec).ok().map(Change::All)
                 }
             }
-            (ListItems::Vec(v), None) => Change::All(v.with(<[T]>::to_vec).unwrap_or_default()),
+            (ListItems::Vec(v), None) => v.with(<[T]>::to_vec).ok().map(Change::All),
         }
     }
 }
@@ -373,6 +375,7 @@ impl<K: Eq + Clone + 'static> Order<K> {
     }
 }
 
+#[track_caller]
 fn keyed<T, K>(
     parent: &El,
     items: ListItems<T>,
@@ -395,7 +398,9 @@ where
         first: true,
     });
     parent.clone().bind(move || {
-        let change = feed.read();
+        let Some(change) = feed.read() else {
+            return;
+        };
         untrack(|| {
             let mut rows = rows.borrow_mut();
             rows.apply(change);
@@ -415,6 +420,7 @@ where
 /// [`SignalVec`]): one element per key, built once by `build`, moved when the order changes
 /// and removed when its item goes. Items whose key stays keep their element (and its
 /// state); a `SignalVec`'s operations are applied as they come, so a push mounts one row.
+#[track_caller]
 pub fn for_each<T, K>(
     parent: &El,
     items: impl Into<ListItems<T>>,
@@ -456,6 +462,7 @@ impl ListTransitions {
 /// [`for_each`] with transitions: rows that arrive play `enter`, rows that leave play
 /// `exit` (staying, inert, until it ends), and rows that stay glide to their new places
 /// with `moves` (FLIP). All of it is instant under reduced motion.
+#[track_caller]
 pub fn for_each_with<T, K>(
     parent: &El,
     items: impl Into<ListItems<T>>,
@@ -477,6 +484,7 @@ where
 /// place in the list ("3 of 12") and whether it is selected; assistive technology clicks a
 /// row to select or open it as a pointer would. It is a list box of options to them
 /// (ARIA `listbox` and `option`), one selected at a time.
+#[track_caller]
 pub fn list<T, K>(
     ui: &Ui,
     label: impl Into<String>,
@@ -654,7 +662,9 @@ pub fn virtual_list<T: Clone + 'static>(
     let feed = Feed::new(items);
     let (vl3, r3) = (vl, refresh);
     scroller.bind(move || {
-        let change = feed.read();
+        let Some(change) = feed.read() else {
+            return;
+        };
         untrack(|| {
             let mut m = model.borrow_mut();
             let mut v = vl3.borrow_mut();
