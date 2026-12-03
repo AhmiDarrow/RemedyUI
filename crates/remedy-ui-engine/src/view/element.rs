@@ -75,7 +75,7 @@ pub struct TextPaint {
 /// logical pixel, on a transparent background, with the CPU renderer. For art that is
 /// expensive to draw and rarely changes (a scene's backdrop, a texture, a frame): draw it
 /// once, keep the picture, and push it as an image. `None` for an empty or too-large size
-/// (the CPU renderer's axis limit is 65,535 device pixels). Text in `list` must have been
+/// (the CPU renderer's limits are 65,528 × 65,532 device pixels). Text in `list` must have been
 /// laid out with the window's fonts (see [`PaintCx::cached`], which does that for you).
 pub fn rasterize(list: &DisplayList, size: Size, scale: f32) -> Option<crate::paint::Image> {
     thread_local! {

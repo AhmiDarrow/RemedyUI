@@ -3701,6 +3701,8 @@ impl Runner {
             host.renderer_changed(w.host, kind == RendererKind::Gpu);
         }
         let Some(w) = self.wins.get_mut(&key) else { return };
+        let changed = changed
+            || matches!(w.present.as_ref(), Some(Present::Cpu(cpu)) if cpu.needs_full_redraw(pw, ph, background));
         #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
         let mut again = plan.animating;
         #[cfg(feature = "gpu")]

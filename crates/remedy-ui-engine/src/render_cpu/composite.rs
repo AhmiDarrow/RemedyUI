@@ -24,8 +24,8 @@ pub struct CpuCompositor {
     last_raster: (u64, std::time::Duration),
     /// Bytes of tiles held, for tools.
     gauge: remedy_ui_core::trace::gauges::Gauge,
-    /// The last frame composited: parts the damage leaves alone are kept from it.
-    last: Option<Frame>,
+    /// The last composited frame and its background, for reusing undamaged pixels.
+    last: Option<(Frame, Color)>,
     /// The composite's render context, kept between frames.
     ctx: crate::render_cpu::Reused,
     /// Scratch pixels for damaged rectangles, reused between presents.
@@ -84,6 +84,13 @@ impl CpuCompositor {
     /// Drops glyph and image caches; tiles are freed through the plan's `released` list.
     pub fn clear_caches(&mut self) {
         self.renderer.clear_caches();
+    }
+
+    /// Whether the retained frame needs a full redraw due to a new size, background, or missing frame.
+    pub fn needs_full_redraw(&self, width: u32, height: u32, background: Color) -> bool {
+        self.last.as_ref().is_none_or(|(frame, color)| {
+            (frame.width, frame.height) != (width, height) || *color != background
+        })
     }
 
     /// Frees released tiles, rasters requested ones, and composites the frame onto
@@ -156,13 +163,13 @@ impl CpuCompositor {
         let stride = usize::from(w) * 4;
         let frame_len = stride.checked_mul(usize::from(h)).ok_or(RenderError::BadSize)?;
 
-        // Keep the last frame and composite each redraw rectangle into it. A new size,
-        // the first frame, or damage over most of the window draws it all.
-        let reuse = self.last.as_ref().is_some_and(|f| (f.width, f.height) == (width, height));
+        // Keep the last frame and composite each redraw rectangle into it. A new size
+        // or background, the first frame, or damage over most of the window draws it all.
+        let reuse = !self.needs_full_redraw(width, height, background);
         // A rectangle costs the CPU about its pixels: no fixed cost to save by merging.
         let damage = plan.redraw_rects(width, height, reuse, 0.0);
         let mut frame = match self.last.take() {
-            Some(f) if (f.width, f.height) == (width, height) => f.pixels,
+            Some((f, _)) if (f.width, f.height) == (width, height) => f.pixels,
             _ => {
                 let mut pixels = Vec::new();
                 pixels.try_reserve_exact(frame_len).map_err(|_| RenderError::BadSize)?;
@@ -229,7 +236,7 @@ impl CpuCompositor {
             }
         }
         self.gauge.set(self.tile_bytes() as u64);
-        let last = self.last.insert(Frame { width, height, pixels: frame });
+        let (last, _) = self.last.insert((Frame { width, height, pixels: frame }, background));
         self.damage = damage;
         Ok((last, &self.damage))
     }

@@ -34,6 +34,13 @@ filtered layer pixmap and the blur scratch across frames. Each retained
 allocation is capped at 1,048,576 pixels. Filtered layers are still redrawn
 from scratch.
 
+## Viewport bounds
+
+The rasterizer clips depth-bucket runs to the viewport before converting them
+to pixel spans, including when the rightmost partial bucket would extend past
+the 16-bit coordinate range. The viewport limits reserve space for a rectangle
+strip's trailing tile, and RemedyUI rejects dimensions beyond those limits.
+
 ## Raster optimizations
 
 The rounded-rectangle blur uses two power evaluations instead of three in its

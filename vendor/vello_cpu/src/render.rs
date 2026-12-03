@@ -32,6 +32,7 @@ use vello_common::peniko::color::palette::css::BLACK;
 use vello_common::peniko::{BlendMode, Fill};
 use vello_common::pixmap::{Pixmap, PixmapMut};
 use vello_common::render_state::RenderState;
+use vello_common::tile::Tile;
 use vello_common::transforms::{RootTransforms, Transforms};
 use vello_common::util::into_fast_path_rect;
 
@@ -167,6 +168,12 @@ impl Default for RenderSettings {
 }
 
 impl RenderContext {
+    /// Largest viewport width with room for the trailing tile of a rectangle strip.
+    pub const MAX_WIDTH: u16 = u16::MAX / Tile::WIDTH * Tile::WIDTH - Tile::WIDTH;
+
+    /// Largest viewport height that can be rounded up to a tile boundary.
+    pub const MAX_HEIGHT: u16 = u16::MAX / Tile::HEIGHT * Tile::HEIGHT;
+
     /// Create a new render context with the given width and height in pixels.
     pub fn new(width: u16, height: u16) -> Self {
         Self::new_with(width, height, RenderSettings::default())

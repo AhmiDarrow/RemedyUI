@@ -247,7 +247,7 @@ impl DepthBuffer {
             return None;
         }
 
-        Some((bucket_span(run_start, *idx).intersect(bounds)?, run_start..*idx))
+        Some((bucket_span_within(run_start, *idx, bounds)?, run_start..*idx))
     }
 
     /// Finds the next consecutive run visible to `draw_id`.
@@ -271,12 +271,16 @@ impl DepthBuffer {
             return None;
         }
 
-        bucket_span(run_start, *idx).intersect(bounds)
+        bucket_span_within(run_start, *idx, bounds)
     }
 }
 
-fn bucket_span(start: usize, end: usize) -> TileAlignedSpan {
-    BucketRange::new(start as u16, end as u16).span()
+fn bucket_span_within(start: usize, end: usize, bounds: TileAlignedSpan) -> Option<TileAlignedSpan> {
+    // The last depth bucket can end at 65,536. Clip in tile coordinates before
+    // converting to a pixel span, whose endpoints must fit in u16.
+    let start = (start as u16 * DEPTH_BUCKET_TILE_WIDTH).max(bounds.tile_x());
+    let end = (end as u16 * DEPTH_BUCKET_TILE_WIDTH).min(bounds.tile_end());
+    (start < end).then(|| TileAlignedSpan::from_tiles(start, end - start))
 }
 
 #[cfg(test)]
@@ -290,7 +294,7 @@ mod tests {
     }
 
     fn buckets(start: usize, end: usize) -> TileAlignedSpan {
-        bucket_span(start, end)
+        BucketRange::new(start as u16, end as u16).span()
     }
 
     fn bucket_range(span: TileAlignedSpan) -> (usize, usize) {
@@ -328,6 +332,21 @@ mod tests {
         }
 
         assert_eq!(buffer.data, expected);
+    }
+
+    #[test]
+    fn depth_runs_are_clipped_to_the_partial_last_bucket() {
+        let last_full_end = u16::MAX / DEPTH_BUCKET_WIDTH * DEPTH_BUCKET_WIDTH;
+        let width = u16::MAX / Tile::WIDTH * Tile::WIDTH;
+        let tail =
+            TileAlignedSpan::from_tiles(last_full_end / Tile::WIDTH, (width - last_full_end) / Tile::WIDTH);
+        let depth = DepthBuffer::new(width);
+        let mut unset = Vec::new();
+        depth.for_each_unset_run(tail, |span| unset.push(span));
+        assert_eq!(unset, [tail]);
+        let mut visible = Vec::new();
+        depth.for_each_visible_run(tail, 1, |span| visible.push(span));
+        assert_eq!(visible, [tail]);
     }
 
     #[test]

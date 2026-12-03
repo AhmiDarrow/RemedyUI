@@ -131,6 +131,33 @@ fn unchanged_frames_reuse_tiles_and_released_tiles_are_freed() {
 }
 
 #[test]
+fn changing_the_background_redraws_an_undamaged_frame() {
+    let (width, height) = (64, 32);
+    let mut compositor = Compositor::new(width, height, 1.0, ScrollPhysics::CLAMPED);
+    let mut cpu = CpuCompositor::new();
+    let first = compositor.frame(Duration::ZERO);
+    let frame = cpu.present(&first, width, height, Color::BLACK).unwrap_or_else(|err| unreachable!("{err}"));
+    assert_eq!(frame.pixel(0, 0), Some([0, 0, 0, 255]));
+
+    let idle = compositor.frame(Duration::from_millis(16));
+    assert!(idle.damage.is_empty() && idle.raster.is_empty());
+    assert!(!cpu.needs_full_redraw(width, height, Color::BLACK));
+    assert!(cpu.needs_full_redraw(width, height, Color::WHITE));
+
+    let (frame, damage) = cpu
+        .present_frame_with_damage(&idle, width, height, Color::WHITE)
+        .unwrap_or_else(|err| unreachable!("{err}"));
+    assert_eq!(frame.pixel(0, 0), Some([255; 4]));
+    assert_eq!(damage, &[Rect::new(0.0, 0.0, width as f32, height as f32)]);
+    assert!(!cpu.needs_full_redraw(width, height, Color::WHITE));
+
+    let (_, damage) = cpu
+        .present_frame_with_damage(&idle, width, height, Color::WHITE)
+        .unwrap_or_else(|err| unreachable!("{err}"));
+    assert!(damage.is_empty());
+}
+
+#[test]
 fn a_frame_of_no_size_still_frees_released_tiles() {
     let mut c = Compositor::new(340, 230, 1.0, ScrollPhysics::CLAMPED);
     let mut cpu = CpuCompositor::new();
