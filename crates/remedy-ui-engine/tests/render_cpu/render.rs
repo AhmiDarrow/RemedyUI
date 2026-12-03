@@ -307,6 +307,25 @@ fn bad_sizes_are_errors() {
 }
 
 #[test]
+fn viewport_sizes_respect_the_tile_alignment_limit() {
+    const MAX_WIDTH: u32 = 65_528;
+    const MAX_HEIGHT: u32 = 65_532;
+    let mut renderer = CpuRenderer::new();
+    for (width, height) in [(MAX_WIDTH, 1), (1, MAX_HEIGHT)] {
+        let mut list = DisplayList::new();
+        list.fill_rect(Rect::new(0.0, 0.0, width as f32, height as f32), Brush::Solid(Color::WHITE));
+        let frame = renderer
+            .render(&list, width, height, 1.0, Color::TRANSPARENT)
+            .unwrap_or_else(|err| unreachable!("{err}"));
+        assert_eq!(frame.pixel(width - 1, height - 1), Some([255; 4]), "{width}x{height}");
+    }
+    let empty = DisplayList::new();
+    for (width, height) in [(MAX_WIDTH + 1, 1), (MAX_WIDTH + 4, 1), (1, MAX_HEIGHT + 1)] {
+        assert_eq!(renderer.render(&empty, width, height, 1.0, Color::WHITE), Err(RenderError::BadSize));
+    }
+}
+
+#[test]
 fn images_the_app_drops_leave_the_cache() {
     let mut r = CpuRenderer::new();
     let image = |id: u64| Image { id, width: 2, height: 2, pixels: Arc::from(vec![255u8; 16]) };

@@ -13,6 +13,13 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 - CPU rendering uses less work to draw rounded shadows. Vello CPU source-over rendering
   skips strip rows that have nothing to draw.
 
+### Fixed
+
+- CPU rendering handles partial depth buckets on very wide surfaces and rejects dimensions
+  outside its tile-aligned viewport.
+- A window's CPU compositor redraws when its background changes, even on an otherwise idle frame.
+- The CPU renderer releases image and video eviction notifications after each draw.
+
 ## [1.6.0] - 2026-12-03
 
 ### Added
