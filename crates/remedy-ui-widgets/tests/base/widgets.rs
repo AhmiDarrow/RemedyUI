@@ -1454,3 +1454,24 @@ fn automatic_tooltips_name_what_has_none_and_never_double_one() {
     t.frame();
     assert!(tooltip_words(&t.ui).is_empty(), "and it goes when the pointer leaves");
 }
+
+#[test]
+fn a_list_whose_items_were_disposed_keeps_its_rows() {
+    // A list can outlive the signal it shows: an app rebuilds the part that owned
+    // the items while the list's element stays. Its next read must not panic.
+    let mut t = T::new();
+    let (items, scope) = remedy_ui_core::reactive::Scope::detached(|| Signal::new(vec![1u32, 2]));
+    let col = w::column(&t.ui);
+    let row_ui = t.ui.clone();
+    let col = w::for_each(&col, items, |i| *i, move |i| w::text(&row_ui, format!("Row {i}")));
+    t.ui.root().child(col.clone());
+    t.frame();
+    assert_eq!(col.child_elements().len(), 2);
+    scope.dispose();
+    assert!(items.try_get().is_err(), "the items are gone");
+    let _ = items.try_set(vec![9]);
+    t.frame();
+    t.frame();
+    assert_eq!(col.child_elements().len(), 2, "rows stay as they were");
+    assert!(remedy_ui_widgets::base::ListItems::from(items).get().is_empty());
+}

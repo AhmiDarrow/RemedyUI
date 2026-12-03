@@ -8,6 +8,11 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Fixed
+
+- Lists (`for_each`, `for_each_with`, `list`, `virtual_list`) no longer panic when their items signal is disposed while the list still stands: the rows stay as they were. `ListItems::get` returns an empty vector for disposed items instead of panicking.
+- A list's binding now records the app's call site (`#[track_caller]`), so a contained binding panic names the list that failed instead of `lists.rs`.
+
 ## [1.5.1] - 2026-12-02
 
 ### Changed
