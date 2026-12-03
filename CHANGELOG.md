@@ -8,6 +8,16 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-02
+
+### Changed
+
+- Packaged web apps show an accessible startup status and offer a reload button if
+  initialization fails. Offline caches are scoped to each app, deployment path and
+  build, and open pages can finish using their current worker before an update takes over.
+- Full-width CPU damage renders directly into the retained frame. The browser copies
+  contiguous pixel spans, and agent snapshots and plain local HLS paths allocate less.
+
 ### Fixed
 
 - Web pages draw a window whole again when the browser drops what its canvas showed. Moving
@@ -16,6 +26,16 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
   canvas losing or regaining its context now present everything, once the change has settled.
   Before, only a tab becoming visible did, and the page stayed grey until something in it
   changed.
+
+- Image callbacks tolerate disposed reactive signals. Cancelled image jobs and queued
+  reactive callbacks do less work while the queue is being drained.
+- Browser accessibility events target live controls. Mirrored controls stay
+  keyboard-focusable, and links that open new tabs isolate the opener.
+- Agent actions and commands recheck the grant and approved target at confirmation.
+- Web packaging validates asset paths and detects collisions with generated worker
+  files, including wasm-bindgen snippets. Byte-range requests bypass the offline cache.
+- Retained-frame allocation failures return a render error. Updated the yanked
+  pin-project-lite dependency, and added portable HLS coverage for MP3 audio.
 
 ## [1.5.0] - 2026-11-30
 
