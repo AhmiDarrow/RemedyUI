@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-core"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "accesskit",
  "core_maths",
@@ -768,18 +768,18 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-engine"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "remedy-vello-cpu",
 ]
 
 [[package]]
 name = "remedy-ui-platform"
-version = "1.6.0"
+version = "1.6.1"
 
 [[package]]
 name = "remedy-ui-text"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "core_maths",
  "hashbrown",
@@ -800,14 +800,14 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-widgets"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "remedy-vello-cpu"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "bytemuck",
  "crossbeam-channel",
