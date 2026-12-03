@@ -8,6 +8,14 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Added
+
+- `TextRendering::smooth`: letters are fitted to the pixel grid vertically only and placed to a
+  quarter pixel across, so spacing and strokes are even, and light text is drawn a little
+  heavier so it does not look thin on dark. Opt-in per window; the default is unchanged.
+- `Ui::set_hover_fade`: backgrounds fade over the theme's quick time when the pointer comes, goes
+  or lets go. A press still shows at once. Opt-in per window.
+
 ### Fixed
 
 - Lists (`for_each`, `for_each_with`, `list`, `virtual_list`) no longer panic when their items signal is disposed while the list still stands: the rows stay as they were. `ListItems::get` returns an empty vector for disposed items instead of panicking.

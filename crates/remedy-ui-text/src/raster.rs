@@ -35,7 +35,8 @@ pub enum Hinting {
     /// Full hinting: stems on whole pixels in both directions; one horizontal position.
     #[default]
     Full,
-    /// Vertical-only hinting; four horizontal subpixel positions.
+    /// Vertical-only hinting; four horizontal subpixel positions. Renderers draw light text a
+    /// little heavier ([`tone`]).
     Light,
     /// Exact outlines; four horizontal subpixel positions.
     None,
@@ -110,6 +111,33 @@ pub fn subpixel_bin(x: f32, hinting: Hinting) -> u8 {
     }
     let frac = x - x.floor();
     ((frac * f32::from(SUBPIXEL_BINS)).floor() as u8).min(SUBPIXEL_BINS - 1)
+}
+
+/// How light a text color is, in four steps: what [`tone_coverage`] corrects for. Zero (no
+/// correction) unless the run is [`Hinting::Light`].
+pub fn tone(color: remedy_ui_core::Color, hinting: Hinting) -> u8 {
+    if hinting != Hinting::Light {
+        return 0;
+    }
+    let light = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+    (light.clamp(0.0, 1.0) * 3.0).round() as u8
+}
+
+/// Raises partial coverage for light text. Edges are blended on sRGB values, where half
+/// coverage of white over black shows as a fifth of the light: strokes look thin and grey.
+/// Empty and full pixels stay as they are.
+pub fn tone_coverage(image: &mut GlyphImage, tone: u8) {
+    if tone == 0 || image.is_color() {
+        return;
+    }
+    let power = 1.0 - 0.1 * f32::from(tone.min(3));
+    let mut table = [0u8; 256];
+    for (i, v) in table.iter_mut().enumerate() {
+        *v = ((i as f32 / 255.0).powf(power) * 255.0).round() as u8;
+    }
+    for v in &mut image.data {
+        *v = table.get(usize::from(*v)).copied().unwrap_or(*v);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

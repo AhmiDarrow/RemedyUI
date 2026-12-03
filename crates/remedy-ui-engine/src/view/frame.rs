@@ -376,6 +376,14 @@ thread_local! {
     static GLYPH_STYLE: std::cell::Cell<(Hinting, Antialias)> = const { std::cell::Cell::new((Hinting::Full, Antialias::Grayscale)) };
 }
 
+/// Part way from one fill to another. A clear fill takes the other's color, so a hover that
+/// appears over nothing does not pass through grey.
+fn fade(from: Color, to: Color, t: f32) -> Color {
+    let from = if from.a == 0.0 { to.with_alpha(0.0) } else { from };
+    let to = if to.a == 0.0 { from.with_alpha(0.0) } else { to };
+    from.mix_oklab(to, t)
+}
+
 /// Adds a paragraph's glyph runs at `origin`. Run colors come from the paragraph's spans;
 /// `default` is the element's text color.
 pub(crate) fn glyphs(list: &mut DisplayList, p: &Paragraph, origin: Point, default: Color) {
@@ -1034,6 +1042,8 @@ impl Ui {
         let theme = i.theme.clone();
         let reshape = std::mem::take(&mut i.reshape_text);
         let base = i.base.clone();
+        let fades = i.fades_hover && !i.reduced_motion.get_untracked().unwrap_or(false);
+        let (fade_now, fade_time) = (i.clock.now(), theme.motion.quick);
         // Parents before children: text properties inherit, so a child resolves against its
         // parent's new style, and a parent whose inherited values changed restyles its
         // children.
@@ -1082,8 +1092,25 @@ impl Ui {
             } else {
                 d.local.clone()
             };
-            let resolved = i.sheet.resolve(&key, &inherited, &own.merge(&d.anim_style));
+            let mut resolved = i.sheet.resolve(&key, &inherited, &own.merge(&d.anim_style));
             let Some(d) = i.els.get_mut(&id) else { continue };
+            let pointer = (d.states.contains(States::HOVER), d.states.contains(States::PRESSED));
+            if pointer != d.hover_was {
+                // From what is on screen, so a pointer passing through turns smoothly.
+                let shown = d.resolved.background;
+                d.hover_fade =
+                    (fades && !pointer.1 && shown != resolved.background).then_some((shown, fade_now));
+                d.hover_was = pointer;
+            }
+            if let Some((from, start)) = d.hover_fade {
+                let t = fade_now.saturating_sub(start).as_secs_f32() / fade_time.as_secs_f32().max(0.001);
+                if t < 1.0 {
+                    resolved.background = fade(from, resolved.background, t);
+                    i.fading.push(id);
+                } else {
+                    d.hover_fade = None;
+                }
+            }
             let passes_on = resolved.foreground != d.resolved.foreground
                 || resolved.text_size != d.resolved.text_size
                 || resolved.weight != d.resolved.weight
@@ -1550,8 +1577,9 @@ impl Ui {
         }
         i.last_stats = stats;
         let scrollers = i.frame.scrollers.clone();
+        let fading = !i.fading.is_empty();
         drop(guard);
-        if !again.is_empty() || (resticky && !moved) {
+        if fading || !again.is_empty() || (resticky && !moved) {
             self.request(crate::view::Request::Frame);
         }
         // Stuck or back in place: styled for it from the next frame (a no-op when unchanged).
