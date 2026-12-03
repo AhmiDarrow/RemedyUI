@@ -8,6 +8,11 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Changed
+
+- CPU rendering uses less work to draw rounded shadows. Vello CPU source-over rendering
+  skips strip rows that have nothing to draw.
+
 ## [1.6.0] - 2026-12-03
 
 ### Added

@@ -1158,9 +1158,10 @@ mod tests {
 
     #[test]
     fn render_preserves_target_under_opaque_draw() {
-        let ctx = red_rect_context(2, 1, Rect::new(0.0, 0.0, 1.0, 1.0));
+        let height = Tile::HEIGHT * 2;
+        let ctx = red_rect_context(2, height, Rect::new(0.0, 0.0, 1.0, 1.0));
         let mut resources = Resources::new();
-        let mut pixmap = solid_pixmap(2, 1, blue_pixel());
+        let mut pixmap = solid_pixmap(2, height, blue_pixel());
 
         ctx.render_with(
             &mut pixmap,
@@ -1170,6 +1171,7 @@ mod tests {
 
         assert_eq!(pixmap.sample(0, 0), red_pixel());
         assert_eq!(pixmap.sample(1, 0), blue_pixel());
+        assert_eq!(pixmap.sample(0, Tile::HEIGHT), blue_pixel());
     }
 
     #[test]
