@@ -355,7 +355,8 @@ impl Ui {
         let mut done = Vec::new();
         let mut i = self.0.borrow_mut();
         let now = i.clock.now();
-        let mut restyle = Vec::new();
+        // Backgrounds part way through a hover's fade are styled again for this frame's time.
+        let mut restyle = std::mem::take(&mut i.fading);
         let mut moved = false;
         let mut running = false;
         for (id, d) in &mut i.els {

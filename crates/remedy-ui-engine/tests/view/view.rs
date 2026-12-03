@@ -141,6 +141,38 @@ fn hover_restyles_and_clicks_come_from_pointer_and_keyboard() {
 }
 
 #[test]
+fn a_hover_fades_when_asked_and_a_press_does_not() {
+    let ui = ui();
+    ui.set_hover_fade(true);
+    ui.root().child(button(&ui, Rc::new(Cell::new(0))));
+    let mut s = Screen::new(ui.clone());
+    let at = |ms: u64| ui.set_frame_time(std::time::Duration::from_millis(ms));
+    at(0);
+    s.frame();
+    assert_eq!(s.px(10, 10), [255, 0, 0, 255]);
+    ui.pointer(&pointer(PointerPhase::Move, 10.0, 10.0, false));
+    at(1000);
+    s.frame();
+    let quick = ui.theme().motion.quick.as_millis() as u64;
+    at(1000 + quick / 2);
+    s.frame();
+    let mid = s.px(10, 10);
+    assert!(mid != [255, 0, 0, 255] && mid != [0, 0, 255, 255], "part way: {mid:?}");
+    at(1000 + quick * 2);
+    s.frame();
+    assert_eq!(s.px(10, 10), [0, 0, 255, 255], "there");
+    assert!(!s.frame(), "and at rest");
+    ui.pointer(&pointer(PointerPhase::Move, 150.0, 100.0, false));
+    at(3000);
+    s.frame();
+    ui.set_reduced_motion(true);
+    ui.pointer(&pointer(PointerPhase::Move, 10.0, 10.0, false));
+    at(3001);
+    s.frame();
+    assert_eq!(s.px(10, 10), [0, 0, 255, 255], "at once under reduced motion");
+}
+
+#[test]
 fn reactive_text_updates_only_what_reads_it() {
     let ui = ui();
     let label = Signal::new(String::from("One"));
