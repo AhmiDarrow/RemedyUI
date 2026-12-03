@@ -43,6 +43,11 @@ strip's trailing tile, and RemedyUI rejects dimensions beyond those limits.
 The CPU renderer also checks the expanded source and output bounds of nested
 filters before recording them.
 
+## Inline filters
+
+Blurred rounded rectangles use the same inline filter setup as other fills,
+including when the blur is restricted to a path.
+
 ## Raster optimizations
 
 The rounded-rectangle blur uses two power evaluations instead of three in its

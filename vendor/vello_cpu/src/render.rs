@@ -376,30 +376,35 @@ impl RenderContext {
     /// Note that this only works properly if the current paint is set to a solid color.
     /// If not, it will fall back to using black as the fill color.
     pub fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32) {
-        let rect = rect.abs();
-        let Some(paint) = self.encode_blurred_rounded_rect(rect, radius, std_dev, false) else {
+        if !self.paint_transform_has_area() {
             return;
-        };
+        }
+        let rect = rect.abs();
+        self.with_optional_filter(|ctx| {
+            let Some(paint) = ctx.encode_blurred_rounded_rect(rect, radius, std_dev, false) else {
+                return;
+            };
 
-        // The actual rectangle we paint needs to be larger so that the blurring effect
-        // is not cut off.
-        // The impulse response of a gaussian filter is infinite.
-        // For performance reason we cut off the filter at some extent where the response is close to zero.
-        let kernel_size = 2.5 * std_dev;
-        let inflated_rect = rect.inflate(f64::from(kernel_size), f64::from(kernel_size));
-        let transform = self.root_transforms.effective_path_transform(self.transforms());
+            // The actual rectangle we paint needs to be larger so that the blurring effect
+            // is not cut off.
+            // The impulse response of a gaussian filter is infinite.
+            // For performance reason we cut off the filter at some extent where the response is close to zero.
+            let kernel_size = 2.5 * std_dev;
+            let inflated_rect = rect.inflate(f64::from(kernel_size), f64::from(kernel_size));
+            let transform = ctx.root_transforms.effective_path_transform(ctx.transforms());
 
-        self.rect_to_temp_path(&inflated_rect);
+            ctx.rect_to_temp_path(&inflated_rect);
 
-        self.dispatcher.fill_path(
-            &self.temp_path,
-            Fill::NonZero,
-            transform,
-            paint,
-            self.state.blend_mode,
-            self.aliasing_threshold,
-            self.mask.clone(),
-        );
+            ctx.dispatcher.fill_path(
+                &ctx.temp_path,
+                Fill::NonZero,
+                transform,
+                paint,
+                ctx.state.blend_mode,
+                ctx.aliasing_threshold,
+                ctx.mask.clone(),
+            );
+        });
     }
 
     /// Fill `path` with a blurred rounded rectangle with the given corner radius and standard
@@ -440,20 +445,25 @@ impl RenderContext {
         std_dev: f32,
         invert: bool,
     ) {
-        let Some(paint) = self.encode_blurred_rounded_rect(rect.abs(), radius, std_dev, invert) else {
+        if !self.paint_transform_has_area() {
             return;
-        };
-        let transform = self.root_transforms.effective_path_transform(self.transforms());
+        }
+        self.with_optional_filter(|ctx| {
+            let Some(paint) = ctx.encode_blurred_rounded_rect(rect.abs(), radius, std_dev, invert) else {
+                return;
+            };
+            let transform = ctx.root_transforms.effective_path_transform(ctx.transforms());
 
-        self.dispatcher.fill_path(
-            path,
-            self.state.fill_rule,
-            transform,
-            paint,
-            self.state.blend_mode,
-            self.aliasing_threshold,
-            self.mask.clone(),
-        );
+            ctx.dispatcher.fill_path(
+                path,
+                ctx.state.fill_rule,
+                transform,
+                paint,
+                ctx.state.blend_mode,
+                ctx.aliasing_threshold,
+                ctx.mask.clone(),
+            );
+        });
     }
 
     fn encode_blurred_rounded_rect(
@@ -1174,6 +1184,44 @@ mod tests {
             ctx.push_filter_layer(blur.clone());
             assert!(!ctx.filter_bounds_exceeded());
             ctx.pop_layer();
+        }
+    }
+
+    #[test]
+    fn inline_filter_offsets_blurred_rounded_rectangles() {
+        use crate::RenderSettings;
+
+        let rect = Rect::new(4.0, 4.0, 14.0, 14.0);
+        let draw = |inline, clipped| {
+            let settings = RenderSettings { num_threads: 0, ..Default::default() };
+            let mut ctx = RenderContext::new_with(36, 20, settings);
+            let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 12.0, dy: 0.0 });
+            ctx.set_paint(RED);
+            if inline {
+                ctx.set_filter_effect(filter);
+            } else {
+                ctx.push_filter_layer(filter);
+            }
+            if clipped {
+                ctx.fill_blurred_rounded_rect_in(&rect.to_path(0.1), &rect, 1.0, 1.0, false);
+            } else {
+                ctx.fill_blurred_rounded_rect(&rect, 1.0, 1.0);
+            }
+            if inline {
+                ctx.reset_filter_effect();
+            } else {
+                ctx.pop_layer();
+            }
+            ctx.flush();
+            let mut pixmap = Pixmap::new(36, 20);
+            ctx.render(&mut pixmap, &mut Resources::new());
+            pixmap
+        };
+        for clipped in [false, true] {
+            let pixmap = draw(true, clipped);
+            assert_eq!(pixmap.sample(8, 8), transparent_pixel());
+            assert_eq!(pixmap.sample(20, 8), red_pixel());
+            assert_eq!(pixmap.data_as_u8_slice(), draw(false, clipped).data_as_u8_slice());
         }
     }
 

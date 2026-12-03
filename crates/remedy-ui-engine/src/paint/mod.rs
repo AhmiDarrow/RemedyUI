@@ -32,7 +32,7 @@ pub use video::{
 
 use std::sync::Arc;
 
-use remedy_ui_core::{Color, CornerRadii, Point, Rect, Vec2};
+use remedy_ui_core::{Color, CornerRadii, Insets, Point, Rect, Vec2};
 use remedy_ui_text::{Antialias, Hinting, RunFont};
 
 /// A 2D affine transform: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`.
@@ -620,7 +620,44 @@ pub enum Item {
     PopTransform,
 }
 
+pub(crate) struct ShadowShape {
+    pub(crate) rect: Rect,
+    pub(crate) radii: CornerRadii,
+    pub(crate) std_dev: f32,
+}
+
+impl ShadowShape {
+    pub(crate) fn uniform_radius(&self) -> Option<f32> {
+        let radius = self.radii.top_start;
+        (self.radii == CornerRadii::all(radius)).then_some(radius)
+    }
+}
+
 impl Item {
+    pub(crate) fn shadow_shape(&self) -> Option<ShadowShape> {
+        let Item::Shadow { rect, radii, offset, blur, spread, .. } = *self else { return None };
+        let spread = if spread.is_finite() { spread } else { 0.0 };
+        let grown = rect.deflate(Insets::all(-spread)).translate(offset);
+        if grown.is_empty() {
+            return None;
+        }
+        let radii = radii.fit(rect.size());
+        let grow_radius = |radius: f32| (radius + spread).max(0.0);
+        let radii = CornerRadii {
+            top_start: grow_radius(radii.top_start),
+            top_end: grow_radius(radii.top_end),
+            bottom_end: grow_radius(radii.bottom_end),
+            bottom_start: grow_radius(radii.bottom_start),
+        }
+        .fit(grown.size());
+        let std_dev = if blur.is_finite() { (blur / 2.0).max(0.0) } else { 0.0 };
+        Some(ShadowShape { rect: grown, radii, std_dev })
+    }
+
+    pub(crate) fn shadow_needs_filter(&self) -> bool {
+        self.shadow_shape().is_some_and(|shape| shape.std_dev > 0.0 && shape.uniform_radius().is_none())
+    }
+
     /// The area a drawing item can touch, in its own space (before transforms and clips).
     /// `None` for items that only push or pop state.
     pub fn bounds(&self) -> Option<Rect> {
@@ -631,13 +668,10 @@ impl Item {
             | Item::Video { rect, .. }
             | Item::Texture { rect, .. }
             | Item::Backdrop { rect, .. } => Some(*rect),
-            Item::Shadow { rect, offset, blur, spread, .. } => {
-                let grow = blur * 1.5 + spread;
-                Some(
-                    Rect::new(rect.min.x - grow, rect.min.y - grow, rect.max.x + grow, rect.max.y + grow)
-                        .translate(*offset),
-                )
-            }
+            Item::Shadow { .. } => self.shadow_shape().map(|shape| {
+                let grow = 3.0 * shape.std_dev;
+                shape.rect.deflate(Insets::all(-grow))
+            }),
             Item::FillPath { path, .. } => path.bounds(),
             Item::StrokePath { path, stroke, .. } => path.bounds().map(|b| {
                 let h = stroke.width / 2.0 + stroke.width * 2.0;
@@ -937,10 +971,11 @@ impl DisplayList {
         out
     }
 
-    /// True when the list holds a filter group or a backdrop: renderers then draw a tile with
-    /// room around it, so blurs cross tile edges seamlessly.
+    /// True when the list holds a filter group, a backdrop, or a box shadow drawn through a filter.
     pub fn has_filters(&self) -> bool {
-        self.items.iter().any(|i| matches!(i, Item::PushFilter(_) | Item::Backdrop { .. }))
+        self.items
+            .iter()
+            .any(|i| matches!(i, Item::PushFilter(_) | Item::Backdrop { .. }) || i.shadow_needs_filter())
     }
 }
 

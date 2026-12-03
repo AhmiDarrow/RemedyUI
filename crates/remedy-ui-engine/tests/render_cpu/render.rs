@@ -207,6 +207,43 @@ fn shadows_blur_past_their_shape() {
 }
 
 #[test]
+fn a_shadow_stays_gone_once_negative_spread_collapses_it() {
+    for (width, height, spread) in [(8.0, 8.0, -4.0), (8.0, 8.0, -8.0), (8.0, 16.0, -6.0)] {
+        let mut list = DisplayList::new();
+        list.push(Item::Shadow {
+            rect: Rect::new(12.0, 12.0, 12.0 + width, 12.0 + height),
+            radii: CornerRadii::ZERO,
+            offset: Vec2::new(3.0, 2.0),
+            blur: 2.0,
+            spread,
+            color: Color::BLACK,
+        });
+        assert_eq!(list.bounds(), None);
+        let frame = render(&list, 40, 40, 1.0);
+        assert!(frame.pixels.as_chunks::<4>().0.iter().all(|&pixel| pixel == WHITE));
+    }
+}
+
+#[test]
+fn a_shadow_blurs_its_own_corner_radii() {
+    // The viewport is large enough to exercise filter-aware selection of the CPU dispatcher.
+    let mut list = DisplayList::new();
+    list.push(Item::Shadow {
+        rect: Rect::new(8.0, 8.0, 32.0, 32.0),
+        radii: CornerRadii { top_start: 12.0, ..CornerRadii::ZERO },
+        offset: Vec2::ZERO,
+        blur: 2.0,
+        spread: 0.0,
+        color: Color::BLACK,
+    });
+    let frame = render(&list, 320, 240, 1.0);
+    assert!(px(&frame, 9, 9)[0] > 225, "the rounded corner leaves the background visible");
+    assert!(px(&frame, 30, 9)[0] < 50, "the square corner is still covered by the shadow");
+    let fringe = px(&frame, 32, 20)[0];
+    assert!(fringe > 0 && fringe < 255, "the shadow fades outside the box");
+}
+
+#[test]
 fn images_scale_into_their_rect() {
     // A 2x1 image: red then blue, drawn 8x4 with nearest sampling.
     let pixels: Arc<[u8]> = Arc::from(vec![255, 0, 0, 255, 0, 0, 255, 255]);
