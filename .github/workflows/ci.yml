@@ -55,6 +55,9 @@ jobs:
         run: cargo build --locked -p remedy-ui-text --lib --target x86_64-unknown-none
       - name: Test
         run: cargo test --workspace
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_BUILD_JOBS: "2"
       - name: Docs
         run: cargo doc --workspace --no-deps
         env:
