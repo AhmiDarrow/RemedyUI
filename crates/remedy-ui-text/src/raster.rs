@@ -115,11 +115,11 @@ pub fn subpixel_bin(x: f32, hinting: Hinting) -> u8 {
 
 /// How light a text color is, in four steps: what [`tone_coverage`] corrects for. Zero (no
 /// correction) unless the run is [`Hinting::Light`].
-pub fn tone(color: remedy_ui_core::Color, hinting: Hinting) -> u8 {
+pub fn tone([r, g, b]: [f32; 3], hinting: Hinting) -> u8 {
     if hinting != Hinting::Light {
         return 0;
     }
-    let light = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+    let light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     (light.clamp(0.0, 1.0) * 3.0).round() as u8
 }
 
