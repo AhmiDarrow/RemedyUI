@@ -463,6 +463,10 @@ pub(crate) fn rasterize_region<S: Simd, T: FineKernel<S>>(
     depth.clear();
 
     let has_cmds = !row.depth_cmds.is_empty() || !row.render_cmds.is_empty();
+    // Source-over with no draws preserves the target as-is.
+    if !has_cmds && matches!(target_init, TargetInit::SrcOver) {
+        return;
+    }
     let isolate_bg = root_is_blend_target
         && has_cmds
         && match target_init {

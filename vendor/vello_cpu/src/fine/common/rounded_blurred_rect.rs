@@ -143,7 +143,7 @@ impl<S: Simd> Iterator for AlphaCalculator<S> {
         // Equivalent to r.r1 + x.abs() - (r.w * r.v1)
         let x0 = r.r1 - r.w.mul_sub(r.v1, x.abs());
         let x1 = x0.max(r.v0);
-        let d_pos = (x1.powf(r.exponent) + y1.powf(r.exponent)).powf(r.recip_exponent);
+        let d_pos = p_norm_distance(self.simd, x1, y1, r.exponent, r.recip_exponent);
         let d_neg = x0.max(y0).min(r.v0);
         let d = d_pos + d_neg - r.r1;
         let z = r.scale
@@ -190,6 +190,23 @@ impl<S: Simd> SimdRoundedBlurredRect<S> {
 
         Self { exponent, recip_exponent, scale, std_dev_inv, min_edge, w, v0, v1, h, width, height, r1 }
     }
+}
+
+#[inline(always)]
+fn p_norm_distance<S: Simd>(
+    simd: S,
+    x: f32x8<S>,
+    y: f32x8<S>,
+    exponent: f32,
+    recip_exponent: f32,
+) -> f32x8<S> {
+    // Normalize the nonnegative components by the larger one, so its power is 1.
+    let largest = x.max(y);
+    let smallest = x.min(y);
+    let zero = f32x8::splat(simd, 0.0);
+    let ratio = simd.select_f32x8(largest.simd_eq(zero), zero, smallest / largest);
+
+    largest * (f32x8::splat(simd, 1.0) + ratio.powf(exponent)).powf(recip_exponent)
 }
 
 trait FloatExt<S: Simd> {

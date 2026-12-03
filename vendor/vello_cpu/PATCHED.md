@@ -34,6 +34,13 @@ filtered layer pixmap and the blur scratch across frames. Each retained
 allocation is capped at 1,048,576 pixels. Filtered layers are still redrawn
 from scratch.
 
+## Raster optimizations
+
+The rounded-rectangle blur uses two power evaluations instead of three in its
+distance calculation (Linebender Vello [#1724](https://github.com/linebender/vello/pull/1724)).
+Source-over rendering skips strip rows without commands
+([#2105](https://github.com/linebender/vello/pull/2105)).
+
 ## The test font
 
 The published crate's `glyph_atlas_resources_are_lazy` test (`src/render.rs`) includes a font
