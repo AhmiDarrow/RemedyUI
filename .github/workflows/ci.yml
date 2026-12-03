@@ -51,6 +51,8 @@ jobs:
         run: cargo build --locked -p remedy-ui-core --lib --features embedded-tree --target x86_64-unknown-none
       - name: Freestanding accessibility tree
         run: cargo build --locked -p remedy-ui-core --lib --features embedded-a11y --target x86_64-unknown-none
+      - name: Freestanding text
+        run: cargo build --locked -p remedy-ui-text --lib --target x86_64-unknown-none
       - name: Test
         run: cargo test --workspace
       - name: Docs

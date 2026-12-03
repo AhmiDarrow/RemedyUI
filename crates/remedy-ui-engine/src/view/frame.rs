@@ -1102,6 +1102,9 @@ impl Ui {
                     (fades && !pointer.1 && shown != resolved.background).then_some((shown, fade_now));
                 d.hover_was = pointer;
             }
+            if !fades {
+                d.hover_fade = None;
+            }
             if let Some((from, start)) = d.hover_fade {
                 let t = fade_now.saturating_sub(start).as_secs_f32() / fade_time.as_secs_f32().max(0.001);
                 if t < 1.0 {

@@ -1116,8 +1116,8 @@ impl Painter {
     /// two passes, exact over opaque pixels: a multiply pass with premultiplied
     /// `(m - c, alpha m)` (`m` the largest channel coverage) leaves `dst * (1 - c·a)`, then an
     /// additive pass of `(c, alpha m)` tinted by the color adds `color * c·a`. Images are valid
-    /// premultiplied data (GPU pipelines rely on it) and color only enters through tints, so
-    /// cached images do not depend on color. Like every platform's subpixel text, LCD is for
+    /// premultiplied data (GPU pipelines rely on it). Coverage images are tinted at draw time
+    /// and cached by tone when light hinting is used. Like every platform's subpixel text, LCD is for
     /// text over opaque content: over transparent pixels the result stays valid but its edges
     /// come out slightly too opaque.
     fn glyph_run<S: Surface>(&mut self, ctx: &mut S, run: &GlyphRun, t: Affine, scale: f32, flat: bool) {
@@ -1141,10 +1141,11 @@ impl Painter {
         let color_tint =
             vello_cpu::Tint { color: AlphaColor::new([r, g, bl, al]), mode: vello_cpu::TintMode::Multiply };
         let mask_tint = vello_cpu::Tint { color: color(run.color), mode: vello_cpu::TintMode::AlphaMask };
+        let hinting = if upright { run.hinting } else { Hinting::None };
+        let tone = tone([r, g, bl], hinting);
         for (id, origin) in &run.glyphs {
             let dev = t.apply(*origin);
             let color_glyph = GlyphRasterizer::is_color_glyph(&run.font, *id);
-            let hinting = if upright { run.hinting } else { Hinting::None };
             let bin = if color_glyph { 0 } else { subpixel_bin(dev.x, hinting) };
             let bins = f32::from(remedy_ui_text::SUBPIXEL_BINS);
             let turn = (!upright && !color_glyph).then(|| {
@@ -1159,7 +1160,7 @@ impl Painter {
                 let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
                 q(r) << 24 | q(g) << 16 | q(bl) << 8 | q(al)
             } else {
-                u32::from(tone(run.color, hinting))
+                u32::from(tone)
             };
             let key = GlyphKey {
                 font: run.font.id(),
@@ -1197,7 +1198,7 @@ impl Painter {
                     }
                 };
                 let img = img.map(|mut g| {
-                    tone_coverage(&mut g, tone(run.color, hinting));
+                    tone_coverage(&mut g, tone);
                     g
                 });
                 let id = self.next_glyph;

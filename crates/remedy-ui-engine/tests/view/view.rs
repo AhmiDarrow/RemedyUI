@@ -173,6 +173,30 @@ fn a_hover_fades_when_asked_and_a_press_does_not() {
 }
 
 #[test]
+fn active_hover_fades_finish_when_disabled() {
+    let disable_fade: [fn(&Ui); 2] = [|ui| ui.set_hover_fade(false), |ui| ui.set_reduced_motion(true)];
+    for disable in disable_fade {
+        let ui = ui();
+        ui.set_hover_fade(true);
+        ui.root().child(button(&ui, Rc::new(Cell::new(0))));
+        let mut s = Screen::new(ui.clone());
+        ui.set_frame_time(std::time::Duration::ZERO);
+        s.frame();
+        ui.pointer(&pointer(PointerPhase::Move, 10.0, 10.0, false));
+        s.frame();
+        ui.set_frame_time(ui.theme().motion.quick / 2);
+        s.frame();
+        let mid = s.px(10, 10);
+        assert!(mid != [255, 0, 0, 255] && mid != [0, 0, 255, 255], "part way: {mid:?}");
+
+        disable(&ui);
+        s.frame();
+        assert_eq!(s.px(10, 10), [0, 0, 255, 255], "finished immediately");
+        assert!(!s.frame(), "and at rest");
+    }
+}
+
+#[test]
 fn reactive_text_updates_only_what_reads_it() {
     let ui = ui();
     let label = Signal::new(String::from("One"));
