@@ -1411,7 +1411,11 @@ impl<A: App, H: PlatformHooks> ApplicationHandler<UserEvent> for Runner<A, H> {
             WindowEvent::KeyboardInput { event, .. } => {
                 let types = event.state == ElementState::Pressed
                     && event.text.as_ref().is_some_and(|t| !t.chars().all(char::is_control));
-                if types && w.composing && self.hooks.keys_bypass_ime() {
+                // Enter ends the word as a space does: a touch keyboard keeps the last word
+                // composing until then, and its Send key is an Enter too.
+                let enters = event.state == ElementState::Pressed
+                    && translate::key(&event.logical_key) == remedy_ui_core::input::Key::Enter;
+                if (types || enters) && w.composing && self.hooks.keys_bypass_ime() {
                     // A key typed outside the input method (a hardware keyboard on Android)
                     // while it composes: the composition stays as shown, then the key types.
                     w.composing = false;

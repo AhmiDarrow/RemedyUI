@@ -8,6 +8,21 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Changed
+
+- `Ui::set_occluded(true)` tells elements watching their visibility at once, not in the next
+  frame: an app put away on a phone may draw none.
+- On Android, an app put away whose only foreground work is `DataSync` looks for work once a
+  second instead of ten times.
+
+### Fixed
+
+- On Android, Enter, Tab and Space typed on a touch keyboard are those keys, and Enter ends
+  the word being composed first. The keyboard starts afresh when the app empties the field.
+- Menus, popovers and tooltips open at their anchor and clear of the system bars on phones.
+- A timeline's items keep what they made (an image's state) for as long as they show, so they
+  no longer panic with "the signal was disposed".
+
 ## [1.6.1] - 2026-12-03
 
 ### Changed
