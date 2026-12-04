@@ -518,15 +518,15 @@ impl Chain {
         let menu = ui.el("menu").column().align(Align::Stretch).scroll().semantics(sem);
         let menu = if depth == 0 {
             let first = Point::new(anchor.min.x, anchor.max.y + GAP);
-            place_fitted(ui, menu, first, f32::INFINITY, true, move |size, window| {
-                fit_near_dir(anchor, size, GAP, window, rtl)
+            place_fitted(ui, menu, anchor, first, f32::INFINITY, true, move |a, size, window| {
+                fit_near_dir(a, size, GAP, window, rtl)
             })
         } else {
             // The first entry lines up with the entry that opened it: up by the menu's padding.
             let pad = ui.theme().spacing.unit;
             let a = Rect::new(anchor.min.x, anchor.min.y - pad, anchor.max.x, anchor.max.y);
             let first = Point::new(anchor.max.x + GAP, a.min.y);
-            place_fitted(ui, menu, first, f32::INFINITY, true, move |size, window| {
+            place_fitted(ui, menu, a, first, f32::INFINITY, true, move |a, size, window| {
                 fit_beside(a, size, GAP, window, rtl)
             })
         };

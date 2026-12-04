@@ -70,6 +70,40 @@ fn a_timeline_builds_only_what_is_near_the_view() {
 }
 
 #[test]
+fn what_an_item_made_lives_as_long_as_it_shows() {
+    let ui = ui();
+    let clock = Clock::manual();
+    let items = Signal::new(history(20));
+    let made: Rc<std::cell::RefCell<std::collections::HashMap<u64, Signal<u8>>>> = Rc::default();
+    let (ui2, made2) = (ui.clone(), made.clone());
+    let t = timeline(
+        &ui,
+        "Messages",
+        items,
+        |it: &Item| it.0,
+        |it: &Item| it.1,
+        move |it: &Item| {
+            made2.borrow_mut().insert(it.1, Signal::new(7));
+            stone(&ui2, it)
+        },
+        TimelineOptions::default().scale(1.0).lead(60.0).clock(clock.clone()),
+    );
+    let el: El = t.clone().into();
+    mount(&ui, &el.height(60.0));
+    let first = made.borrow().get(&19).copied();
+    items.set(history(21));
+    let _ = frame(&ui);
+    pump(&ui, &clock, 16);
+    assert!(t.shown_keys().contains(&19) && t.shown_keys().contains(&20));
+    assert_eq!(made.borrow().get(&19).copied(), first, "not built again");
+    assert_eq!(first.and_then(|s| s.get_untracked().ok()), Some(7), "and its state is still there");
+    items.set(Vec::new());
+    let _ = frame(&ui);
+    pump(&ui, &clock, 16);
+    assert_eq!(first.and_then(|s| s.get_untracked().ok()), None, "gone with the item");
+}
+
+#[test]
 fn scrubbing_moves_back_through_history_and_asks_for_more() {
     let ui = ui();
     let clock = Clock::manual();

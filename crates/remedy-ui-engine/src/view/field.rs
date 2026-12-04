@@ -1835,6 +1835,11 @@ impl TextField {
         f.changed();
         drop(f);
         self.el.ui.mark(self.el.id, Dirty::LAYOUT | Dirty::PAINT | Dirty::SEMANTICS);
+        // The input method typing in it works from the new text (an emptied message box).
+        let typing = self.el.ui.0.borrow().field_session == Some(self.el.id);
+        if typing && let Some(b) = self.el.bounds() {
+            request_session(&self.el.ui, &self.field, b);
+        }
         notify_observers(&self.field);
     }
 

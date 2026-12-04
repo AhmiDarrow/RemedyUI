@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::viz::{Clock, Moved, smooth};
 use remedy_ui_core::a11y::{Role, Semantics};
 use remedy_ui_core::input::{Key, PointerPhase};
-use remedy_ui_core::reactive::{Signal, untrack};
+use remedy_ui_core::reactive::{Scope, Signal, untrack};
 use remedy_ui_core::{Rect, Size};
 use remedy_ui_engine::view::{El, Ui};
 
@@ -110,6 +110,15 @@ impl TimelineOptions {
 struct Shown {
     slot: Slot,
     time: f64,
+    /// What the item's element made (an image's state): it lives as long as the item shows,
+    /// not until the binding that built it runs again.
+    scope: Scope,
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        self.scope.dispose();
+    }
 }
 
 struct State<T> {
@@ -205,10 +214,10 @@ impl<T: Clone + 'static> State<T> {
                 None => {
                     let Some(item) = item else { continue };
                     drop(shown);
-                    let child = untrack(|| (self.build)(&item));
+                    let (child, scope) = Scope::detached(|| untrack(|| (self.build)(&item)));
                     let slot = Slot::new(self.el.ui(), child, self.along);
                     self.content.insert_child(i, &slot.el);
-                    self.shown.borrow_mut().insert(k, Shown { slot, time: t });
+                    self.shown.borrow_mut().insert(k, Shown { slot, time: t, scope });
                 }
             }
         }
