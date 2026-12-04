@@ -82,6 +82,9 @@ pub(crate) fn set_paused(paused: bool) {
 /// then. Short enough that a notification's button answers at once to the person; the
 /// process is frozen by Android anyway once it is cached and holds no foreground work.
 const PAUSED_WAIT_SLICE: std::time::Duration = std::time::Duration::from_millis(100);
+/// The same while the only foreground work is data (a connection kept open for hours): the
+/// battery counts for more than a button's answer there.
+const PAUSED_DATA_WAIT_SLICE: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub(crate) fn set_bridge(bridge: GlobalRef) {
     *shared().bridge.lock().unwrap_or_else(PoisonError::into_inner) = Some(bridge);
@@ -262,6 +265,8 @@ pub struct AndroidHooks {
     next_share: u64,
     /// A text-input session is open.
     text_session: bool,
+    /// The foreground work is data only (`ForegroundKind::DataSync`).
+    data_only: bool,
     /// The element a screen reader last asked to focus (where its "set text" goes).
     a11y_focus: Option<(remedy_ui_core::host::accesskit::TreeId, remedy_ui_core::host::accesskit::NodeId)>,
 }
@@ -301,6 +306,7 @@ impl AndroidHooks {
             next_permission: 1,
             next_share: 1,
             text_session: false,
+            data_only: false,
             a11y_focus: None,
         }
     }
@@ -602,10 +608,13 @@ impl PlatformHooks for AndroidHooks {
         }
         self.java("foreground work")?
             .start_foreground(&task.notification, types)
-            .map_err(|e| Unsupported::new("foreground work", e))
+            .map_err(|e| Unsupported::new("foreground work", e))?;
+        self.data_only = task.kinds.iter().all(|k| *k == remedy_ui_core::host::ForegroundKind::DataSync);
+        Ok(())
     }
 
     fn stop_foreground(&mut self) -> Result<(), Unsupported> {
+        self.data_only = false;
         self.java("foreground work")?.stop_foreground().map_err(|e| Unsupported::new("foreground work", e))
     }
 
@@ -753,7 +762,8 @@ impl PlatformHooks for AndroidHooks {
     }
 
     fn wait_slice(&self) -> Option<std::time::Duration> {
-        shared().paused.load(std::sync::atomic::Ordering::Relaxed).then_some(PAUSED_WAIT_SLICE)
+        let slice = if self.data_only { PAUSED_DATA_WAIT_SLICE } else { PAUSED_WAIT_SLICE };
+        shared().paused.load(std::sync::atomic::Ordering::Relaxed).then_some(slice)
     }
 
     fn take_events(&mut self) -> Vec<HostEvent> {

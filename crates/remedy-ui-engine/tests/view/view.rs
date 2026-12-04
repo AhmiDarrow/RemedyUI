@@ -224,6 +224,25 @@ fn reactive_text_updates_only_what_reads_it() {
 }
 
 #[test]
+fn a_field_the_app_empties_tells_the_input_method() {
+    let ui = ui();
+    let field = ui.text_field("text_input", FieldKind::Single);
+    ui.root().child(field.el().layout(|l| l.width = Length::Px(150.0)));
+    let mut s = Screen::new(ui.clone());
+    s.frame();
+    field.set_value("sent");
+    assert!(!ui.take_requests().iter().any(|r| matches!(r, Request::TextInput(_))), "nobody types in it");
+    field.el().focus();
+    let _ = ui.take_requests();
+    field.set_value("");
+    assert!(
+        ui.take_requests()
+            .iter()
+            .any(|r| matches!(r, Request::TextInput(Some(st)) if st.surrounding.is_empty()))
+    );
+}
+
+#[test]
 fn text_fields_edit_through_keys_clipboard_and_input_methods() {
     let ui = ui();
     let changes = Rc::new(Cell::new(0));
@@ -1515,11 +1534,12 @@ fn elements_hear_when_they_are_seen_scrolled_away_hidden_or_covered() {
     ui.set_scroll_offset(list.id(), Vec2::new(0.0, 80.0));
     let _ = ui.frame(size, 1.0);
     assert_eq!(*heard.borrow(), vec![false, true]);
-    // A covered or minimized window shows nothing.
+    // A covered or minimized window shows nothing: told at once, as it may draw no next frame.
     ui.set_occluded(true);
+    assert_eq!(*heard.borrow(), vec![false, true, false]);
     assert!(ui.take_requests().contains(&Request::Frame));
     let _ = ui.frame(size, 1.0);
-    assert_eq!(*heard.borrow(), vec![false, true, false]);
+    assert_eq!(*heard.borrow(), vec![false, true, false], "told once");
     ui.set_occluded(false);
     let _ = ui.frame(size, 1.0);
     assert_eq!(*heard.borrow(), vec![false, true, false, true]);

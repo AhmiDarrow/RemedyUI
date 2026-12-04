@@ -13,7 +13,13 @@ pub(crate) fn modifiers(m: ModifiersState) -> Modifiers {
 
 pub(crate) fn key(k: &WKey) -> Key {
     match k {
-        WKey::Character(s) => Key::Character(s.to_lowercase()),
+        // Android's key maps give these as the characters they type, not as named keys.
+        WKey::Character(s) => match s.as_str() {
+            "\n" | "\r" => Key::Enter,
+            "\t" => Key::Tab,
+            " " => Key::Space,
+            _ => Key::Character(s.to_lowercase()),
+        },
         WKey::Named(n) => match n {
             NamedKey::Enter => Key::Enter,
             NamedKey::Tab => Key::Tab,
@@ -79,5 +85,13 @@ mod tests {
         assert_eq!(key(&WKey::Named(NamedKey::F7)), Key::F(7));
         assert_eq!(key(&WKey::Unidentified(NativeKey::Android(97))), Key::Back, "a gamepad's B");
         assert_eq!(key(&WKey::Unidentified(NativeKey::Android(96))), Key::Enter, "a gamepad's A");
+    }
+
+    #[test]
+    fn android_keys_that_arrive_as_characters_keep_their_names() {
+        assert_eq!(key(&WKey::Character("\n".into())), Key::Enter);
+        assert_eq!(key(&WKey::Character("\t".into())), Key::Tab);
+        assert_eq!(key(&WKey::Character(" ".into())), Key::Space);
+        assert_eq!(key(&WKey::Character("A".into())), Key::Character("a".into()));
     }
 }

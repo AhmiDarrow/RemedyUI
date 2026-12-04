@@ -223,6 +223,10 @@ final class TextInput extends View {
                             }
                         });
             }
+        } else if (!composing && textChanged && len == 0) {
+            // The app emptied the field (a message was sent): a caret move alone leaves the
+            // input method suggesting around the words that are gone.
+            imm.restartInput(this);
         } else if (!composing && (moved || textChanged)) {
             imm.updateSelection(this, s, e, -1, -1);
         }
