@@ -59,7 +59,9 @@ pub fn place_near(ui: &Ui, el: El, anchor: Rect, gap: f32) -> El {
 /// wraps rather than running past the edge.
 pub fn place_near_within(ui: &Ui, el: El, anchor: Rect, gap: f32, max_width: f32) -> El {
     let first = Point::new(anchor.min.x, anchor.max.y + gap);
-    place_fitted(ui, el, first, max_width, false, move |size, window| fit_near(anchor, size, gap, window))
+    place_fitted(ui, el, anchor, first, max_width, false, move |a, size, window| {
+        fit_near(a, size, gap, window)
+    })
 }
 
 /// Where a submenu of `size` goes beside `anchor` (the item that opened it) in a window of
@@ -102,29 +104,37 @@ pub fn fit_near_dir(anchor: Rect, size: Size, gap: f32, window: Size, rtl: bool)
 pub fn place_beside(ui: &Ui, el: El, anchor: Rect, gap: f32) -> El {
     let rtl = ui.root().is_rtl();
     let first = Point::new(anchor.max.x + gap, anchor.min.y);
-    place_fitted(ui, el, first, f32::INFINITY, true, move |size, window| {
-        fit_beside(anchor, size, gap, window, rtl)
+    place_fitted(ui, el, anchor, first, f32::INFINITY, true, move |a, size, window| {
+        fit_beside(a, size, gap, window, rtl)
     })
 }
 
-/// Places `el` at the point `fit` gives for its measured size and the window's, hidden until
-/// measured, placed again when it or the window changes size; no wider than `max_width` nor
-/// the window, and with `fit_height`, no taller than the window.
+/// The part of the window overlays live in, clear of system interface, as its offset and size.
+fn overlay_area(ui: &Ui) -> (Point, Size) {
+    let (w, s) = (ui.window_size(), ui.safe_area());
+    (Point::new(s.left, s.top), Size::new(w.width - s.left - s.right, w.height - s.top - s.bottom))
+}
+
+/// Places `el` at the point `fit` gives for `anchor`, its measured size and the window's (the
+/// part clear of system interface, which the anchor is given in too), hidden until measured,
+/// placed again when it or the window changes size; no wider than `max_width` nor the window,
+/// and with `fit_height`, no taller than the window.
 pub(crate) fn place_fitted(
     ui: &Ui,
     el: El,
+    anchor: Rect,
     first: Point,
     max_width: f32,
     fit_height: bool,
-    fit: impl Fn(Size, Size) -> Point + 'static,
+    fit: impl Fn(Rect, Size, Size) -> Point + 'static,
 ) -> El {
     // Measured (hidden) from the window's start edge, where it has the whole width: at its
     // anchor it would have only what is left of the window there, and text in it would wrap
     // to that. Placed, it always has at least the width it was measured at.
     // Measured no wider (or taller) than it may be placed: measured unwrapped, it would show
     // for a frame where that size fits instead of where it belongs.
-    let window = remedy_ui_core::reactive::untrack(|| ui.window_size());
-    let el = place_at(el, Point::new(0.0, first.y))
+    let (at, window) = remedy_ui_core::reactive::untrack(|| overlay_area(ui));
+    let el = place_at(el, Point::new(0.0, first.y - at.y))
         .layout(move |l| {
             let widest =
                 if window.width > 0.0 { max_width.min(window.width - EDGE * 2.0) } else { max_width };
@@ -140,12 +150,14 @@ pub(crate) fn place_fitted(
     let measured: Rc<Cell<Option<Size>>> = Rc::default();
     let place = {
         let (e2, measured) = (el.clone(), measured.clone());
-        Rc::new(move |window: Size| {
+        Rc::new(move |(at, window): (Point, Size)| {
             let Some(size) = measured.get() else { return };
             if window.width <= 0.0 || window.height <= 0.0 {
                 return;
             }
-            let p = fit(size, window);
+            let a =
+                Rect::new(anchor.min.x - at.x, anchor.min.y - at.y, anchor.max.x - at.x, anchor.max.y - at.y);
+            let p = fit(a, size, window);
             let widest = max_width.min(window.width - EDGE * 2.0).max(0.0);
             let tallest = (window.height - EDGE * 2.0).max(0.0);
             let _ = e2
@@ -164,11 +176,11 @@ pub(crate) fn place_fitted(
     let (ui2, f2, ui3, f3) = (ui.clone(), place.clone(), ui.clone(), place);
     el.on_resize(move |size| {
         measured.set(Some(size));
-        f2(remedy_ui_core::reactive::untrack(|| ui2.window_size()));
+        f2(remedy_ui_core::reactive::untrack(|| overlay_area(&ui2)));
     })
     .bind(move || {
-        let window = ui3.window_size();
-        remedy_ui_core::reactive::untrack(|| f3(window));
+        let area = overlay_area(&ui3);
+        remedy_ui_core::reactive::untrack(|| f3(area));
     })
 }
 
@@ -416,8 +428,8 @@ pub fn popover(ui: &Ui, anchor: &El, content: El) -> El {
     let b = anchor.bounds().unwrap_or(Rect::ZERO);
     let first = Point::new(b.min.x, b.max.y + 4.0);
     let card = ui.el("menu").column().scroll();
-    let card = place_fitted(ui, card, first, f32::INFINITY, true, move |size, window| {
-        fit_near(b, size, 4.0, window)
+    let card = place_fitted(ui, card, b, first, f32::INFINITY, true, move |a, size, window| {
+        fit_near(a, size, 4.0, window)
     })
     .child(content);
     let l = dismissable(ui, card.clone());

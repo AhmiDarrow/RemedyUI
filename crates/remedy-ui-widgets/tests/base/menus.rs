@@ -369,6 +369,36 @@ fn menus_near_the_edges_stay_inside_the_window() {
 }
 
 #[test]
+fn on_a_phone_menus_open_at_their_button_and_clear_of_the_system_bars() {
+    let mut t = T::sized(360.0, 400.0);
+    t.ui.set_safe_area(remedy_ui_core::host::SafeArea { top: 36.0, right: 0.0, bottom: 48.0, left: 0.0 });
+    let (top, low) = (w::button(&t.ui, "Top", || {}), w::button(&t.ui, "Low", || {}));
+    t.ui.root().child(
+        w::column(&t.ui)
+            .fill_width()
+            .height(316.0)
+            .justify(remedy_ui_engine::view::Justify::SpaceBetween)
+            .child(top.clone())
+            .child(low.clone()),
+    );
+    t.frame();
+    let items =
+        || vec![MenuItem::new("One", || {}), MenuItem::new("Two", || {}), MenuItem::new("Three", || {})];
+    let _ = w::menu(&t.ui, &top, items());
+    t.frame();
+    let (m, a) = (nth(&t.menus(), 0), top.bounds().unwrap_or_default());
+    assert!((0.0..8.0).contains(&(m.min.y - a.max.y)), "{m:?} is just below {a:?}");
+    t.key(Key::Escape);
+    let _ = w::menu(&t.ui, &low, items());
+    t.frame();
+    let (m, a) = (nth(&t.menus(), 0), low.bounds().unwrap_or_default());
+    assert!(
+        (0.0..8.0).contains(&(a.min.y - m.max.y)),
+        "{m:?} is just above {a:?}, clear of the system's bar"
+    );
+}
+
+#[test]
 fn a_menu_taller_than_the_window_scrolls_inside_it() {
     let mut t = T::sized(300.0, 200.0);
     let anchor = w::button(&t.ui, "Fonts", || {});

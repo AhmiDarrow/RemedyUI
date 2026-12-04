@@ -1554,14 +1554,26 @@ impl Ui {
 
     /// Tells the UI the window is minimized or fully covered (`true`) or seen again (the
     /// runner does when the system says so). Elements watching their visibility
-    /// ([`El::on_visibility`]) hear about it in the next frame.
+    /// ([`El::on_visibility`]) hear at once that they are out of sight (an app put away on a
+    /// phone draws no next frame to say it in), and in the next frame that they are back.
     pub fn set_occluded(&self, on: bool) {
-        let changed = {
-            let mut i = self.0.borrow_mut();
+        let (changed, unseen) = {
+            let mut guard = self.0.borrow_mut();
+            let i = &mut *guard;
             let changed = i.occluded != on;
             i.occluded = on;
-            changed
+            let mut unseen = Vec::new();
+            if changed && on {
+                for d in i.els.values_mut().filter(|d| d.last_visible == Some(true)) {
+                    d.last_visible = Some(false);
+                    unseen.extend(d.on_visibility.clone());
+                }
+            }
+            (changed, unseen)
         };
+        for f in unseen {
+            f(false);
+        }
         if changed {
             self.request(Request::Frame);
             self.refresh_ambient();
