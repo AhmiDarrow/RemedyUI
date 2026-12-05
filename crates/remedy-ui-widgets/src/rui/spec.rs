@@ -166,6 +166,7 @@ pub const COMMON: &[Param] = &[
     opt("backface", Kind::Word),
     opt("tilt", Kind::Count),
     opt("flipped", Kind::Flag),
+    opt("preserve3d", Kind::Switch),
 ];
 
 /// The words `align` takes.

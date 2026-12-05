@@ -465,6 +465,7 @@ fn common(call: &Call) -> Common {
         backface_hidden: word("backface").is_some_and(|w| rt::backface_hidden(&w)),
         tilt: num("tilt"),
         flipped: call.flag("flipped"),
+        preserve3d: call.switch("preserve3d").unwrap_or(false),
     }
 }
 
