@@ -333,3 +333,48 @@ fn bench_projection() {
         println!("{name}: cpu {c:.2} ms/frame, gpu {gt:.2} ms/frame (incl. read back) at {w}x{h}");
     }
 }
+
+/// A turned card with a pane of frosted glass over its stripes, or the same pane without its
+/// frost.
+fn glass_card(t: Transform3d, frosted: bool) -> LayerTree {
+    let at = Rect::new(40.0, 30.0, 200.0, 250.0);
+    let size = Size::new(at.width(), at.height());
+    let mut pane = DisplayList::new();
+    pane.fill_rounded(
+        Rect::new(0.0, 0.0, 120.0, 60.0),
+        CornerRadii::all(10.0),
+        Brush::Solid(Color::rgba8(255, 255, 255, 60)),
+    );
+    let mut pane = Layer::new(LayerId(3), Rect::new(20.0, 40.0, 140.0, 100.0), pane);
+    if frosted {
+        pane = pane.with_backdrop(6.0, CornerRadii::all(10.0));
+    }
+    let mut card = Layer::new(LayerId(2), at, card(size.width, size.height));
+    card.projection = Some(Projection::new(t.to_projective(size)));
+    card.children.push(Arc::new(pane));
+    let mut root = Layer::new(LayerId(1), Rect::new(0.0, 0.0, 2000.0, 2000.0), DisplayList::new());
+    root.children.push(Arc::new(card));
+    LayerTree::new(vec![root])
+}
+
+fn present_tree(t: LayerTree, (w, h): (u32, u32)) -> (Frame, Frame) {
+    let mut comp = Compositor::new(w, h, 1.0, ScrollPhysics::CLAMPED);
+    comp.commit(t);
+    let p = comp.frame(Duration::ZERO);
+    let cpu = CpuCompositor::new().present(&p, w, h, Color::WHITE).unwrap_or_else(|e| unreachable!("{e}"));
+    let gpu = gpu().present_to_frame(&p, w, h, Color::WHITE).unwrap_or_else(|e| unreachable!("{e}"));
+    (cpu, gpu)
+}
+
+#[test]
+fn glass_inside_a_turned_element_frosts_what_the_element_drew_on_both_renderers() {
+    for deg in [0.0f32, 30.0, 60.0] {
+        let t = Transform3d::new().rotate_y(deg).perspective(Perspective::Distance(500.0));
+        let (cpu, gpu) = present_tree(glass_card(t, true), (240, 280));
+        assert_match(&format!("glass rotate_y {deg}"), &cpu, &gpu);
+        // The frost is drawn: the stripes under the pane are blurred, not shown sharp.
+        let (plain, _) = present_tree(glass_card(t, false), (240, 280));
+        let (changed, _) = differing(&cpu, &plain, 24);
+        assert!(changed > 400, "glass rotate_y {deg}: only {changed} pixels frosted");
+    }
+}
