@@ -10,6 +10,9 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- Frosted glass inside a turned (3D) element: it frosts what the element drew under it (the
+  turned element is its backdrop root), is warped and cached with the element's picture, and
+  matches on the GPU and CPU renderers. Before, it was skipped.
 - Scripted widgets: a turned element's `motion` key (`"quick"`, `"standard"`, `"emphasized"`
   or `"none"`, `script::TurnMotion`) eases a turn that changes between renders to its new
   value on the host, with no script running between frames. `script::Turn` gains `motion`
