@@ -10,6 +10,9 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- Frosted glass inside a turned (3D) element: it frosts what the element drew under it (the
+  turned element is its backdrop root), is warped and cached with the element's picture, and
+  matches on the GPU and CPU renderers. Before, it was skipped.
 - Elements in 3D ([docs/design/17-3d.md](docs/design/17-3d.md)): `El::transform_3d` turns any
   element in space and shows it in perspective (`paint::Transform3d`: `rotate_x`/`y`/`z` in
   degrees, scale, translation, depth, transform and perspective origins, `Perspective::Distance`,
