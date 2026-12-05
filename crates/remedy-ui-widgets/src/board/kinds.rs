@@ -473,6 +473,7 @@ fn script_view(
         picture: cx.picture.clone(),
         element: None,
         stopped: stopped.clone(),
+        turns: Rc::default(),
     };
     let _ = holder.clone().child(mount_script(ui, widget, settings.clone(), cx.host, hooks));
     holder
@@ -530,6 +531,33 @@ pub struct ScriptHooks {
     pub element: Option<ElementFn>,
     /// Where the script's stops go (it failed to render, or a handler failed).
     pub stopped: Rc<dyn Fn(FailurePhase, ScriptError)>,
+    /// The turns the last render showed, so a turn with a `motion` eases from there.
+    turns: Rc<TurnMemory>,
+}
+
+/// The 3D transforms of the turned elements of the last two renders, in the order they are
+/// built (a script that redraws the same shape turns the same elements).
+#[derive(Default)]
+struct TurnMemory {
+    shown: RefCell<Vec<remedy_ui_engine::paint::Transform3d>>,
+    building: RefCell<Vec<remedy_ui_engine::paint::Transform3d>>,
+}
+
+impl TurnMemory {
+    /// A new render starts: what the last one built is what is shown.
+    fn begin(&self) {
+        let built = std::mem::take(&mut *self.building.borrow_mut());
+        *self.shown.borrow_mut() = built;
+    }
+
+    /// Records the next turned element's transform `t`, returning what the element at its
+    /// place showed before.
+    fn next(&self, t: remedy_ui_engine::paint::Transform3d) -> Option<remedy_ui_engine::paint::Transform3d> {
+        let mut building = self.building.borrow_mut();
+        let was = self.shown.borrow().get(building.len()).copied();
+        building.push(t);
+        was
+    }
 }
 
 impl std::fmt::Debug for ScriptHooks {
@@ -548,7 +576,13 @@ impl ScriptHooks {
         open_link: impl Fn(&str) + 'static,
         stopped: impl Fn(FailurePhase, ScriptError) + 'static,
     ) -> Self {
-        ScriptHooks { open_link: Rc::new(open_link), picture: None, element: None, stopped: Rc::new(stopped) }
+        ScriptHooks {
+            open_link: Rc::new(open_link),
+            picture: None,
+            element: None,
+            stopped: Rc::new(stopped),
+            turns: Rc::default(),
+        }
     }
 
     /// Shows pictures with `f`.
@@ -599,6 +633,7 @@ pub fn mount_script(
                     // Built again from the description: the keyboard's focus goes back to
                     // what stands where it was (the button just pressed).
                     let focus = focused_path(&h2);
+                    hooks.turns.begin();
                     h2.clear();
                     let _ = h2.clone().child(build_node_with(&u2, &node, &widget, version, &hooks));
                     if let Some(el) = focus.and_then(|path| {
@@ -689,8 +724,13 @@ pub fn build_node(
     open: &Rc<dyn Fn(&str)>,
     stopped: &Rc<dyn Fn(FailurePhase, ScriptError)>,
 ) -> El {
-    let hooks =
-        ScriptHooks { open_link: open.clone(), picture: None, element: None, stopped: stopped.clone() };
+    let hooks = ScriptHooks {
+        open_link: open.clone(),
+        picture: None,
+        element: None,
+        stopped: stopped.clone(),
+        turns: Rc::default(),
+    };
     build_node_with(ui, node, widget, version, &hooks)
 }
 
@@ -742,8 +782,35 @@ fn build_children(
     out
 }
 
-/// `el` turned in 3D as a script described ([`Node::Turned`]).
-fn turned(el: El, turn: &remedy_ui_engine::script::Turn) -> El {
+/// `el` turned in 3D as a script described ([`Node::Turned`]). With a `motion`, a turn that
+/// differs from what the element at its place showed last render eases there from that.
+fn turned(
+    ui: &Ui,
+    el: El,
+    turn: &remedy_ui_engine::script::Turn,
+    was: Option<remedy_ui_engine::paint::Transform3d>,
+) -> El {
+    use remedy_ui_engine::script::TurnMotion;
+    use remedy_ui_engine::view::motion::{Pace, Target};
+    let t = transform_of(turn);
+    let pace = turn.motion.map(|m| match m {
+        TurnMotion::Quick => Pace::Quick,
+        TurnMotion::Emphasized => Pace::Emphasized,
+        _ => Pace::Standard,
+    });
+    let el = match (pace, was) {
+        (Some(pace), Some(from)) if from != t => {
+            let el = el.transform_3d(from);
+            el.animate(Target::Transform3d(t), ui.motion(pace));
+            el
+        }
+        _ => el.transform_3d(t),
+    };
+    if turn.tilt > 0.0 { el.tilt_on_hover(turn.tilt) } else { el }
+}
+
+/// The 3D transform a script's turn describes.
+fn transform_of(turn: &remedy_ui_engine::script::Turn) -> remedy_ui_engine::paint::Transform3d {
     use remedy_ui_engine::paint::{Backface, Perspective, Transform3d};
     let mut t = Transform3d::new()
         .rotate_x(turn.rotate_x)
@@ -756,8 +823,7 @@ fn turned(el: El, turn: &remedy_ui_engine::script::Turn) -> El {
     if turn.backface_hidden {
         t = t.backface(Backface::Hidden);
     }
-    let el = el.transform_3d(t);
-    if turn.tilt > 0.0 { el.tilt_on_hover(turn.tilt) } else { el }
+    t
 }
 
 fn build_at(
@@ -823,7 +889,11 @@ fn build_at(
             }
             None => w::text(ui, alt.clone()).variant("muted"),
         },
-        Node::Turned { turn, child } => turned(build_at(ui, child, widget, version, hooks, depth), turn),
+        Node::Turned { turn, child } => {
+            // Its place is taken before its children's, in the order the tree is read.
+            let was = hooks.turns.next(transform_of(turn));
+            turned(ui, build_at(ui, child, widget, version, hooks, depth), turn, was)
+        }
         Node::Element { kind, props, handlers, children } => {
             let Some(make) = &hooks.element else { return w::column(ui) };
             // Past the deepest level its children stand after it ([`build_children`]).
