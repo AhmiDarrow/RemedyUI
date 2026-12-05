@@ -56,7 +56,7 @@ fn app(build: impl FnOnce(&Ui) + 'static) -> TestApp {
 fn settings(ui: &Ui) {
     let mut page = w::column(ui).gap(12.0);
     for s in 0..6 {
-        let mut card = w::card(ui).child(w::heading(ui, 2, format!("Section {s}")));
+        let mut card = w::card(ui).padding(16.0).child(w::heading(ui, 2, format!("Section {s}")));
         for i in 0..6 {
             let row = w::row(ui)
                 .gap(8.0)
@@ -81,6 +81,7 @@ fn sized(el: El, w: f32, h: f32) -> El {
 
 fn card(ui: &Ui, w: f32, h: f32) -> El {
     sized(ui.el("card"), w, h)
+        .padding(16.0)
         .style(Style::new().background(remedy_ui::core::Color::rgb8(200, 60, 60)).radius(12.0))
         .child(w::heading(ui, 3, "Card"))
         .child(w::text(ui, "Painted once, turned by the compositor."))

@@ -58,7 +58,20 @@ pub fn divider(ui: &Ui, vertical: bool) -> El {
     })
 }
 
-/// A raised surface holding related content.
+/// A raised surface holding related content: the theme's card colour, a 1 px border and a
+/// large radius, and no padding of its own. Content sits against that border, so a box you
+/// size is the size you get (less the stroke). For the earlier 16 px inset, add
+/// [`.padding`](El::padding) with [`Space::S4`](remedy_ui_core::style::Space::S4) or
+/// `Insets::all(16.0)` (four spacing units at the default theme).
+///
+/// ```
+/// # fn build(ui: &remedy_ui_engine::view::Ui) {
+/// use remedy_ui_core::style::Space;
+/// use remedy_ui_widgets::base as w;
+///
+/// w::card(ui).padding(Space::S4).child(w::text(ui, "Inside"));
+/// # }
+/// ```
 #[track_caller]
 pub fn card(ui: &Ui) -> El {
     ui.el("card").column()
