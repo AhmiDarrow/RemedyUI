@@ -59,6 +59,8 @@ pub mod projective;
 #[cfg(not(target_os = "none"))]
 pub mod scrollbar;
 #[cfg(not(target_os = "none"))]
+pub mod suggest;
+#[cfg(not(target_os = "none"))]
 pub mod text;
 #[cfg(not(target_os = "none"))]
 pub mod time;
