@@ -72,7 +72,7 @@ The Pack column names what uses the crate: a workspace crate without its `remedy
 | Serialization | `serde` | 1.0.229 | `reactive` (`reactive-persist`), `services-net` | Typed JSON request and response bodies in `services-net` |
 | JSON | `serde_json` | 1.0.154 | `script`, `script-lua`, `script-wasm`, `themes`, `services-i18n`, `update`, `services-net`, `board`, `embed-webview` | JSON data files; in `embed-webview`, the values of the one message channel between the app and a page |
 
-Development tools that are not linked into apps: `cargo-fuzz`, `cargo-deny`, `cargo-audit`, `cargo-vet`.
+Development tools that are not linked into apps: `cargo-fuzz`, `cargo-deny`, `cargo-audit`, `cargo-vet`. The fuzz targets in `fuzz/` (a workspace of their own, never published) use `libfuzzer-sys` 0.4.13, the cargo-fuzz project's libFuzzer binding, and nothing else outside RemedyUI.
 
 ### The developer tools
 

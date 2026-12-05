@@ -61,6 +61,6 @@ The `secure` module of `remedy-ui` (idle timing and sensitive copies) and the ze
 ## Supply chain and process
 
 - **Dependencies.** Every third-party crate is justified in `docs/dependencies.md`, pinned exactly, under one of the licenses listed there, and checked by `cargo deny` (licenses, advisories, bans, sources), `cargo audit` and `cargo vet` in CI. Features are minimal per dependency.
-- **Fuzzing.** Fuzz targets (cargo-fuzz) run in CI on a schedule, with the corpus committed: rich-text building, the editor, `.rui` and theme parsing, image and font paths, the display list, and the layout of random trees.
+- **Fuzzing.** Coverage-guided fuzz targets (cargo-fuzz, libFuzzer) in `fuzz/`, with their seed inputs committed in `fuzz/seeds`: `.rui` markup (parsed and checked), HTML paste (into spans and back), image decoding (shown small and at full size), CSS gradients, what a script widget hands the host (`script::describe` and `manifest`), shared board layouts and shared theme files. `cargo xtask fuzz [target] [--seconds n]` runs them on a nightly toolchain, and CI runs them when started with `fuzz_seconds`. A crash, a hang over 10 s or more than 2 GB of memory fails the run. Still to come: the editor, font loading, the display list and random layout trees.
 - **Reproducible release builds**, with signed tags.
 - **Security issues** are reported privately and fixed under an advisory before disclosure. Their regression tests become part of the suite.
