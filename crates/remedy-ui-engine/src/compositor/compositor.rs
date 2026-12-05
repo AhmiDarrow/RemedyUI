@@ -1384,7 +1384,7 @@ impl Compositor {
                     );
                     d.intersect(s)
                 });
-                let Some(region) = region.filter(|r| !r.is_empty()) else { return None };
+                let region = region.filter(|r| !r.is_empty())?;
                 let picture = Rect::new(0.0, 0.0, pw as f32, ph as f32);
                 // What of the picture shows: the frame's visible part mapped back, when the whole
                 // of it is in front of the eye; else all of it.

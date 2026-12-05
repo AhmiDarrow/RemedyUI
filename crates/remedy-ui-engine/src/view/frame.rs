@@ -737,7 +737,6 @@ impl Walk<'_> {
         b.push(Item::PushTransform(Affine::translate(rect.min.to_vec2())));
         self.focus_ring(b, id, Rect::from_origin_size(Point::ZERO, size));
         b.pop(Item::PopTransform);
-        return;
     }
 
     /// The parent of `id`, and its size, for a camera it shares ([`El::shared_perspective`]).

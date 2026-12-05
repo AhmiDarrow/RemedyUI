@@ -143,7 +143,7 @@ impl Levels {
 #[inline(always)]
 fn floor(x: f32) -> f32 {
     // From 2^23 up every f32 is whole; NaN goes to the library.
-    if !(x.abs() < 8_388_608.0) {
+    if x.is_nan() || x.abs() >= 8_388_608.0 {
         return x.floor();
     }
     let t = x as i32 as f32;
