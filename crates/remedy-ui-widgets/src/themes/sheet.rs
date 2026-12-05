@@ -33,12 +33,9 @@ pub fn sheet(t: &Theme) -> StyleSheet {
         "card",
         None,
         States::NONE,
-        StylePatch::default()
-            .background(c.card)
-            .border(line)
-            .border_width(t.stroke)
-            .radius(r.large)
-            .padding(Insets::all(u * 4.0)),
+        // No default padding: a sized card's content fills the box (less the 1 px stroke).
+        // The old 16 px inset was `u * 4` (Space::S4); add `.padding(Space::S4)` to keep it.
+        StylePatch::default().background(c.card).border(line).border_width(t.stroke).radius(r.large),
     );
     // Boards: areas are cards; while arranging, areas and widgets show hover and selection.
     rule(

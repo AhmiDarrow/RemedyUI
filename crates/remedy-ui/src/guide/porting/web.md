@@ -72,6 +72,7 @@ fn count_peers() -> u32 {
 
 fn shares(ui: &Ui, peers: Signal<u32>) -> El {
     w::card(ui)
+        .padding(16.0)
         .child(w::heading(ui, 2, "Shared folders"))
         .child(w::text(ui, move || format!("{} peers online", peers.get())))
         .child(w::button(ui, "Refresh", move || peers.set(count_peers())))
@@ -170,7 +171,8 @@ button.primary { background: var(--accent); color: var(--on-accent); }
 button.primary:hover { background: var(--accent-hover); }
 ```
 
-The Remedy widget sheet ([`crate::themes::sheet`]) already styles cards, buttons and their
+The Remedy widget sheet ([`crate::themes::sheet`]) already styles cards (background, 1 px
+border, large radius; padding is set on the element, not in the sheet), buttons and their
 `primary` variant from the theme's tokens, in every state. Add rules only for what the app
 adds:
 

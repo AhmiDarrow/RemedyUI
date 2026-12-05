@@ -227,7 +227,8 @@ pub fn date_picker(
         }
         if let Some(a) = a2.borrow().clone() {
             let cal = calendar(&ui2, l2.clone(), value, min, max);
-            let p = w::popover(&ui2, &a, w::card(&ui2).child(cal));
+            let pad = Insets::all(ui2.theme().spacing.unit * 4.0);
+            let p = w::popover(&ui2, &a, w::card(&ui2).padding(pad).child(cal));
             *open.borrow_mut() = Some(p);
         }
     })
