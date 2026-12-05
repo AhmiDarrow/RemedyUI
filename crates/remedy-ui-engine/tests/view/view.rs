@@ -2133,3 +2133,45 @@ fn scrollbar_thumbs_can_be_dragged() {
     apply(&ui);
     assert_eq!(ui.scroll_offset(list.id()), held);
 }
+
+#[test]
+fn the_focus_ring_is_crisp_at_fractional_scales() {
+    let ring = Theme::dark_forest().derive().focus;
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as i32;
+    let want = [byte(ring.r), byte(ring.g), byte(ring.b)];
+    for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0, 2.25] {
+        let ui = ui();
+        let target = ui.el("button").width(40.0).height(30.0).focusable(true);
+        ui.root().child(ui.el("pad").padding(Insets::all(10.3)).child(target.clone()));
+        let (w, h) = ((200.0 * scale).ceil() as u32, (120.0 * scale).ceil() as u32);
+        let mut comp = Compositor::new(w, h, scale, ScrollPhysics::CLAMPED);
+        let mut cpu = CpuCompositor::new();
+        let mut shot = || {
+            if let Some(l) = ui.frame(Size::new(200.0, 120.0), scale).layers {
+                comp.commit(l);
+            }
+            let plan = comp.frame(Duration::from_millis(16));
+            cpu.present(&plan, w, h, Color::BLACK).unwrap_or_else(|e| unreachable!("{e}"))
+        };
+        let _ = shot();
+        ui.key(&key(Key::Tab, None, Modifiers::NONE));
+        let f = shot();
+        assert!(target.is_focused());
+        // Along a row through the button's middle, left of it: every pixel is either all ring
+        // or none of it (a pixel part ring is a blurred edge).
+        let y = (25.0 * scale) as u32;
+        let bg = f.pixel(1, y).unwrap_or_default();
+        let (mut full, mut partial) = (0, 0);
+        for x in 0..(10.0 * scale) as u32 {
+            let p = f.pixel(x, y).unwrap_or_default();
+            let is = want.iter().zip(p).all(|(w, g)| (w - i32::from(g)).abs() <= 2);
+            if is {
+                full += 1;
+            } else if p != bg {
+                partial += 1;
+            }
+        }
+        eprintln!("scale {scale}: ring {full} device px, {partial} blurred");
+        assert!(full >= 1 && partial == 0, "scale {scale}: ring {full} px, {partial} blurred");
+    }
+}
