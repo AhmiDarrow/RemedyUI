@@ -379,9 +379,18 @@ fn rect_lpa(i: Insets) -> taffy::Rect<taffy::LengthPercentageAuto> {
 /// other sides, sized by its content.
 pub const AUTO: f32 = f32::NAN;
 
+/// The farthest grid line an item is placed at, and the most tracks it spans, as browsers
+/// hold them (Chrome's 1,000): each line past the grid's own makes a track, so an item at line
+/// 16,000 sized sixteen thousand tracks (21 s of layout).
+const MAX_GRID_LINE: i16 = 1000;
+
 /// A grid item from its start line and span.
 fn placement((start, span): (i16, u16)) -> taffy::Line<taffy::GridPlacement> {
-    taffy::Line { start: taffy::style_helpers::line(start), end: taffy::style_helpers::span(span.max(1)) }
+    let start = start.clamp(-MAX_GRID_LINE, MAX_GRID_LINE);
+    taffy::Line {
+        start: taffy::style_helpers::line(start),
+        end: taffy::style_helpers::span(span.clamp(1, MAX_GRID_LINE.unsigned_abs())),
+    }
 }
 
 /// `s` as a taffy style: `rtl` is the node's resolved direction, which its padding, margins

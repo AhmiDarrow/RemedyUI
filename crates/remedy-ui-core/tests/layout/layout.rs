@@ -454,3 +454,34 @@ fn wild_numbers_give_boxes_that_are_numbers() -> R {
     }
     Ok(())
 }
+
+#[test]
+fn a_grid_item_placed_at_a_far_line_is_laid_out_quickly() -> R {
+    // Found by the layout fuzz target: every line past the grid's own makes a track, so an item
+    // at line 16,092 sized sixteen thousand tracks (21 s). Lines and spans are held to 1,000,
+    // as browsers hold them.
+    let mut t = LayoutTree::new();
+    let grid = t.node(&{
+        let mut s = LayoutStyle::default();
+        s.display = Display::Grid;
+        s.columns = vec![Track::MaxContent, Track::Percent(0.1)];
+        s.grid_column = Some((11_042, 0));
+        s
+    })?;
+    let far = t.node(&{
+        let mut s = LayoutStyle::fixed(20.0, 20.0);
+        s.grid_column = Some((16_092, 4));
+        s.grid_row = Some((i16::MIN, u16::MAX));
+        s
+    })?;
+    let root = t.node(&LayoutStyle::default())?;
+    t.set_children(root, &[grid])?;
+    t.set_children(grid, &[far])?;
+    let start = std::time::Instant::now();
+    t.compute(root, Some(800.0), None)?;
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+    let r = t.rect(far).ok_or_else(|| LayoutError("no box".into()))?;
+    assert_eq!((r.width(), r.height()), (20.0, 20.0));
+    Ok(())
+}
