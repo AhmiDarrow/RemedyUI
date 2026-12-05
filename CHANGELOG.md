@@ -93,6 +93,9 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Fixed
 
+- A text field's caret is drawn on the device-pixel grid: its edges on whole device pixels
+  of the field's snapped box and its width whole device pixels (at least one). Before, at
+  125%, 150%, 175% and 200% it was blurred over one or two device pixels; now none.
 - Layout holds every length to what browsers allow (2^25 px either way; a missing number is
   0, a flex share is not negative, an aspect ratio that is not a positive number is none) and
   every box it reports is a number. Before, lengths near f32's limit (a runaway animation, a

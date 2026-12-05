@@ -540,6 +540,7 @@ impl Field {
         p
     }
 
+    #[allow(clippy::too_many_arguments)] // the frame's state the field paints with, plus the device grid
     pub(crate) fn paint(
         &mut self,
         list: &mut DisplayList,
@@ -548,6 +549,7 @@ impl Field {
         theme: &Theme,
         engine: &mut TextEngine,
         focused: bool,
+        grid: Point,
     ) {
         let p = self.paragraph(engine, content.width().max(1.0));
         let (text, comp) = self.display();
@@ -680,12 +682,13 @@ impl Field {
             }
         }
         if focused {
+            let crisp = |r: Rect| crisp_caret(r, grid, self.scale);
             let at = self.caret_position(text.len());
             let caret = p.caret(at, 1.5);
-            list.fill_rect(caret.translate(o.to_vec2()), Brush::Solid(s.foreground));
+            list.fill_rect(crisp(caret.translate(o.to_vec2())), Brush::Solid(s.foreground));
             for c in self.extra_cursors() {
                 let at = TextPosition { index: c.focus.min(text.len()), ..TextPosition::default() };
-                list.fill_rect(p.caret(at, 1.5).translate(o.to_vec2()), Brush::Solid(s.foreground));
+                list.fill_rect(crisp(p.caret(at, 1.5).translate(o.to_vec2())), Brush::Solid(s.foreground));
             }
         }
         list.pop_clip();
@@ -2336,4 +2339,17 @@ pub(crate) fn input_state(field: &Rc<RefCell<Field>>, bounds: Rect) -> TextInput
 
 pub(crate) fn request_session(ui: &Ui, field: &Rc<RefCell<Field>>, bounds: Rect) {
     ui.request(Request::TextInput(Some(input_state(field, bounds))));
+}
+
+/// A caret `r` on the device grid whose lines lie at `grid` plus whole device pixels at `scale`:
+/// its left edge on the nearest line, whole device pixels wide (at least one), its top and
+/// bottom on the nearest lines, so it is as crisp as a border at any position and scale.
+fn crisp_caret(r: Rect, grid: Point, scale: f32) -> Rect {
+    if !(scale.is_finite() && scale > 0.0) || !r.min.x.is_finite() || !r.min.y.is_finite() {
+        return r;
+    }
+    let snap = |v: f32, g: f32| g + ((v - g) * scale).round() / scale;
+    let width = (r.width() * scale).round().max(1.0) / scale;
+    let x = snap(r.min.x, grid.x);
+    Rect::new(x, snap(r.min.y, grid.y), x + width, snap(r.max.y, grid.y))
 }
