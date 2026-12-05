@@ -137,3 +137,45 @@ fn css_corner_directions_and_stops_past_the_ends_draw_as_browsers_do() {
         );
     }
 }
+
+#[test]
+fn repeating_gradients_and_pixel_stops_draw_as_browsers_do() {
+    let mut g = gpu();
+    let theme = remedy_ui_core::style::Theme::dark_forest();
+    let size = Size::new(200.0, 100.0);
+    let brush = |css: &str| {
+        let gradient = Gradient::parse(css).unwrap_or_else(|e| unreachable!("{css}: {e:?}"));
+        remedy_ui_engine::view::gradient_brush(&gradient, size, &theme)
+    };
+    let mut list = DisplayList::new();
+    // Hard stripes 20 px wide (black then white) across the top half.
+    list.fill_rect(
+        Rect::new(0.0, 0.0, 200.0, 50.0),
+        brush("repeating-linear-gradient(to right, #000 0px, #000 20px, #fff 20px, #fff 40px)"),
+    );
+    // Black to white over the first 50 px, then white: a ramp placed in pixels.
+    list.push(remedy_ui_engine::paint::Item::PushTransform(remedy_ui_engine::paint::Affine::translate(
+        Vec2::new(0.0, 50.0),
+    )));
+    list.fill_rect(Rect::new(0.0, 0.0, 200.0, 50.0), brush("linear-gradient(to right, #000 0px, #fff 50px)"));
+    list.push(remedy_ui_engine::paint::Item::PopTransform);
+    let (cpu, gpu_frame) = both(&mut g, &list, 200, 100, 1.0);
+    let d = max_diff(&cpu, &gpu_frame);
+    eprintln!("repeating and pixel stops: CPU and GPU differ by {d} on {}", g.context().describe());
+    assert!(d <= 3, "differ by {d} on {}", g.context().describe());
+    for f in [&cpu, &gpu_frame] {
+        let at = |x: u32, y: u32| px(f, x, y)[0];
+        let stripes: Vec<u8> = (0..10).map(|k| at(k * 20 + 10, 25)).collect();
+        eprintln!("stripe centers: {stripes:?}");
+        for (k, v) in stripes.iter().enumerate() {
+            let want = if k % 2 == 0 { 0 } else { 255 };
+            assert!(v.abs_diff(want) <= 4, "stripe {k}: {v} (want {want}): {stripes:?}");
+        }
+        let (quarter, half, past) = (at(12, 75), at(25, 75), at(120, 75));
+        eprintln!("pixel ramp: 12 px {quarter}, 25 px {half}, 120 px {past}");
+        assert!(
+            quarter.abs_diff(64) <= 6 && half.abs_diff(130) <= 6 && past >= 252,
+            "{quarter} {half} {past}"
+        );
+    }
+}
