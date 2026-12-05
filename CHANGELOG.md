@@ -18,6 +18,13 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
   outside (`.rui` markup, HTML paste, image decoding, CSS gradients, script widget output,
   shared boards and themes), with committed seeds, and `cargo xtask fuzz` runs them. Two
   minutes each on Linux (41 million inputs in all) found no crash, hang or runaway memory.
+  Further targets cover the text editor (any sequence of edits, moves, selections, undo and
+  redo keeps the selection inside the text and undoing all of it restores the start), font
+  files (read, laid out, every glyph rasterized), display lists drawn by the CPU renderer,
+  layout trees of any shape and style, and the media readers: Matroska and WebM subtitles,
+  HLS playlists, MPEG-TS segments, MP4 files and subtitle files. The media readers are reached
+  through `remedy-ui-media-playback`'s `fuzzing` feature (a hidden module, not public API);
+  the test fixtures of each format are their seeds, read in place.
 - Markup: every `.rui` element takes `preserve3d: true` (`El::preserve_3d`), so a screen can
   build a cube or a ring of cards in one 3D space, interpreted or compiled.
   `remedy_ui_markup::rt::Common` gains `preserve3d` (generated code fills the rest with
@@ -86,6 +93,18 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Fixed
 
+- Layout holds every length to what browsers allow (2^25 px either way; a missing number is
+  0, a flex share is not negative, an aspect ratio that is not a positive number is none) and
+  every box it reports is a number. Before, lengths near f32's limit (a runaway animation, a
+  huge number in a file) added up to infinity, and the boxes after them came out not a number.
+  Found by the new layout fuzz target.
+- A grid item's line and span are held to 1,000, as browsers hold them. Before, an item at
+  line 16,092 made sixteen thousand implicit tracks and took 21 s to lay out. Found by the
+  layout fuzz target.
+- A blur under a zoom of more than 4× is held to four times
+  `PaintLimits::filter_std_dev` in device pixels. Before, its bound was in its own units at
+  any zoom, so under a zoom of thousands a 48 × 48 frame's blur buffer grew to the 65,535-pixel
+  limit (2.5 GB) or the frame failed to draw. Found by the new display-list fuzz target.
 - The keyboard focus ring and the drop-target outline are drawn on the device-pixel grid, as
   the box's own border is: around its snapped box, with the gap and the line whole device
   pixels. Before, an element at a fractional position (or any position at 125%, 150%, 175%)
