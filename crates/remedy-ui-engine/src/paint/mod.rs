@@ -19,11 +19,13 @@
 
 mod limits;
 mod path;
+mod transform3d;
 mod video;
 
 pub use limits::{PaintLimits, paint_limits, set_paint_limits};
 pub use path::{Path, PathEl, Stroke, StrokeCap, StrokeJoin};
-pub use remedy_ui_core::ColorMatrix;
+pub use remedy_ui_core::{ColorMatrix, Projective};
+pub use transform3d::{AUTO_RELATIVE, Backface, Matrix3d, Origin3d, Perspective, SharedCamera, Transform3d};
 pub use video::{
     Coefficients, CpuPixels, DRM_FORMAT_MOD_LINEAR, DRM_FORMAT_NV12, DmaBufPlane, GpuAdapter, GpuFrame,
     GpuPicture, GpuTexture, PagePlacement, PixelFormat, Plane, VideoFrame, YuvMatrix, gpu_video_adapter,

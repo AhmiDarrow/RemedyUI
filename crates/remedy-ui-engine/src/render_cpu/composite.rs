@@ -34,6 +34,8 @@ pub struct CpuCompositor {
     damage: Vec<Rect>,
     /// Pixels composited by the latest present.
     composited: u64,
+    /// Projected layers' pictures.
+    projections: crate::render_cpu::project::Kept,
 }
 
 impl std::fmt::Debug for CpuCompositor {
@@ -61,6 +63,7 @@ impl CpuCompositor {
             scratch: Pixmap::new(0, 0),
             damage: Vec::new(),
             composited: 0,
+            projections: Default::default(),
         }
     }
 
@@ -69,9 +72,14 @@ impl CpuCompositor {
         self.tiles.len()
     }
 
-    /// Bytes of tile pixels held.
+    /// Bytes of tile pixels held, projected layers' pictures included.
     pub fn tile_bytes(&self) -> usize {
-        self.tiles.values().map(|p| p.data_as_u8_slice().len()).sum()
+        self.tiles.values().map(|p| p.data_as_u8_slice().len()).sum::<usize>() + self.projections.bytes()
+    }
+
+    /// Projected layers' pictures the latest present drew, and those it reused unchanged.
+    pub fn projection_stats(&self) -> (u32, u32) {
+        (self.projections.drawn, self.projections.reused)
     }
 
     /// What the latest [`present`](Self::present) rastered: pixels, and the time it took.
@@ -131,6 +139,7 @@ impl CpuCompositor {
         for key in &plan.released {
             self.tiles.remove(key);
         }
+        self.projections.begin(plan);
         let started = remedy_ui_core::time::Instant::now();
         let tile_raster = remedy_ui_core::phase!("cpu_tile_raster").entered();
         let mut pixels = 0u64;
@@ -267,7 +276,7 @@ impl CpuCompositor {
         let mut ctx = self.ctx.take(w, h, serial);
         ctx.set_paint(color(background));
         ctx.fill_rect(&kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
-        let mut rec = Recorder { ctx: &mut ctx, tiles: &self.tiles };
+        let mut rec = Recorder { ctx: &mut ctx, tiles: &self.tiles, projections: &mut self.projections };
         record_ops(&mut rec, &plan.ops, 0, area, false, shift, background);
         ctx.flush();
         ctx
@@ -278,6 +287,7 @@ impl CpuCompositor {
 struct Recorder<'a> {
     ctx: &'a mut RenderContext,
     tiles: &'a HashMap<(LayerId, TileKey), Arc<Pixmap>>,
+    projections: &'a mut crate::render_cpu::project::Kept,
 }
 
 impl CompositeTarget for Recorder<'_> {
@@ -360,5 +370,48 @@ impl CompositeTarget for Recorder<'_> {
             crate::render_cpu::matrix::place(self.ctx, ImageSource::Pixmap(Arc::new(pix)), rect);
         }
         true
+    }
+    fn projection_group(
+        &mut self,
+        group: &crate::render_cpu::ProjectionGroup<'_>,
+        draw: &mut dyn FnMut(&mut Self),
+    ) {
+        use crate::render_cpu::project;
+        let [x, y, w, h] = group.rect;
+        let (pw, ph) = group.size;
+        let (Some(inv), Ok(pw16), Ok(ph16)) = (group.matrix.inverse(), u16::try_from(pw), u16::try_from(ph))
+        else {
+            return;
+        };
+        if w == 0 || h == 0 || pw == 0 || ph == 0 {
+            return;
+        }
+        let target = Rect::new(f32::from(x), f32::from(y), f32::from(x) + f32::from(w), f32::from(y) + f32::from(h));
+        let need = project::levels_needed(&group.matrix, target, pw, ph);
+        let levels = match self.projections.get(group) {
+            Some(levels) => levels,
+            None => {
+                let outer = std::mem::replace(
+                    &mut *self.ctx,
+                    RenderContext::new_with(pw16, ph16, crate::render_cpu::settings(0)),
+                );
+                draw(self);
+                let mut picture = std::mem::replace(&mut *self.ctx, outer);
+                self.ctx.merge_filter_bounds_error(&picture);
+                if picture.filter_bounds_exceeded() {
+                    return;
+                }
+                picture.flush();
+                let mut pix = Pixmap::new(pw16, ph16);
+                picture.render(&mut pix, &mut Resources::new());
+                let pixels = pix.data_as_u8_slice().to_vec();
+                self.projections.put(group, project::Levels::new(pw, ph, pixels, 0))
+            }
+        };
+        levels.ensure(need);
+        let mut out = Pixmap::new(w, h);
+        project::warp(levels, &inv, out.data_as_u8_slice_mut(), u32::from(w), (f32::from(x), f32::from(y)), need);
+        out.set_may_have_transparency(true);
+        crate::render_cpu::matrix::place(self.ctx, ImageSource::Pixmap(Arc::new(out)), group.rect);
     }
 }

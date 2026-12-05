@@ -16,6 +16,41 @@ pub struct Backdrop {
     pub radii: CornerRadii,
 }
 
+/// A layer drawn through a perspective or 3D transform: what the compositor does with an
+/// element turned in depth ([`Transform3d`](crate::paint::Transform3d)). The layer and
+/// everything in it is drawn flat, at the resolution the tilt needs, and that picture is
+/// mapped onto the screen through [`matrix`](Self::matrix), sampled with perspective-correct,
+/// anisotropic filtering. The flat picture is kept between frames: a layer whose projection
+/// alone changes (a card flipping) is not drawn again, only mapped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Projection {
+    /// Maps the layer's local space (after its [`transform`](Layer::transform)) as seen: the
+    /// layer's plane in 3D, through the camera, back in its local space. Applied before the
+    /// layer is placed at its bounds.
+    pub matrix: remedy_ui_core::Projective,
+    /// The layer is not drawn while turned away from the viewer.
+    pub backface_hidden: bool,
+}
+
+impl Projection {
+    /// A projection through `matrix`, shown from either side.
+    pub fn new(matrix: remedy_ui_core::Projective) -> Self {
+        Projection { matrix, backface_hidden: false }
+    }
+
+    /// The same, hidden while turned away (`hidden`) or not.
+    pub fn backface_hidden(self, hidden: bool) -> Self {
+        Projection { backface_hidden: hidden, ..self }
+    }
+
+    /// True when the layer shows: its matrix is usable, and it faces the viewer or its
+    /// back may show.
+    pub fn shows(&self) -> bool {
+        self.matrix.is_finite() && (!self.backface_hidden || self.matrix.is_front_facing())
+    }
+}
+
 /// A layer's identity, stable across commits (usually the element id that owns it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "web-worker-transport", derive(serde::Serialize, serde::Deserialize))]
@@ -154,6 +189,9 @@ pub struct Layer {
     pub bounds: Rect,
     /// Applied in local space before placing at `bounds.min`.
     pub transform: Affine,
+    /// A perspective or 3D transform, applied in local space after `transform` and before
+    /// placing at `bounds.min` ([`Projection`]). `None` for none.
+    pub projection: Option<Projection>,
     /// Group opacity, 0 to 1.
     pub opacity: f32,
     /// Clips content and children to the local box with these corners.
@@ -285,6 +323,7 @@ impl Layer {
             id,
             bounds,
             transform: Affine::IDENTITY,
+            projection: None,
             opacity: 1.0,
             clip: None,
             scroll: None,
@@ -301,6 +340,12 @@ impl Layer {
             scrollbars: None,
             hole: false,
         }
+    }
+
+    /// Draws the layer and its children through a perspective or 3D transform.
+    pub fn with_projection(mut self, projection: Projection) -> Self {
+        self.projection = Some(projection);
+        self
     }
 
     /// Draws scroll bars over a scroll container ([`scrolling`](Self::scrolling)).

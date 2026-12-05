@@ -127,6 +127,12 @@ pub(crate) fn isolate_ids(id: ElementId) -> (LayerId, LayerId) {
     (clip, LayerId(clip.0 | (1 << 62)))
 }
 
+/// The layer that projects a 3D-transformed element.
+fn space_id(id: ElementId) -> LayerId {
+    let (clip, _) = isolate_ids(id);
+    LayerId(clip.0 | (1 << 62) | (1 << 61))
+}
+
 /// A paint segment after a child layer: keeps paint order around scroll containers.
 fn segment_id(owner: LayerId, n: u64) -> LayerId {
     LayerId((owner.0.wrapping_mul(1_000_003) ^ n.wrapping_mul(0x9E37_79B9)) | (1 << 63))
@@ -636,55 +642,24 @@ impl Walk<'_> {
             .isolate
             .or((d.ambient_layer || d.see_through).then_some(Affine::IDENTITY))
             .or((glass > 0.0 || layer_filters).then_some(Affine::IDENTITY));
-        if let Some(transform) = isolate.filter(|_| !d.scroll) {
-            // A layer of its own: a clip at the element's box, and inside it the element's
-            // paint and children in a layer the compositor transforms. The box's shadow and
-            // the focus ring go around the box, outside the clip, in the layer below.
-            // Filtered, the shadow is filtered with the rest, inside the layer.
-            if !layer_filters && let Some(shadow) = box_shadow(&d.resolved, self.rtl(d), rect.size(), opacity)
-            {
-                b.push(Item::PushTransform(Affine::translate(rect.min.to_vec2())));
-                b.list.push(shadow);
-                b.pop(Item::PopTransform);
-            }
+        // Turned in 3D: a layer the compositor projects, holding the element as an isolated
+        // element at its corner (its shadow and focus ring turn with it).
+        if !d.scroll
+            && let Some(projection) = crate::view::space3d::projection(d, rect, self.parent_of(id))
+        {
             b.split(self.state);
-            let (outer, inner) = isolate_ids(id);
             let size = rect.size();
-            let mut ob = Builder::new(outer, Rect::from_origin_size(at, size));
-            let mut ib = Builder::new(inner, Rect::from_origin_size(Point::ZERO, size));
-            // Glass fades with its element: the opacity goes on the layer holding the glass, so the
-            // compositor fades the blurred backdrop and the content as one.
-            let faded = glass > 0.0 && opacity < 1.0;
-            let paint =
-                Paint { ring: false, shadow: layer_filters, opacity: !faded, filters: !layer_filters };
-            self.body(&mut ib, id, Rect::from_origin_size(Point::ZERO, size), Point::ZERO, paint);
-            let mut layer = ib.finish_into(self.state);
-            layer.transform = transform;
-            layer.ambient = d.loops.clone();
-            ob.children.push(layer);
-            let radii = corners(&d.resolved, self.rtl(d));
-            let mut outer = ob.finish_into(self.state);
-            // A filtered element draws past its box (a blur, a shadow): only an element that
-            // clips its children, or one the compositor moves, keeps the clip at its box.
-            if layer_filters {
-                if d.clip || d.isolate.is_some() || d.ambient_layer {
-                    outer = outer.clipped(radii);
-                }
-                outer = outer.with_filters(own_filters);
-            } else {
-                outer = outer.clipped(radii);
-            }
-            if glass > 0.0 {
-                outer = outer.with_backdrop(glass, radii);
-            }
-            if faded {
-                outer.opacity = opacity;
-            }
-            outer.hole = d.see_through;
-            b.children.push(outer);
-            b.push(Item::PushTransform(Affine::translate(rect.min.to_vec2())));
-            self.focus_ring(b, id, Rect::from_origin_size(Point::ZERO, size));
-            b.pop(Item::PopTransform);
+            let mut pb = Builder::new(space_id(id), Rect::from_origin_size(at, size));
+            let local = Rect::from_origin_size(Point::ZERO, size);
+            let transform = isolate.unwrap_or(Affine::IDENTITY);
+            self.isolated(&mut pb, id, local, Point::ZERO, transform, (glass, layer_filters, own_filters));
+            let mut layer = pb.finish_into(self.state);
+            layer.projection = Some(projection);
+            b.children.push(layer);
+            return;
+        }
+        if let Some(transform) = isolate.filter(|_| !d.scroll) {
+            self.isolated(b, id, rect, at, transform, (glass, layer_filters, own_filters));
             return;
         }
         let (offset, s) = d.shift;
@@ -702,6 +677,78 @@ impl Walk<'_> {
         self.body(b, id, rect, at, Paint::ALL);
     }
 
+    /// An element in a compositor layer of its own (see [`Walk::element_placed`]): `rect` is
+    /// its box in `b`'s drawing space (where its shadow and focus ring go), `at` the corner
+    /// of its layer in `b`'s layer.
+    fn isolated(
+        &mut self,
+        b: &mut Builder,
+        id: ElementId,
+        rect: Rect,
+        at: Point,
+        transform: Affine,
+        (glass, layer_filters, own_filters): (f32, bool, Vec<crate::paint::Filter>),
+    ) {
+        let Some(d) = self.inner.els.get(&id) else { return };
+        let opacity = d.resolved.opacity;
+        // A layer of its own: a clip at the element's box, and inside it the element's
+        // paint and children in a layer the compositor transforms. The box's shadow and
+        // the focus ring go around the box, outside the clip, in the layer below.
+        // Filtered, the shadow is filtered with the rest, inside the layer.
+        if !layer_filters && let Some(shadow) = box_shadow(&d.resolved, self.rtl(d), rect.size(), opacity)
+        {
+            b.push(Item::PushTransform(Affine::translate(rect.min.to_vec2())));
+            b.list.push(shadow);
+            b.pop(Item::PopTransform);
+        }
+        b.split(self.state);
+        let (outer, inner) = isolate_ids(id);
+        let size = rect.size();
+        let mut ob = Builder::new(outer, Rect::from_origin_size(at, size));
+        let mut ib = Builder::new(inner, Rect::from_origin_size(Point::ZERO, size));
+        // Glass fades with its element: the opacity goes on the layer holding the glass, so the
+        // compositor fades the blurred backdrop and the content as one.
+        let faded = glass > 0.0 && opacity < 1.0;
+        let paint =
+            Paint { ring: false, shadow: layer_filters, opacity: !faded, filters: !layer_filters };
+        self.body(&mut ib, id, Rect::from_origin_size(Point::ZERO, size), Point::ZERO, paint);
+        let mut layer = ib.finish_into(self.state);
+        layer.transform = transform;
+        layer.ambient = d.loops.clone();
+        ob.children.push(layer);
+        let radii = corners(&d.resolved, self.rtl(d));
+        let mut outer = ob.finish_into(self.state);
+        // A filtered element draws past its box (a blur, a shadow): only an element that
+        // clips its children, or one the compositor moves, keeps the clip at its box.
+        if layer_filters {
+            if d.clip || d.isolate.is_some() || d.ambient_layer {
+                outer = outer.clipped(radii);
+            }
+            outer = outer.with_filters(own_filters);
+        } else {
+            outer = outer.clipped(radii);
+        }
+        if glass > 0.0 {
+            outer = outer.with_backdrop(glass, radii);
+        }
+        if faded {
+            outer.opacity = opacity;
+        }
+        outer.hole = d.see_through;
+        b.children.push(outer);
+        b.push(Item::PushTransform(Affine::translate(rect.min.to_vec2())));
+        self.focus_ring(b, id, Rect::from_origin_size(Point::ZERO, size));
+        b.pop(Item::PopTransform);
+        return;
+    }
+
+    /// The parent of `id`, and its size, for a camera it shares ([`El::shared_perspective`]).
+    fn parent_of(&self, id: ElementId) -> Option<(&ElData, Size)> {
+        let p = self.inner.tree.parent(id)?;
+        let d = self.inner.els.get(&p)?;
+        Some((d, self.rects.get(&p).map_or(Size::ZERO, |r| r.size())))
+    }
+
     /// True when something under `id` is drawn in a compositor layer of its own (a scroll
     /// container, an isolated or ambient element, glass, or a filtered element over such).
     fn layers_below(&mut self, id: ElementId) -> bool {
@@ -714,6 +761,7 @@ impl Walk<'_> {
                 !d.hidden
                     && (d.scroll
                         || d.isolate.is_some()
+                        || d.transform3d.is_some()
                         || d.ambient_layer
                         || d.see_through
                         || d.resolved.backdrop_blur > 0.0
@@ -1244,6 +1292,9 @@ impl Ui {
             i.frame.bounds_stale = true;
         }
 
+        // Elements whose 3D transform hit testing maps through moved (accessibility follows).
+        let mut projected_changed = false;
+        let mut unprojected: Vec<(ElementId, bool)> = Vec::new();
         // Bounds: window coordinates for hit testing, local rects for painting.
         let mut rects: HashMap<ElementId, Rect> = HashMap::new();
         // Sticky elements, in their scroll container's content space: the compositor moves
@@ -1310,6 +1361,7 @@ impl Ui {
             // layer, which the compositor places on whole device pixels.
             let own_layer = d.scroll
                 || d.isolate.is_some()
+                || d.transform3d.is_some()
                 || d.ambient_layer
                 || d.see_through
                 || d.resolved.backdrop_blur > 0.0;
@@ -1317,6 +1369,22 @@ impl Ui {
             let own = Rect::from_origin_size(Point::ZERO, r.size()).deflate(pad);
             if i.frame.bounds_stale {
                 let _ = i.tree.set_bounds(id, Rect::from_origin_size(abs, r.size()));
+            }
+            // Hit testing maps the pointer through a 3D transform, as the screen shows it.
+            if d.transform3d.is_some() || d.unprojected {
+                let parent = i.tree.parent(id).and_then(|p| {
+                    let size = rects.get(&p).map_or(Size::ZERO, |pr| pr.size());
+                    i.els.get(&p).map(|pd| (pd, size))
+                });
+                let map = (id != root)
+                    .then(|| crate::view::space3d::projection(d, r, parent))
+                    .flatten()
+                    .map(|p| crate::view::space3d::unproject(&p, abs));
+                if i.tree.unproject(id) != map {
+                    let _ = i.tree.set_unproject(id, map);
+                    projected_changed = true;
+                }
+                unprojected.push((id, map.is_some()));
             }
             let mut child_scroll =
                 if d.scroll { i.scroll_offsets.get(&id).copied().unwrap_or(Vec2::ZERO) } else { Vec2::ZERO };
@@ -1369,6 +1437,11 @@ impl Ui {
             };
             for k in i.tree.children(id).into_iter().rev() {
                 stack.push((k, abs, child_scroll, kid_cx, kids_un));
+            }
+        }
+        for (id, on) in unprojected {
+            if let Some(d) = i.els.get_mut(&id) {
+                d.unprojected = on;
             }
         }
         // A sticky element whose place in its container changed goes in a new layer.
@@ -1556,7 +1629,7 @@ impl Ui {
         // Semantics.
         let semantics_span = remedy_ui_core::phase!("semantics").entered();
         let sem_dirty = !i.tree.take_dirty_unordered(Dirty::SEMANTICS).is_empty();
-        if sem_dirty || i.structure_changed || moved {
+        if sem_dirty || i.structure_changed || moved || projected_changed {
             i.structure_changed = false;
             sync_semantics(i, &rects);
             stats.semantics = true;
@@ -1967,9 +2040,9 @@ fn collect_ids(l: &Layer) -> std::collections::HashSet<LayerId> {
 
 fn sync_semantics(i: &mut Inner, rects: &HashMap<ElementId, Rect>) {
     let root = i.tree.root();
-    let mut stack = vec![(root, Vec2::ZERO, Point::ZERO)];
+    let mut stack = vec![(root, Vec2::ZERO, Point::ZERO, false)];
     let mut seen = std::collections::HashSet::new();
-    while let Some((id, parent_scroll, parent_at)) = stack.pop() {
+    while let Some((id, parent_scroll, parent_at, in_3d)) = stack.pop() {
         let mut kids = i.tree.children(id);
         let Some(d) = i.els.get(&id) else { continue };
         // Hidden content leaves the accessibility tree entirely.
@@ -1986,8 +2059,21 @@ fn sync_semantics(i: &mut Inner, rects: &HashMap<ElementId, Rect>) {
         let s = composed_semantics(d, id == root, i.tree.is_focusable(id), i.pseudo);
         let key = root_key(id);
         seen.insert(key);
+        // Under a 3D transform, the box as the screen shows it: its projected outline's
+        // bounding box (an empty one where nothing of it shows).
+        let turned = in_3d || d.unprojected;
+        let shown = if turned {
+            i.tree.project_rect(id, bounds, true).unwrap_or(Rect::from_origin_size(bounds.min, Size::ZERO))
+        } else {
+            bounds
+        };
+        let (origin, size) = if shown == bounds {
+            (origin, rect.size())
+        } else {
+            (shown.min - parent_at, shown.size())
+        };
         // The web ARIA bridge positions its DOM mirrors from absolute node bounds.
-        let s = if cfg!(windows) { s.local_bounds(origin, rect.size()) } else { s.bounds(bounds) };
+        let s = if cfg!(windows) { s.local_bounds(origin, size) } else { s.bounds(shown) };
         i.a11y.set(key, s);
         let child_keys: Vec<u64> = kids.iter().map(|k| root_key(*k)).collect();
         i.a11y.set_children(key, &child_keys);
@@ -1996,7 +2082,7 @@ fn sync_semantics(i: &mut Inner, rects: &HashMap<ElementId, Rect>) {
         } else {
             Vec2::ZERO
         };
-        stack.extend(kids.into_iter().map(|child| (child, scroll, bounds.min)));
+        stack.extend(kids.into_iter().map(|child| (child, scroll, shown.min, turned)));
     }
     // Elements that left (or went hidden) must leave the AccessKit tree too; otherwise a
     // later update can focus or send a node the consumer has just dropped, and unwrap.

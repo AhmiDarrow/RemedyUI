@@ -111,6 +111,9 @@ pub struct Node {
     relayout_boundary: bool,
     repaint_boundary: bool,
     bounds: Rect,
+    /// Maps a point in its parent's space into its own (where its bounds and its
+    /// descendants' are): the inverse of a 3D transform drawn on it. `None` for none.
+    unproject: Option<crate::Projective>,
     clips: bool,
     hit: HitMode,
     /// Drawn over its in-flow siblings (a sticky element), so hit before them.
@@ -556,6 +559,57 @@ impl Tree {
         self.0.borrow().nodes.get(id).map(|n| n.bounds)
     }
 
+    /// Sets how a point in the element's parent's space maps into the element's own space,
+    /// where its bounds and its descendants' are: the inverse of a perspective or 3D transform
+    /// it is drawn with. Hit testing maps the point through it before testing the element and
+    /// everything inside it, so a tilted element takes clicks exactly where it is drawn. A map
+    /// that places nothing (a face turned away, or the point behind the eye) hides the
+    /// element from hit testing there. `None` (the default) is no transform.
+    pub fn set_unproject(&self, id: ElementId, map: Option<crate::Projective>) -> Result<(), TreeError> {
+        self.edit(id, |n| n.unproject = map)
+    }
+
+    /// The map [`set_unproject`](Self::set_unproject) gave the element.
+    pub fn unproject(&self, id: ElementId) -> Option<crate::Projective> {
+        self.0.borrow().nodes.get(id).and_then(|n| n.unproject)
+    }
+
+    /// `p`, a point in window coordinates, in the space `id`'s bounds are in: mapped through
+    /// the 3D transforms of `id`'s ancestors and, with `itself`, of `id` too. With no 3D
+    /// transform around it, `p` itself. `None` when a transform on the way places nothing
+    /// there (behind the eye) or `id` is not in the tree.
+    pub fn unproject_point(&self, id: ElementId, p: Point, itself: bool) -> Option<Point> {
+        let d = self.0.borrow();
+        let mut chain = Vec::new();
+        let mut cur = if itself { Some(id) } else { d.nodes.get(id)?.parent };
+        while let Some(e) = cur {
+            let n = d.nodes.get(e)?;
+            if let Some(m) = n.unproject {
+                chain.push(m);
+            }
+            cur = n.parent;
+        }
+        chain.iter().rev().try_fold(p, |p, m| m.apply(p))
+    }
+
+    /// `r`, a rectangle in the space `id`'s bounds are in, as the screen shows it: the
+    /// bounding box of its outline taken through the 3D transforms of `id` (with `itself`)
+    /// and its ancestors, innermost first. `r` itself with none; `None` when a transform
+    /// shows nothing of it (a hidden back, behind the eye).
+    pub fn project_rect(&self, id: ElementId, r: Rect, itself: bool) -> Option<Rect> {
+        let d = self.0.borrow();
+        let mut out = r;
+        let mut cur = if itself { Some(id) } else { d.nodes.get(id)?.parent };
+        while let Some(e) = cur {
+            let n = d.nodes.get(e)?;
+            if let Some(m) = n.unproject {
+                out = m.inverse()?.map_rect(out)?;
+            }
+            cur = n.parent;
+        }
+        Some(out)
+    }
+
     /// Whether the element clips its children to its bounds (for hit testing and paint).
     pub fn set_clips(&self, id: ElementId, on: bool) -> Result<(), TreeError> {
         self.edit(id, |n| n.clips = on)
@@ -916,6 +970,7 @@ impl Node {
             relayout_boundary: false,
             repaint_boundary: false,
             bounds: Rect::ZERO,
+            unproject: None,
             clips: false,
             hit: HitMode::Normal,
             raised: false,
@@ -1018,15 +1073,23 @@ impl Data {
     /// subtree. An explicit stack, not recursion: a tree any number of levels deep is hit
     /// tested on any thread's stack.
     fn hit(&self, id: ElementId, p: Point) -> Option<ElementId> {
-        // The node, if `p` can hit it or something under it.
-        let open = |id: ElementId| {
-            self.nodes.get(id).filter(|n| n.hit != HitMode::None && (!n.clips || n.bounds.contains(p)))
+        // The node and the point in its space, if `p` (in its parent's space) can hit it or
+        // something under it.
+        let open = |id: ElementId, p: Point| {
+            let n = self.nodes.get(id).filter(|n| n.hit != HitMode::None)?;
+            let p = match n.unproject {
+                Some(m) => m.apply(p)?,
+                None => p,
+            };
+            (!n.clips || n.bounds.contains(p)).then_some((n, p))
         };
         // The elements being searched, outermost first, each with how many of its children
         // (from the first) are still to try: twice, the raised ones in the first pass (the
-        // pass counts down from 1) and the rest in the second (0).
-        let mut stack = vec![(id, open(id)?.children.len(), 1u8)];
-        while let Some((at, left, pass)) = stack.last_mut() {
+        // pass counts down from 1) and the rest in the second (0); and the point in its space.
+        let (root, p) = open(id, p)?;
+        let mut stack = vec![(id, root.children.len(), 1u8, p)];
+        while let Some((at, left, pass, p)) = stack.last_mut() {
+            let p = *p;
             let Some(n) = self.nodes.get(*at) else {
                 stack.pop();
                 continue;
@@ -1034,10 +1097,10 @@ impl Data {
             if *left > 0 {
                 *left -= 1;
                 if let Some(&c) = n.children.get(*left)
-                    && let Some(child) = open(c)
+                    && let Some((child, cp)) = open(c, p)
                     && child.raised == (*pass == 1)
                 {
-                    stack.push((c, child.children.len(), 1));
+                    stack.push((c, child.children.len(), 1, cp));
                 }
                 continue;
             }

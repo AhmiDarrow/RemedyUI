@@ -54,6 +54,8 @@ pub mod edition;
 pub mod exec;
 #[cfg(any(not(target_os = "none"), feature = "embedded-tree", feature = "embedded-a11y"))]
 pub mod geometry;
+#[cfg(any(not(target_os = "none"), feature = "embedded-tree", feature = "embedded-a11y"))]
+pub mod projective;
 #[cfg(not(target_os = "none"))]
 pub mod scrollbar;
 #[cfg(not(target_os = "none"))]
@@ -75,6 +77,8 @@ pub use color_matrix::ColorMatrix;
 pub use edition::{Edition, ParseEditionError};
 #[cfg(any(not(target_os = "none"), feature = "embedded-tree", feature = "embedded-a11y"))]
 pub use geometry::{CornerRadii, Insets, Point, Rect, Size, Vec2};
+#[cfg(any(not(target_os = "none"), feature = "embedded-tree", feature = "embedded-a11y"))]
+pub use projective::Projective;
 #[cfg(not(target_os = "none"))]
 pub use scrollbar::{ScrollbarColor, ScrollbarVisibility, ScrollbarWidth};
 #[cfg(not(target_os = "none"))]

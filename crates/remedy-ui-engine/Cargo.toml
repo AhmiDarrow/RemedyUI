@@ -130,6 +130,11 @@ path = "tests/view/filters.rs"
 required-features = ["view"]
 
 [[test]]
+name = "space3d"
+path = "tests/view/space3d.rs"
+required-features = ["view", "render-cpu"]
+
+[[test]]
 name = "flow"
 path = "tests/view/flow.rs"
 required-features = ["view"]
@@ -252,6 +257,11 @@ required-features = ["render-gpu"]
 [[test]]
 name = "layers"
 path = "tests/render_gpu/layers.rs"
+required-features = ["render-gpu"]
+
+[[test]]
+name = "projection"
+path = "tests/render_gpu/projection.rs"
 required-features = ["render-gpu"]
 
 [[test]]

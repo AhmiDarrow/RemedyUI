@@ -33,6 +33,7 @@ mod native;
 mod prop;
 mod select;
 mod spatial;
+pub mod space3d;
 pub mod strings;
 mod tokens;
 

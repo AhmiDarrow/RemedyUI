@@ -103,6 +103,19 @@ pub enum Target {
     /// How far its box shadow grows before it blurs (a glow that swells). The rest of the
     /// shadow is the element's own as it is when the move starts.
     ShadowSpread(f32),
+    /// Its whole 3D transform ([`El::transform_3d`]): every turn, move, scale, origin and
+    /// the camera's distance at once. What has no number (the camera's kind, the back face)
+    /// is the target's from the start.
+    Transform3d(crate::paint::Transform3d),
+    /// Its 3D turn about the horizontal axis, in degrees (positive tips the top away).
+    RotateX(f32),
+    /// Its 3D turn about the vertical axis, in degrees (positive turns the right edge away;
+    /// 180 shows its back).
+    RotateY(f32),
+    /// Its turn in the plane of the screen, in degrees (clockwise).
+    RotateZ(f32),
+    /// How far towards the viewer it is moved in 3D, in pixels (negative is away).
+    Depth(f32),
 }
 
 impl Target {
@@ -118,7 +131,20 @@ impl Target {
             Target::Translate(_) => 7,
             Target::Scale(_) => 8,
             Target::ShadowSpread(_) => 9,
+            Target::Transform3d(_) => 10,
+            Target::RotateX(_) => 11,
+            Target::RotateY(_) => 12,
+            Target::RotateZ(_) => 13,
+            Target::Depth(_) => 14,
         }
+    }
+
+    /// True for the targets that move the element's 3D transform.
+    fn is_3d(&self) -> bool {
+        matches!(
+            self,
+            Target::Transform3d(_) | Target::RotateX(_) | Target::RotateY(_) | Target::RotateZ(_) | Target::Depth(_)
+        )
     }
 
     /// The targets a style patch names (its animatable properties).
@@ -152,6 +178,25 @@ enum Slot {
     Color(Animation<Color>),
     Vec2(Animation<Vec2>),
     Insets(Animation<Insets>),
+    /// A whole 3D transform: its numbers, and the target the rest comes from.
+    Space(Animation<Parts>, crate::paint::Transform3d),
+}
+
+/// A 3D transform's animatable numbers ([`Transform3d::components`](crate::paint::Transform3d::components)).
+#[derive(Clone, Debug, PartialEq)]
+struct Parts([f32; 14]);
+
+impl Animatable for Parts {
+    fn to_components(&self) -> Vec<f32> {
+        self.0.to_vec()
+    }
+    fn from_components(c: &[f32]) -> Self {
+        let mut out = [0.0; 14];
+        for (o, v) in out.iter_mut().zip(c) {
+            *o = *v;
+        }
+        Parts(out)
+    }
 }
 
 /// One property animating on an element.
@@ -215,7 +260,17 @@ fn current(d: &ElData, t: &Target) -> Target {
         Target::Translate(_) => Target::Translate(d.shift.0),
         Target::Scale(_) => Target::Scale(d.shift.1),
         Target::ShadowSpread(_) => Target::ShadowSpread(a.shadow.unwrap_or(s.shadow).spread),
+        Target::Transform3d(_) => Target::Transform3d(space(d)),
+        Target::RotateX(_) => Target::RotateX(space(d).rotate_x),
+        Target::RotateY(_) => Target::RotateY(space(d).rotate_y),
+        Target::RotateZ(_) => Target::RotateZ(space(d).rotate_z),
+        Target::Depth(_) => Target::Depth(space(d).depth),
     }
+}
+
+/// The element's 3D transform now.
+fn space(d: &ElData) -> crate::paint::Transform3d {
+    d.transform3d.as_deref().copied().unwrap_or_default()
 }
 
 fn slot_for(from: Target) -> Slot {
@@ -224,7 +279,12 @@ fn slot_for(from: Target) -> Slot {
         | Target::BorderWidth(v)
         | Target::Radius(v)
         | Target::Scale(v)
-        | Target::ShadowSpread(v) => Slot::F32(Animation::new(v)),
+        | Target::ShadowSpread(v)
+        | Target::RotateX(v)
+        | Target::RotateY(v)
+        | Target::RotateZ(v)
+        | Target::Depth(v) => Slot::F32(Animation::new(v)),
+        Target::Transform3d(t) => Slot::Space(Animation::new(Parts(t.components())), t),
         Target::Background(c) | Target::Foreground(c) | Target::Border(c) => Slot::Color(Animation::new(c)),
         Target::Padding(i) => Slot::Insets(Animation::new(i)),
         Target::Translate(v) => Slot::Vec2(Animation::new(v)),
@@ -240,7 +300,11 @@ impl Slot {
                 | Target::BorderWidth(v)
                 | Target::Radius(v)
                 | Target::Scale(v)
-                | Target::ShadowSpread(v),
+                | Target::ShadowSpread(v)
+                | Target::RotateX(v)
+                | Target::RotateY(v)
+                | Target::RotateZ(v)
+                | Target::Depth(v),
             ) => {
                 a.set_reduced_motion(reduced);
                 a.animate_to(v, motion, now);
@@ -257,6 +321,11 @@ impl Slot {
                 a.set_reduced_motion(reduced);
                 a.animate_to(v, motion, now);
             }
+            (Slot::Space(a, base), Target::Transform3d(t)) => {
+                *base = t;
+                a.set_reduced_motion(reduced);
+                a.animate_to(Parts(t.components()), motion, now);
+            }
             _ => {}
         }
     }
@@ -267,6 +336,7 @@ impl Slot {
             Slot::Color(a) => a.is_settled(now),
             Slot::Vec2(a) => a.is_settled(now),
             Slot::Insets(a) => a.is_settled(now),
+            Slot::Space(a, _) => a.is_settled(now),
         }
     }
 
@@ -291,6 +361,21 @@ impl Slot {
             (6, Slot::Insets(a)) => s.padding = Some(a.sample(now)),
             (7, Slot::Vec2(a)) => {
                 d.shift.0 = a.sample(now);
+                return false;
+            }
+            (10, Slot::Space(a, base)) => {
+                d.transform3d = Some(Box::new(base.with_components(&a.sample(now).0)));
+                return false;
+            }
+            (11..=14, Slot::F32(a)) => {
+                let v = a.sample(now);
+                let t = d.transform3d.get_or_insert_with(Default::default);
+                match key {
+                    11 => t.rotate_x = v,
+                    12 => t.rotate_y = v,
+                    13 => t.rotate_z = v,
+                    _ => t.depth = v,
+                }
                 return false;
             }
             _ => return false,
@@ -397,6 +482,14 @@ impl Ui {
 }
 
 impl El {
+    /// Gives the element a (flat) 3D transform before a 3D target moves it: its layer is
+    /// made, and its children moved into it, once, not on each step.
+    fn ready_3d(&self, target: &Target) {
+        if target.is_3d() && self.transform_3d_now().is_none() {
+            self.set_transform_3d(crate::paint::Transform3d::new());
+        }
+    }
+
     /// Moves `target`'s property to its value with `motion`, from wherever it is now (with
     /// its velocity, when it was moving). Under reduced motion the move is instant.
     pub fn animate(&self, target: Target, motion: Motion) {
@@ -419,6 +512,7 @@ impl El {
     /// [`El::animate_then`], telling `done` how the move ended, always and exactly once
     /// (at once on an element already removed).
     pub(crate) fn animate_ended(&self, target: Target, motion: Motion, done: impl FnOnce(End) + 'static) {
+        self.ready_3d(&target);
         let reduced = self.ui.reduced_motion();
         let mut done: Option<Ended> = Some(Box::new(done));
         {
@@ -476,6 +570,7 @@ impl El {
     /// Jumps `target`'s property to its value, stopping any move of it (whoever waited for
     /// that move to end hears that it has).
     pub fn set_animated(&self, target: Target) {
+        self.ready_3d(&target);
         let mut i = self.ui.0.borrow_mut();
         let Some(d) = i.els.get_mut(&self.id) else { return };
         let key = target.key();
