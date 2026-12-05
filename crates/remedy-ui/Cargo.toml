@@ -188,6 +188,11 @@ remedy-ui-platform = { path = "../remedy-ui-platform", version = "1.7.0", featur
 remedy-ui-platform = { path = "../remedy-ui-platform", version = "1.7.0", features = ["bridge-android"] }
 
 
+[[bench]]
+name = "scenes"
+harness = false
+required-features = ["headless", "widgets"]
+
 [dev-dependencies]
 # The network guide's samples decode JSON into their own types.
 serde = { version = "=1.0.229", features = ["derive"] }

@@ -7,6 +7,11 @@
 //!   after a change to the guides, the design docs or any crate's rustdoc.
 //! - `cargo xtask semver --baseline <git revision or tag>`: every publishable crate's API
 //!   against the baseline, with `cargo-semver-checks` ([`SEMVER_CHECKS_VERSION`]).
+//! - `cargo xtask bench [--save] [--tolerance <percent>]`: the reference scenes
+//!   (`crates/remedy-ui/benches/scenes.rs`: start-up, first frame, idle, scrolling, 3D) in a
+//!   release build, compared with the saved baseline for this OS and architecture
+//!   (`docs/benchmarks/<os>-<arch>.json`); a scene slower than its baseline by more than the
+//!   tolerance (default 25%, and at least 0.25 ms) fails. `--save` writes the baseline.
 //! - `cargo xtask msrv`: the workspace builds with the Rust version it declares
 //!   (`rust-version`), installing that toolchain with rustup when it is missing.
 //!
@@ -444,7 +449,7 @@ fn check_metadata(pkgs: &[Package], problems: &mut Vec<String>) {
     }
 }
 
-const USAGE: &str = "usage: cargo xtask check | docs-index | semver --baseline <git revision or tag> [cargo-semver-checks options] | msrv";
+const USAGE: &str = "usage: cargo xtask check | docs-index | semver --baseline <git revision or tag> [cargo-semver-checks options] | msrv | bench [--save] [--tolerance <percent>]";
 
 fn cargo_cmd() -> Command {
     Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -601,6 +606,92 @@ fn msrv() -> Result<(), String> {
     }
 }
 
+/// The saved baseline of the reference scenes for this OS and architecture.
+fn bench_baseline_path() -> PathBuf {
+    repo_root().join("docs/benchmarks").join(format!(
+        "{}-{}.json",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ))
+}
+
+/// Each scene's median, in milliseconds, from a scenes document.
+fn bench_medians(doc: &serde_json::Value) -> Vec<(String, f64)> {
+    doc.get("scenes")
+        .and_then(|s| s.as_array())
+        .map(|scenes| {
+            scenes
+                .iter()
+                .filter_map(|s| Some((s.get("name")?.as_str()?.to_string(), s.get("median_ms")?.as_f64()?)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Runs the reference scenes and compares them with the saved baseline (or saves it).
+fn bench(args: &[String]) -> Result<(), String> {
+    let save = args.iter().any(|a| a == "--save");
+    let tolerance = match args.iter().position(|a| a == "--tolerance") {
+        Some(i) => args.get(i + 1).and_then(|t| t.parse::<f64>().ok()).ok_or(USAGE)?,
+        None => 25.0,
+    };
+    let out = std::env::temp_dir().join(format!("remedy-bench-{}.json", std::process::id()));
+    let status = cargo_cmd()
+        .args(["bench", "-p", "remedy-ui", "--features", "headless", "--bench", "scenes", "--", "--json"])
+        .arg(&out)
+        .current_dir(repo_root())
+        .status()
+        .map_err(|e| format!("could not run cargo bench: {e}"))?;
+    if !status.success() {
+        return Err("the reference scenes failed (see above)".into());
+    }
+    let text = std::fs::read_to_string(&out).map_err(|e| format!("reading {}: {e}", out.display()))?;
+    let _ = std::fs::remove_file(&out);
+    let now: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("the scenes' results: {e}"))?;
+    let path = bench_baseline_path();
+    if save {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("saved the baseline: {}", path.display());
+        return Ok(());
+    }
+    let Ok(saved) = std::fs::read_to_string(&path) else {
+        println!(
+            "no baseline for this machine kind yet ({}): run `cargo xtask bench --save`",
+            path.display()
+        );
+        return Ok(());
+    };
+    let base: serde_json::Value =
+        serde_json::from_str(&saved).map_err(|e| format!("{}: {e}", path.display()))?;
+    let base = bench_medians(&base);
+    let mut slower = Vec::new();
+    println!("{:<34} {:>12} {:>12} {:>9}", "scene", "baseline ms", "now ms", "change");
+    for (name, ms) in bench_medians(&now) {
+        let Some((_, was)) = base.iter().find(|(n, _)| *n == name) else {
+            println!("{name:<34} {:>12} {ms:>12.3} {:>9}", "-", "new");
+            continue;
+        };
+        let change = if *was > 0.0 { (ms - was) / was * 100.0 } else { 0.0 };
+        println!("{name:<34} {was:>12.3} {ms:>12.3} {change:>+8.1}%");
+        if change > tolerance && ms - was > 0.25 {
+            slower.push(format!("{name}: {was:.3} ms -> {ms:.3} ms ({change:+.1}%)"));
+        }
+    }
+    if slower.is_empty() {
+        println!("ok: no scene is slower than its baseline beyond {tolerance}%");
+        Ok(())
+    } else {
+        Err(format!(
+            "slower than the baseline beyond {tolerance}%: {}. Fix it, or save a new baseline with a written reason",
+            slower.join("; ")
+        ))
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let task = args.first().cloned().unwrap_or_default();
@@ -608,6 +699,7 @@ fn main() -> ExitCode {
         "semver" => Some(semver(args.get(1..).unwrap_or_default())),
         "msrv" => Some(msrv()),
         "docs-index" => Some(docs_index()),
+        "bench" => Some(bench(args.get(1..).unwrap_or_default())),
         "check" => None,
         _ => {
             eprintln!("{USAGE}");
