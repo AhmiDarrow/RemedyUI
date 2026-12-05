@@ -129,7 +129,7 @@ fn memory_hogs_stop_at_their_limit() {
     );
     let keys = "local m = {} local i = 0 while true do m['k' .. i] = i i = i + 1 end";
     // An idle RemedyLua state is larger than the old 64 KiB Rhai cap. The cap sits just above it.
-    let idle = engines().load(&lua_running("return ui.text('ok')"), limits).must("an idle widget loads");
+    let idle = engines().load(&lua_running(""), limits).must("an idle widget loads");
     let floor = idle.memory_used();
     drop(idle);
     assert_eq!(
