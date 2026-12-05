@@ -10,6 +10,12 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- Shared 3D space: `El::preserve_3d` (CSS `transform-style: preserve-3d`) lets a turned
+  element's turned children turn on top of it in 3D, seen through its camera and drawn
+  farthest first, so six faces make a cube and a child can stand out of its parent's plane or
+  behind it. Each plane keeps its cached picture; hit testing follows the composed turns; the
+  CPU and GPU renderers agree. Opacity below 1, glass, filters and scrolling flatten it, as on
+  the web.
 - Frosted glass inside a turned (3D) element: it frosts what the element drew under it (the
   turned element is its backdrop root), is warped and cached with the element's picture, and
   matches on the GPU and CPU renderers. Before, it was skipped.
