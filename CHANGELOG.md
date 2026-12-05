@@ -10,6 +10,15 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- CSS `repeating-linear-gradient`, `repeating-radial-gradient` and `repeating-conic-gradient`
+  (`Gradient::Repeating`, `Gradient::repeating()`): the first-to-last stop run is laid end to
+  end over the box (a radial one out to the farthest corner); a period too fine to draw
+  (over 4,096 stops, or empty) fills with its average color. Gradient stops placed in
+  lengths (`#000 20px`, `3rem`) along the gradient line or a radial's horizontal radius
+  (`Gradient::PixelStops`, `Gradient::stop_px()`). `Gradient::stops_in(theme, size)` gives
+  the stops for a box, as drawing uses; `stops(theme)` measures in a 100 px box. Both new
+  variants wrap a gradient, so `GradientStop` is unchanged. Before, both forms were parse
+  errors; now 20 px stripes draw 0/255 exactly, CPU and GPU within 0.
 - CSS gradients run toward a corner: `linear-gradient(to top right, ...)` and the other
   corners (`style::Gradient::LinearToCorner`, `style::Corner`), at the angle that depends on
   the box's shape as browsers draw it (the other two corners lie on the middle color). Before,
