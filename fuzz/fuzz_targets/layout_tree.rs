@@ -5,7 +5,8 @@ use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 use remedy_ui_core::Insets;
 use remedy_ui_core::layout::{
-    Align, Axis, Direction, Display, Justify, LayoutNode, LayoutStyle, LayoutTree, Length, Position, Repeat, Track,
+    Align, Axis, Direction, Display, Justify, LayoutNode, LayoutStyle, LayoutTree, Length, Position, Repeat,
+    Track,
 };
 
 fn num(u: &mut Unstructured<'_>) -> Result<f32> {
@@ -29,7 +30,8 @@ fn track(u: &mut Unstructured<'_>, depth: u8) -> Result<Track> {
         3 => Track::MinContent,
         4 if depth < 2 => Track::MinMax(Box::new(track(u, depth + 1)?), Box::new(track(u, depth + 1)?)),
         5 if depth == 0 => {
-            let n = *u.choose(&[Repeat::Count(u.arbitrary()?), Repeat::AutoFill, Repeat::AutoFit])?;
+            let count = u.arbitrary()?;
+            let n = *u.choose(&[Repeat::Count(count), Repeat::AutoFill, Repeat::AutoFit])?;
             let tracks = (0..u.int_in_range(1..=3)?).map(|_| track(u, 1)).collect::<Result<_>>()?;
             Track::Repeat(n, tracks)
         }
@@ -98,7 +100,10 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
     }
     if std::env::var_os("LAYOUT_DUMP").is_some() {
         for (i, (p, s)) in given.iter().enumerate() {
-            eprintln!("{i} <- {p}: {:?} {:?} {:?}x{:?} cols {:?} rows {:?} pos {:?} grid_col {:?}", s.display, s.axis, s.width, s.height, s.columns, s.rows, s.position, s.grid_column);
+            eprintln!(
+                "{i} <- {p}: {:?} {:?} {:?}x{:?} cols {:?} rows {:?} pos {:?} grid_col {:?}",
+                s.display, s.axis, s.width, s.height, s.columns, s.rows, s.position, s.grid_column
+            );
         }
     }
     for round in 0..2 {
