@@ -274,6 +274,9 @@ pub enum Filter {
 /// pixels. It is not divided by a high-DPI scale: a blur looks the same at 100% and 200%.
 /// The default of [`PaintLimits::filter_std_dev`].
 pub const MAX_FILTER_STD_DEV: f32 = 64.0;
+/// How far zoomed in a blur keeps its own size: past this, its standard deviation is held to
+/// this many times [`PaintLimits::filter_std_dev`] in device pixels.
+const ZOOMED_BLUR: f32 = 4.0;
 /// The farthest a drop shadow falls, in device pixels, on each axis. The default of
 /// [`PaintLimits::filter_offset`].
 pub const MAX_FILTER_OFFSET: f32 = 2048.0;
@@ -349,8 +352,10 @@ impl FilterBudget {
     pub fn limit(self, filter: &Filter, scale: f32) -> (Filter, FilterBudget) {
         let k = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
         // The blur bound is in the filter's own units, or device pixels when zoomed out:
-        // a blur looks the same at 100% and 200%.
-        let unit = k.min(1.0);
+        // a blur looks the same at 100% and 200%. Zoomed in past ZOOMED_BLUR times, it is
+        // held to that many times the bound in device pixels, so a zoom of thousands does not
+        // grow the buffers to the renderers' limit.
+        let unit = if k < 1.0 { k } else { (k / ZOOMED_BLUR).max(1.0) };
         let sigma = filter.std_dev().min(self.std_dev / unit);
         let std_dev = (self.std_dev - sigma * unit).max(0.0);
         match *filter {
@@ -381,7 +386,8 @@ impl Default for FilterBudget {
 
 impl Filter {
     /// The filter as renderers draw it under a transform scaling lengths by `scale`: its
-    /// blur at most [`PaintLimits::filter_std_dev`] (in device pixels when `scale` is below 1)
+    /// blur at most [`PaintLimits::filter_std_dev`] (in device pixels when `scale` is below 1,
+    /// and four times it in device pixels when `scale` is above 4)
     /// and its offset at most [`PaintLimits::filter_offset`] device pixels, whatever was
     /// asked. Nested in other filters it gets less: see [`FilterBudget`].
     pub fn limited(&self, scale: f32) -> Filter {
