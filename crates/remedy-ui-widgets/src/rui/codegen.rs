@@ -213,7 +213,7 @@ impl Gen<'_> {
                 }
                 ("gap" | "padding", Value::Number(px)) => format!("Some({RT}::Space::Px({}))", f32_lit(*px)),
                 ("grow", Value::Number(g)) => format!("Some({})", f32_lit(*g)),
-                ("fill_width", Value::Bool(b)) => b.to_string(),
+                ("fill_width" | "preserve3d", Value::Bool(b)) => b.to_string(),
                 ("variant", Value::Token(v) | Value::Str(v)) => format!("Some({})", lit(v)),
                 ("align", Value::Token(w) | Value::Str(w)) => format!("{RT}::align({})", lit(w)),
                 ("justify", Value::Token(w) | Value::Str(w)) => format!("{RT}::justify({})", lit(w)),
