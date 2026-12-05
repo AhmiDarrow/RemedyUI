@@ -108,6 +108,7 @@ lighthouse beam, a slow drift of clouds) runs under a budget, the **ambient poli
   - a settings form (all apps)
   - the RemedyOS desktop with ten windows
 - **What is recorded:** CPU time per phase, allocations, memory, GPU time where available, binary size and start-up time.
+- **Reference scenes today.** `cargo xtask bench` runs start-up, first frame, idle, scrolling and 3D scenes in a release build and compares them with the baseline saved for the machine kind in [docs/benchmarks](../benchmarks/README.md).
 - **Gates.** A change that makes a reference scene slower or larger beyond noise (best of N runs, compared to main) fails CI, unless the change carries a written reason and an updated baseline.
 - **Tracing.** Every phase emits `tracing` spans. The devtools export a Perfetto trace of any session, with UI thread, compositor, workers and GPU on one timeline.
 - **Performance overlay.** It shows frame time per phase, dirty element counts, damage rectangles, cache sizes against their targets, and dropped frames.

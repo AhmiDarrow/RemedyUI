@@ -10,6 +10,10 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- Reference-scene benchmarks: `cargo xtask bench` times start-up, first frame, an idle
+  frame, scrolling a 100,000-row list and three 3D scenes in a release build and fails when a
+  scene is more than 25% slower than the baseline saved in `docs/benchmarks/` for the machine
+  kind (`--save` writes it).
 - Shared 3D space: `El::preserve_3d` (CSS `transform-style: preserve-3d`) lets a turned
   element's turned children turn on top of it in 3D, seen through its camera and drawn
   farthest first, so six faces make a cube and a child can stand out of its parent's plane or
