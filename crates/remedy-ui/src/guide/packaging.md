@@ -24,7 +24,7 @@ in [`crate::guide::web`].
 5. A portable zip holds the executable with the README and license files.
 6. With `REMEDY_UPDATE_KEY` set to a minisign secret key file (and
    `REMEDY_UPDATE_KEY_PASSWORD` if the key has one), the installer gets a `.sig` beside it for
-   the updater.
+   the updater, signed for this version.
 
 Windows packages are built on Windows, since its resource compiler, `signtool` and Inno
 Setup are Windows tools.
@@ -269,6 +269,13 @@ app names, sending nothing beyond what an HTTPS request carries.
   writes it), or the SHA-256 from a checksum file published beside the release, optionally
   with the Windows Authenticode publisher. A download that does not verify is deleted and
   never run.
+- **Downgrades** are refused: a release older than the running version, and one whose publisher
+  did not sign it as the version the feed claims, so an old, genuine release cannot be served
+  as a new one. `cargo remedy package` signs the version. Signed another way, a download needs
+  its version in the signed file name (`notes_1.2.0_x64-setup.exe`) or `version:1.2.0` in the
+  trusted comment (`minisign -S -m notes-setup.exe -t "version:1.2.0"`); an installer trusted by
+  its Authenticode publisher needs its product version set. Checksums without a publisher are
+  not signed, so there the version is only the feed's word.
 - **Plain `http`** is refused, except on the loopback interface for local testing.
 
 The calls block, so run them off the UI thread with [`App::background`](crate::App::background):

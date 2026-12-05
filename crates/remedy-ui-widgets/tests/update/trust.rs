@@ -14,7 +14,11 @@ fn serve(routes: Vec<(String, Vec<u8>)>) -> String {
     let base = format!("http://{}", listener.local_addr().map(|a| a.to_string()).unwrap_or_default());
     let routes: Vec<(String, Vec<u8>)> = routes
         .into_iter()
-        .map(|(p, b)| (p, String::from_utf8_lossy(&b).replace("{base}", &base).into_bytes()))
+        .map(|(p, b)| match String::from_utf8(b) {
+            Ok(text) => (p, text.replace("{base}", &base).into_bytes()),
+            // A program: as it is.
+            Err(e) => (p, e.into_bytes()),
+        })
         .collect();
     std::thread::spawn(move || {
         for mut s in listener.incoming().flatten() {
@@ -90,6 +94,10 @@ fn checksum_trust_picks_the_newest_release_including_prereleases() {
     let _ = std::fs::remove_dir_all(&dir);
     cfg.current = "0.4.0".into();
     assert_eq!(check(&cfg), Ok(None), "a final release outranks its prerelease");
+    assert!(
+        matches!(verify(&cfg, &release, &installer), Err(UpdateError::Verification(_))),
+        "and the prerelease is not installed over it"
+    );
 }
 
 #[test]
@@ -134,6 +142,42 @@ fn installers_must_be_signed_by_the_named_publisher() {
     let _ = std::fs::write(&copy, &bytes);
     assert!(matches!(verify_publisher(&copy, &thumb), Err(UpdateError::Verification(_))), "tampered");
     let _ = std::fs::remove_file(&copy);
+}
+
+/// A signed installer is taken only as the version it says it is: Microsoft Edge's program,
+/// offered as itself and as a version it is not.
+#[cfg(windows)]
+#[test]
+fn a_publishers_old_installer_served_as_a_new_one_is_refused() {
+    let program = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+    let Ok(bytes) = std::fs::read(program) else { unreachable!("this test needs Microsoft Edge installed") };
+    let ask = format!("(Get-Item '{program}').VersionInfo.ProductVersion");
+    let said = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ask]).output();
+    let said = said.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    // Windows' four numbers: "143.0.3650.75" is release 143.0.3650.
+    let real: Vec<&str> = said.trim().split('.').take(3).collect();
+    let real = real.join(".");
+    let (_, thumb) = remedy_ui_widgets::update::authenticode_of(std::path::Path::new(program));
+    let install = |version: &str| {
+        let base = serve(vec![("/setup.exe".into(), bytes.clone())]);
+        let cfg = UpdateConfig::with_trust(
+            "1.0.0",
+            Feed::GitHub { owner: String::new(), repo: String::new(), asset: String::new() },
+            Trust::Checksums { file: "SHA256SUMS.txt".into(), publisher: thumb.clone() },
+        );
+        let mut release = remedy_ui_widgets::update::Release::new(version, format!("{base}/setup.exe"));
+        release.sha256 = Some(sha256_hex(&bytes));
+        let dir = std::env::temp_dir().join(format!("remedy-ui-publisher-{}-{version}", std::process::id()));
+        let got = download(&cfg, &release, &dir, |_, _| {});
+        let left = dir.join("setup.exe").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        (got, left)
+    };
+    let (got, left) = install(&real);
+    assert!(got.is_ok() && left, "version {real}: {got:?}");
+    let (got, left) = install("99.0.0");
+    assert!(matches!(&got, Err(UpdateError::Verification(e)) if e.contains("99.0.0")), "{got:?}");
+    assert!(!left, "the file is gone");
 }
 
 #[test]

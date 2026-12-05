@@ -1,5 +1,5 @@
-//! Authenticode on Windows: whether a file's embedded signature holds, and which certificate
-//! signed it. The only unsafe code in the updater.
+//! Authenticode on Windows: whether a file's embedded signature holds, which certificate signed
+//! it, and the version it says it is. The only unsafe code in the updater.
 
 /// What Windows says about a file's signature.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,4 +162,49 @@ fn thumbprint(wide: &[u16]) -> Option<String> {
 #[cfg(not(windows))]
 pub fn authenticode(_path: &std::path::Path) -> (SignatureStatus, Option<String>) {
     (SignatureStatus::NotSigned, None)
+}
+
+/// The product version in a file's version information.
+#[cfg(windows)]
+pub fn product_version(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    // SAFETY: the path is NUL-terminated; the ignored handle may be null.
+    let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), std::ptr::null_mut()) };
+    if size == 0 {
+        return None;
+    }
+    let mut info = vec![0u8; size as usize];
+    // SAFETY: `info` has `size` bytes.
+    if unsafe { GetFileVersionInfoW(wide.as_ptr(), 0, size, info.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+    // Where a value starts in `info`, and its length: bytes for data, u16s for text.
+    let value = |name: &str| {
+        let name: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut at: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        // SAFETY: `info` is a whole version block; the out pointers are live locals.
+        let ok = unsafe { VerQueryValueW(info.as_ptr().cast(), name.as_ptr(), &mut at, &mut len) };
+        (ok != 0 && !at.is_null() && len > 0).then_some((at.cast::<u16>(), len as usize))
+    };
+    let (at, bytes) = value(r"\VarFileInfo\Translation")?;
+    if bytes < 4 {
+        return None;
+    }
+    // SAFETY: the first translation is two u16 (language, code page), in `info`.
+    let (language, page) = unsafe { (at.read_unaligned(), at.add(1).read_unaligned()) };
+    let (at, chars) = value(&format!(r"\StringFileInfo\{language:04x}{page:04x}\ProductVersion"))?;
+    // SAFETY: a text value is `chars` u16 long, in `info`.
+    let text: Vec<u16> = (0..chars).map(|i| unsafe { at.add(i).read_unaligned() }).collect();
+    Some(String::from_utf16_lossy(&text).trim_end_matches('\0').trim().to_owned())
+}
+
+/// Version information is Windows': elsewhere there is nothing to read.
+#[cfg(not(windows))]
+pub fn product_version(_path: &std::path::Path) -> Option<String> {
+    None
 }
