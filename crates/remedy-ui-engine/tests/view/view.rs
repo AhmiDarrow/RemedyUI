@@ -2175,3 +2175,42 @@ fn the_focus_ring_is_crisp_at_fractional_scales() {
         assert!(full >= 1 && partial == 0, "scale {scale}: ring {full} px, {partial} blurred");
     }
 }
+
+#[test]
+fn the_caret_is_crisp_at_fractional_scales() {
+    for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
+        let ui = ui();
+        let field = ui.text_field("text_input", FieldKind::Single);
+        ui.root().child(
+            ui.el("pad").padding(Insets::all(10.3)).child(field.el().layout(|l| l.width = Length::Px(150.0))),
+        );
+        let (w, h) = ((200.0 * scale).ceil() as u32, (120.0 * scale).ceil() as u32);
+        let mut comp = Compositor::new(w, h, scale, ScrollPhysics::CLAMPED);
+        let mut cpu = CpuCompositor::new();
+        let mut shot = || {
+            if let Some(l) = ui.frame(Size::new(200.0, 120.0), scale).layers {
+                comp.commit(l);
+            }
+            let plan = comp.frame(Duration::from_millis(16));
+            cpu.present(&plan, w, h, Color::BLACK).unwrap_or_else(|e| unreachable!("{e}"))
+        };
+        let _ = shot();
+        field.el().focus();
+        let f = shot();
+        let b = field.el().bounds().unwrap_or_else(|| unreachable!("laid out"));
+        // Along the field's middle row, from just left of it (the caret sits on its edge) past the
+        // caret: each pixel is all caret (as far from the background as the caret's darkest)
+        // or the field's own background.
+        let y = (b.center().y * scale) as u32;
+        let bg = f.pixel(((b.max.x - 10.0) * scale) as u32, y).unwrap_or_default();
+        let diff = |p: [u8; 4]| p.iter().zip(bg).map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
+        let row: Vec<[u8; 4]> = (((b.min.x - 2.0) * scale) as u32..((b.min.x + 40.0) * scale) as u32)
+            .map(|x| f.pixel(x, y).unwrap_or_default())
+            .collect();
+        let most = row.iter().map(|p| diff(*p)).max().unwrap_or(0);
+        let full = row.iter().filter(|p| most > 10 && diff(**p) + 2 >= most).count();
+        let partial = row.iter().filter(|p| diff(**p) > 2 && diff(**p) + 2 < most).count();
+        eprintln!("scale {scale}: caret {full} device px, {partial} blurred");
+        assert!(full >= 1 && partial == 0, "scale {scale}: caret {full} px, {partial} blurred");
+    }
+}

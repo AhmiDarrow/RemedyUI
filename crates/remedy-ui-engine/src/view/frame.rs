@@ -296,7 +296,8 @@ fn record(
             f.invalidate();
         }
         drop(f);
-        field.borrow_mut().paint(&mut list, content, s, theme, engine, focused);
+        // The snapped box's corner is on the device grid: the caret is drawn on it too.
+        field.borrow_mut().paint(&mut list, content, s, theme, engine, focused, boxed.min);
     }
     if let Some(painter) = &d.painter {
         let mut cx = PaintCx {
