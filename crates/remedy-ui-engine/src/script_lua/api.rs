@@ -553,7 +553,13 @@ fn motion(lua: &Lua, v: Value) -> Result<Motion, Error> {
         Some("decelerate") => Easing::DECELERATE,
         Some("accelerate") => Easing::ACCELERATE,
         Some("ease_in_out") => Easing::EASE_IN_OUT,
-        Some(other) => return Err(err(format!("unknown easing {other}"))),
+        Some(other) => {
+            return Err(err(remedy_ui_core::suggest::with_suggestion(
+                format!("unknown easing {other}"),
+                other,
+                ["standard", "linear", "decelerate", "accelerate", "ease_in_out"],
+            )));
+        }
     };
     Ok(Motion::Tween { duration, easing })
 }

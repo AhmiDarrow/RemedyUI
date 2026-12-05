@@ -821,7 +821,13 @@ fn node(
                 "muted" => TextStyle::Muted,
                 "strong" => TextStyle::Strong,
                 "heading" => TextStyle::Heading(number(t, "level").unwrap_or(2.0).clamp(1.0, 3.0) as u8),
-                other => return Err(ScriptError::Shape(format!("unknown text style {other}"))),
+                other => {
+                    return Err(ScriptError::Shape(remedy_ui_core::suggest::with_suggestion(
+                        format!("unknown text style {other}"),
+                        other,
+                        ["body", "muted", "strong", "heading"],
+                    )));
+                }
             };
             Node::Text { text: text("text"), style }
         }
@@ -860,7 +866,14 @@ fn node(
             let kids = children(handlers)?;
             Node::Element { kind: other.to_owned(), props, handlers: own, children: kids }
         }
-        other => return Err(ScriptError::Shape(format!("unknown element {other}"))),
+        // A slip of a built-in kind's name says which it meant.
+        other => {
+            return Err(ScriptError::Shape(remedy_ui_core::suggest::with_suggestion(
+                format!("unknown element {other}"),
+                other,
+                ["column", "row", "text", "button", "link", "progress", "divider", "image"],
+            )));
+        }
     };
     Ok(match turn {
         Some(turn) => Node::Turned { turn, child: Box::new(node) },
@@ -1234,5 +1247,20 @@ mod tests {
         assert_eq!(Language::for_extension("WASM"), Some(Language::WASM));
         assert_eq!(Language::for_extension("lua"), Some(Language::LUA));
         assert_eq!(Language::for_extension("rlua"), Some(Language::LUA));
+    }
+
+    #[test]
+    fn a_slip_in_an_element_kind_or_text_style_says_what_was_meant() {
+        let message = |v: Value| match describe(&v, &Limits::default()) {
+            Err(ScriptError::Shape(m)) => m,
+            other => unreachable!("{other:?}"),
+        };
+        assert_eq!(message(json!({ "kind": "buton" })), "unknown element buton; did you mean `button`?");
+        assert_eq!(message(json!({ "kind": "colunm" })), "unknown element colunm; did you mean `column`?");
+        assert_eq!(
+            message(json!({ "kind": "text", "text": "Hi", "style": "mutted" })),
+            "unknown text style mutted; did you mean `muted`?"
+        );
+        assert_eq!(message(json!({ "kind": "carousel" })), "unknown element carousel");
     }
 }
