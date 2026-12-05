@@ -229,7 +229,7 @@ pub enum Backface {
     Hidden,
 }
 
-/// How an element is turned in depth and seen: see the [module](self).
+/// How an element is turned in depth and seen (`El::transform_3d` in the view module).
 ///
 /// The parts apply in a fixed order, about [`origin`](Self::origin): the scale, then the turn
 /// in the screen's plane ([`rotate_z`](Self::rotate_z)), then the tilt about the x axis, then
