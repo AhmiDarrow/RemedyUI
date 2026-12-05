@@ -276,29 +276,50 @@ impl LayoutStyle {
     }
 }
 
+/// The largest length layout works with, in logical pixels, either way (about what browsers
+/// allow, 2^25): wild lengths (an animation run away, a huge number from a file) are held to
+/// it, and a missing number (NaN) counts as 0, so no sum of them overflows into a box that is
+/// not a number.
+pub(crate) const MAX_LENGTH: f32 = 33_554_432.0;
+
+/// `v` as a length layout can add up: finite, within [`MAX_LENGTH`].
+pub(crate) fn px(v: f32) -> f32 {
+    if v.is_nan() { 0.0 } else { v.clamp(-MAX_LENGTH, MAX_LENGTH) }
+}
+
+/// A fraction of the container, finite and at most a thousand containers.
+fn frac(v: f32) -> f32 {
+    if v.is_nan() { 0.0 } else { v.clamp(-1000.0, 1000.0) }
+}
+
+/// A flex share or `fr`: not negative (as CSS rejects), finite.
+fn share(v: f32) -> f32 {
+    if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0e6) }
+}
+
 fn dim(l: Length, ch: f32) -> taffy::Dimension {
     match l {
         Length::Auto => taffy::Dimension::auto(),
-        Length::Px(v) => taffy::Dimension::length(v),
-        Length::Percent(v) => taffy::Dimension::percent(v),
-        Length::Ch(v) => taffy::Dimension::length(v * ch),
+        Length::Px(v) => taffy::Dimension::length(px(v)),
+        Length::Percent(v) => taffy::Dimension::percent(frac(v)),
+        Length::Ch(v) => taffy::Dimension::length(px(v * ch)),
     }
 }
 
 fn lpa(l: Length, ch: f32) -> taffy::LengthPercentageAuto {
     match l {
         Length::Auto => taffy::LengthPercentageAuto::auto(),
-        Length::Px(v) => taffy::LengthPercentageAuto::length(v),
-        Length::Percent(v) => taffy::LengthPercentageAuto::percent(v),
-        Length::Ch(v) => taffy::LengthPercentageAuto::length(v * ch),
+        Length::Px(v) => taffy::LengthPercentageAuto::length(px(v)),
+        Length::Percent(v) => taffy::LengthPercentageAuto::percent(frac(v)),
+        Length::Ch(v) => taffy::LengthPercentageAuto::length(px(v * ch)),
     }
 }
 
 fn track(t: &Track) -> taffy::TrackSizingFunction {
     match t {
-        Track::Px(v) => length(*v),
-        Track::Percent(v) => percent(*v),
-        Track::Fr(v) => fr(*v),
+        Track::Px(v) => length(px(*v)),
+        Track::Percent(v) => percent(frac(*v)),
+        Track::Fr(v) => fr(share(*v)),
         Track::MinContent => min_content(),
         Track::MaxContent => max_content(),
         Track::MinMax(a, b) => minmax(track(a).min, track(b).max),
@@ -336,16 +357,20 @@ fn align(a: Align) -> taffy::AlignItems {
 /// Logical insets to taffy's physical left and right (mirrored by the caller for RTL).
 fn rect_lp(i: Insets) -> taffy::Rect<taffy::LengthPercentage> {
     taffy::Rect {
-        left: taffy::LengthPercentage::length(i.start),
-        right: taffy::LengthPercentage::length(i.end),
-        top: taffy::LengthPercentage::length(i.top),
-        bottom: taffy::LengthPercentage::length(i.bottom),
+        left: taffy::LengthPercentage::length(px(i.start)),
+        right: taffy::LengthPercentage::length(px(i.end)),
+        top: taffy::LengthPercentage::length(px(i.top)),
+        bottom: taffy::LengthPercentage::length(px(i.bottom)),
     }
 }
 
 fn rect_lpa(i: Insets) -> taffy::Rect<taffy::LengthPercentageAuto> {
     let side = |v: f32| {
-        if v.is_nan() { taffy::LengthPercentageAuto::auto() } else { taffy::LengthPercentageAuto::length(v) }
+        if v.is_nan() {
+            taffy::LengthPercentageAuto::auto()
+        } else {
+            taffy::LengthPercentageAuto::length(px(v))
+        }
     };
     taffy::Rect { left: side(i.start), right: side(i.end), top: side(i.top), bottom: side(i.bottom) }
 }
@@ -354,9 +379,18 @@ fn rect_lpa(i: Insets) -> taffy::Rect<taffy::LengthPercentageAuto> {
 /// other sides, sized by its content.
 pub const AUTO: f32 = f32::NAN;
 
+/// The farthest grid line an item is placed at, and the most tracks it spans, as browsers
+/// hold them (Chrome's 1,000): each line past the grid's own makes a track, so an item at line
+/// 16,000 sized sixteen thousand tracks (21 s of layout).
+const MAX_GRID_LINE: i16 = 1000;
+
 /// A grid item from its start line and span.
 fn placement((start, span): (i16, u16)) -> taffy::Line<taffy::GridPlacement> {
-    taffy::Line { start: taffy::style_helpers::line(start), end: taffy::style_helpers::span(span.max(1)) }
+    let start = start.clamp(-MAX_GRID_LINE, MAX_GRID_LINE);
+    taffy::Line {
+        start: taffy::style_helpers::line(start),
+        end: taffy::style_helpers::span(span.clamp(1, MAX_GRID_LINE.unsigned_abs())),
+    }
 }
 
 /// `s` as a taffy style: `rtl` is the node's resolved direction, which its padding, margins
@@ -384,15 +418,16 @@ pub(crate) fn to_taffy(s: &LayoutStyle, rtl: bool, parent_rtl: bool) -> taffy::S
         size: taffy::Size { width: dim(s.width, s.ch), height: dim(s.height, s.ch) },
         min_size: taffy::Size { width: lpa(s.min_width, s.ch), height: lpa(s.min_height, s.ch) },
         max_size: taffy::Size { width: lpa(s.max_width, s.ch), height: lpa(s.max_height, s.ch) },
-        aspect_ratio: s.aspect_ratio,
+        // A ratio that is not a positive number (0 wide, or 0 high) is no ratio.
+        aspect_ratio: s.aspect_ratio.filter(|r| r.is_finite() && *r > 0.0).map(|r| r.clamp(1.0e-6, 1.0e6)),
         padding: rect_lp(phys(s.padding)),
         margin: rect_lpa(phys(s.margin)),
         gap: taffy::Size {
-            width: taffy::LengthPercentage::length(s.gap.0),
-            height: taffy::LengthPercentage::length(s.gap.1),
+            width: taffy::LengthPercentage::length(px(s.gap.0).max(0.0)),
+            height: taffy::LengthPercentage::length(px(s.gap.1).max(0.0)),
         },
-        flex_grow: s.grow,
-        flex_shrink: s.shrink,
+        flex_grow: share(s.grow),
+        flex_shrink: share(s.shrink),
         flex_basis: dim(s.basis, s.ch),
         align_items: align(s.align_items),
         align_self: s.align_self.map(align),

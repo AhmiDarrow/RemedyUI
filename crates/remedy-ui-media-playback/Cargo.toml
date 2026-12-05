@@ -28,6 +28,9 @@ media-session = ["remedy-ui-platform/services-desktop"]
 keep-awake = ["remedy-ui-platform/services-desktop"]
 ## Independent HLS software decoders through an app-supplied native shim or browser worker.
 portable-libav = ["dep:libloading"]
+## The readers of untrusted media files, reachable for the fuzz targets in `fuzz/`
+## (`media_playback::fuzzing`). Not part of the public API: no semver promises.
+fuzzing = []
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = [
