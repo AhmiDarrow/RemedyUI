@@ -8,6 +8,10 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Added
+
+- The RemedyOS shell port draws soft shadows (`Shadow`, primitive kind 9) for popups and panels.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added
