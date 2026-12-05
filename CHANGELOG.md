@@ -115,6 +115,13 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Fixed
 
+- A font's autohinter styles are worked out once for the face, not again for every size
+  hinted, and a face whose hinting fails or takes more than 500 ms of processor time to set up
+  (or to hint one glyph) is drawn unhinted from then on; a glyph whose own hinting fails is
+  drawn unhinted rather than left blank. Before, a hostile font (a few bytes off Inter,
+  found by the `font_file` fuzz target) took about a second per size in a release build,
+  twenty sizes 146 s in a debug build; now they take milliseconds after the first. Zooming
+  text in any autohinted font (the bundled faces among them) no longer repeats that setup.
 - A text field's caret is drawn on the device-pixel grid: its edges on whole device pixels
   of the field's snapped box and its width whole device pixels (at least one). Before, at
   125%, 150%, 175% and 200% it was blurred over one or two device pixels; now none.
