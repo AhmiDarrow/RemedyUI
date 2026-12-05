@@ -11,8 +11,14 @@ use remedy_ui_engine::paint::{Backface, Brush, DisplayList, Perspective, Transfo
 use remedy_ui_engine::render_cpu::{CpuCompositor, Frame};
 use remedy_ui_engine::render_gpu::*;
 
+/// The device to test: the default ladder, or only OpenGL / GLES (what WebGL2 runs) with
+/// `REMEDY_PROJECTION_RUNG=gl`.
 fn gpu() -> GpuCompositor {
-    match GpuContext::new(&LadderOptions::default()) {
+    let mut ladder = LadderOptions::default();
+    if std::env::var("REMEDY_PROJECTION_RUNG").is_ok_and(|r| r == "gl") {
+        ladder = ladder.rungs(vec![Rung::Gl]);
+    }
+    match GpuContext::new(&ladder) {
         Ok(ctx) => GpuCompositor::new(GpuRenderer::new(ctx, None), LadderOptions::default()),
         Err(e) => unreachable!("every machine has at least the software rung: {e}"),
     }
