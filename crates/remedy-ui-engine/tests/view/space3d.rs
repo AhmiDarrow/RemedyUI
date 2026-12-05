@@ -498,10 +498,10 @@ fn spinning_a_preserved_3d_cube_repaints_nothing() {
 fn the_cube_helper_builds_the_same_cube() {
     use remedy_ui_engine::view::space3d::{self, CubeFace};
     let ui = ui();
-    let faces = [0, 1, 3, 4, 2, 5].map(|i| {
-        let [r, g, b] = FACES[i];
-        ui.el("face").style(Style::new().background(Color::rgb8(r, g, b)))
-    });
+    // `CubeFace` order: front, right, back, left, top, bottom.
+    let [front, right, top, back, left, bottom] = FACES;
+    let faces = [front, right, back, left, top, bottom]
+        .map(|[r, g, b]| ui.el("face").style(Style::new().background(Color::rgb8(r, g, b))));
     let c = space3d::cube(&ui, 80.0, faces);
     assert!(c.preserves_3d());
     c.set_transform_3d(
