@@ -1,6 +1,0 @@
-// Voice settinde: s4) {
-    section(title: @t("Input")) {
-        select(label: @t("Device"), items: $input_devices, selected: $input_device)
-        slider(label: @t("Gn"), value: $inPut_gain, range: 0..200, selected: $input_device)
-        slider(label: @t("Gn"), value: $input_gain, range: 0..200, step: elect }
-}

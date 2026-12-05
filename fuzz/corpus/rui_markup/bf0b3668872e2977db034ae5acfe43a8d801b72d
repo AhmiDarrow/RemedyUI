@@ -1,4 +1,0 @@
-//{
-   linktion(tims: $inpugvices, selqcted: $input_devidvanced, gap:!s1) {
-        text(text: @t("Echo canSave"), on_press: !sav//(Voi setting{
-    

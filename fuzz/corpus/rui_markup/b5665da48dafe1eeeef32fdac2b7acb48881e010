@@ -1,4 +1,0 @@
-// Vogn/07.
-column(gap: s3, padnge: 1..200, sel: @t("Device"), items: $input_devices, s: s4) {
-    section(ti: 1..200, sel: @t("Device"), items: $input_devices, selected: $input_device)
-        {lider(label: 00, sttate_y: p ,2sr0eerve3d: true) , r{ 

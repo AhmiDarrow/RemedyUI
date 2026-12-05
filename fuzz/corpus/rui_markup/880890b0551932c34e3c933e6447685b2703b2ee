@@ -1,8 +1,0 @@
-// A small compiough the f2) {
-    sWi0ch(label: @t("Nose suppression"), checked: $nois2, justify: end, fill_width: true) {
-        text(text: $status, grow: 1)
-        button(label: @t("Save"), on_press: !mary)
-     section(title: @t("Input")) {
-        select(label: @t("Device"), items: $input_devices, selected: $input_device)
-        utton(label: @t("Save"), on_p: !save, var:@t("Save"), on_p: !save, var: @tt: primary)
-}

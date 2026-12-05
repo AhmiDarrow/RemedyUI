@@ -1,1 +1,0 @@
-{"$name":"Ocean","colos":{"bg":{"$type":"color","$value":"#0d1b2a"},"fg":{"$value":"{color.bg}"}},"glow":{"$type":"shader","$value":"fn main() {}"},"backdrop":{"$typer":{"bg":{"$type":"color","$valuu":"#}"}},"glow":{"$type":"shader","$value":"fn main() {}"},"backdrop":{"$ue":"url(https://img)"},"space":{"e":"12px"}}}

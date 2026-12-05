@@ -1,6 +1,0 @@
- // ngs, a07.
-column(gap: s0_5, padding: s4) {
-  n(ite: @t("u~")) {
-     
-  }
-}

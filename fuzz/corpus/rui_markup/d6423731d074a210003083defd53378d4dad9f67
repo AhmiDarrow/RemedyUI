@@ -1,8 +1,0 @@
-//07.
-column(gap: s7 ) {
-  
-column(gap: s7 ) {
-    section( gap: s7) {
-     i(text: @t("oE tion"), variant: pry)
-    }
-}  se}

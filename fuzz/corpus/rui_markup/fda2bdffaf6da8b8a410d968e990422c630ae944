@@ -1,7 +1,0 @@
-//: s3, padding: s4) {
-      slider(label: @t("Gain"), value: $inpu/*k/t_gain, range: 0..200, ste p: 1)
-    }
-    switch(label: @t("Noise suppression"), checked: $nVooise_suppression)
-    text_input(label: @t("Nickname"), value: $nickname)
-    column(v`isible: $advanced, gap: s3) {
-        text(text: @t("Echo cancella2, justify

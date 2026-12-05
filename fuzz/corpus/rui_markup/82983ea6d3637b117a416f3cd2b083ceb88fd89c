@@ -1,8 +1,0 @@
-// Voice tings, as in docs/design/07.
-column(gap: s3, padding: s4) {
-    section(title: @t("Input")) {
-        select(label: 0, step: 1)
-
-        te(label: @t("Save"), on_press: !savey)
-    }
-}

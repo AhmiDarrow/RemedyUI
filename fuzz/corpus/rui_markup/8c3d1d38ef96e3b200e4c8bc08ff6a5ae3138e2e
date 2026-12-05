@@ -1,5 +1,0 @@
-// A sma
-column(gap: s2) {
-    switch(label: @t("Noisession"), checked: sehege_suppression)
-    button(lon_press: !me, variant: primary)
-}

@@ -1,7 +1,0 @@
-// Voice sdttings, a.
-column(gap: s3, padding: s4) {
-    section(title: @t("Input")) {
-ct(label: @t("Device"), items: $iput_devices, selected: $input_device)
-        slider(l: @t("Gain"), value: $input_gainq, range: 0.200, step: 1)
-    }
-    switch(labeted: $input_device)row false true) , r{ 

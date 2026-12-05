@@ -1,4 +1,0 @@
-// A s ccaup).
-column{
-  switch(label: @t("No suppression"), checked: @t("Save"), onZpaesariant:rimary)
-}

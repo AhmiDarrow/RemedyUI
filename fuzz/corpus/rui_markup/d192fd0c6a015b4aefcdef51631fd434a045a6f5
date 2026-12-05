@@ -1,4 +1,0 @@
-// Voice sets3, paddingectino(title("Input")) {
-        select(label: @t("Device"), items: $input_devices, selowAA_y: 19, preserve3gap: md,EAAAAAAAAAAAAAAAte_y: 10, preselabel: @t("Save"), on_press: !save, variant: primary)
-    }
-}

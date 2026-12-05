@@ -1,1 +1,0 @@
-column(gap: s1,e_y: 20, preserve3d: true) { text(text: ";Card") row { butttext(tex: "Card") row { button(label: "Go" ror } }

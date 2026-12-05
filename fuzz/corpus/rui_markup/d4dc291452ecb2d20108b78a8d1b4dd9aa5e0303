@@ -1,6 +1,0 @@
-///07.
-column(gap: s0s3card,adding: s4) {
-    section(tih: true) {
-      button(labeant: primary)
-    }
-}

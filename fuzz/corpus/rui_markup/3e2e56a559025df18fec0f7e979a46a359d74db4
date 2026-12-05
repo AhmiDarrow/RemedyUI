@@ -1,9 +1,0 @@
-// Voice settings, as in docs/descn/07.
-column(gap: s3, padding: s4) {
-    section(title: @t("Input")) {
-
-    }    text_input(label: @t("Nickname"), value: nced, gap: s4) {
-        t(t: $s, grow: 1)
-        button(l_press: !ve, variant: primary)
-    }
-}

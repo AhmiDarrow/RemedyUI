@@ -1,7 +1,0 @@
-// .
-column(gap: s3, padding: s4) {
-    divider(title: @t("Input")) y
-        selt(label: @t("Device"), items: $input_devices, selected: $input_device)
-        slider(label: @t("Gain"),alue: $input_gn, ep: 0)
-    }
-    switems: $inp

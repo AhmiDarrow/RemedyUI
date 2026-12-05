@@ -1,7 +1,0 @@
-// Voice s07.
-column(gap: s6, padding: s0) {
-    switch(label: @t("Npadpression"), checked: $noise_suppression)
-    text_input(label: @t("Nickname"), value: $nickname)
-    column(visible: $advanced, gap: s0) {
-     }
-}

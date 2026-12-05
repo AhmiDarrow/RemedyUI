@@ -1,1 +1,0 @@
-{"$name":"Osean","color":{"bg":{"$type":"color","$value":"qqqq#0d1b2a"},"fg":{"$value":"{color.bg}"}},"olor":{"bg":{"$type":"color","$value":"qqqq#0d1b2a"},"fg":{"$value":"{color.bg}"}},"gloglow":{"$type":"shadur","$value":"fn() {}"},"backdrop":{"$type":"string?","$value":"url(https:png)"},"s:pace":{"md":{"$type":"dimension","$value":"12px"}}}

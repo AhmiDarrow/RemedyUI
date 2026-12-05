@@ -1,2 +1,0 @@
-//
-    r(label: @t("Gain"), value: $iut_gain, value: 0..200, st

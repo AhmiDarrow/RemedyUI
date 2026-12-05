@@ -1,5 +1,0 @@
-// Voice settins/design/07.
-column(gap: s3, padding: s4) {
-    section(title: @t("Input")) {
-        select(label: @t("Device"), items: $inputry)}
-}

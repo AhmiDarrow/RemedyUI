@@ -1,2 +1,0 @@
-// Voice settiin docs/desigpreservn/"Input")) {
-        select(label: @t("Device"), items: $input_devices, selecteut_gaincolumn(gap: md, rotate_y: 20, preserve3d: true) , r{ 

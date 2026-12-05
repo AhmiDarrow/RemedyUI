@@ -1,1 +1,0 @@
-column(gap: m10, preserve3d:e) { text(text: "Card") row { butolumn(gap: md, rotve3d: true) { text(text: "Card"){ button(label: "Go") space ro}  r}otn(label: "Go") spr } }

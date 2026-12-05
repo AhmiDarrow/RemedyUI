@@ -1,9 +1,0 @@
-// Voices in docs/design/07.
-column(gap: s3, pas0ing: )))))))))))))))))))))))))))))))))))))))))))))))))))))))))))elect(label: @t("Device")evices, selected: $input_device)
-        s)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))!))))s1) {
-    section(title: @t("Input")) {
-        select(ted: )))))))))))))))))))))))))))))))))))))))))))))))!))label: @t("Device")evices, se checked: $noise_suppression)justify
-   0text_input(label), value: $nie)
-   imary)
-    }
-}

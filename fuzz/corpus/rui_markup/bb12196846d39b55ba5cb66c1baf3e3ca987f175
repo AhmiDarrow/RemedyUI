@@ -1,4 +1,0 @@
-// Voice sett("In{
-        select(label: @t(""), alue: $input_gain,) {
-A        lect(label: @t("")}
-}

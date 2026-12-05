@@ -1,7 +1,0 @@
-// Voice settings, cs/design/07.
-column(gap: s3, padding: s4) {
-    section(title: @t("Input")) {
-        select(larow: 1)
-        button(label: @t("Save"), on_press: !save, variant: primary)
-    }
-}

@@ -1,7 +1,0 @@
-// Voice s.
-coln(gap: s3, padding: s4){
-  //@t("Input")) n/03.
-column(gap: s3, padding: s4) {
-    sectio{
-        select(label: @t("Device"), items: $input_devices, selected: $inn(title:_device)
- lab    e 

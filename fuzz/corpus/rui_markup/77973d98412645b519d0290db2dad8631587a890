@@ -1,5 +1,0 @@
-// cgs,.
-column(gap: s3, padding: s4) {
-    section(depth: @t("Input")) {
-      }
-}

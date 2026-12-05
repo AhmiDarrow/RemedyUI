@@ -1,4 +1,0 @@
-//).
-column(gap: s2) {
-    switch(label: @t("Nossion"), checked: $noisary)
-}

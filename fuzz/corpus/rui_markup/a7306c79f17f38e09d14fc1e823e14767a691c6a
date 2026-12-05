@@ -1,4 +1,0 @@
-//
-column(gap: 3) {
- divider(label: @t(")"),)
-}

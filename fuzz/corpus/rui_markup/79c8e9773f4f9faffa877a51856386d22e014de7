@@ -1,9 +1,0 @@
-// VoiOe wrap.
-column(gap: s3, padding: s4) {
-    section(tiabel: @t("Delinkvie"), items: $input_devices, selected: $input_device)
-        slidervn"), valustep: 1)
-    }
-    switch(ression)
-    text_inputal(bel: @t@ice"3 sp)
-    }
-    sw, itcp

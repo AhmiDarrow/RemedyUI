@@ -1,4 +1,0 @@
-// Voice ngs, sInput")) {
-        select(label: @t("Device"), items: $input_devices, selected:  selected: $in slider(lab1)
-    }
-    swietcl

@@ -1,7 +1,0 @@
-//......
-col(gap: s3, padding: s4) {
-    section(p: s3, padding: s4) {
-   // Voice settings, as
-column(gap: s6, padding: s5) {
-    section(titl: s3, padding: s4) {
-    s       

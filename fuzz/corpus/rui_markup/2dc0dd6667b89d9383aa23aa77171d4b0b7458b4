@@ -1,4 +1,0 @@
-// Voice settias in docs/desiG.
-column(gap: s3,  value: $input_gain, range: 0..200, stabel: @t("Device"), items: $tu_pdinevices, selected:ut_200, step: 1)
-    }
-  ouaysflippedt

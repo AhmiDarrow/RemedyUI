@@ -1,5 +1,0 @@
-// Voice s07.
-column(gap: s6, padding: s0) {
-    switch(label: @t("Npadpression"), checked: $nsibltoggprognced, gap: s6) {
-     }
-}

@@ -1,6 +1,0 @@
-// Vdocs/design/07.
-column(gap: s3, padding: s4) {
-    section(title: @t("Input")) {
-        select(label: @t("Devce"), items: $i_gain, range:ryy) 
-   }
-}

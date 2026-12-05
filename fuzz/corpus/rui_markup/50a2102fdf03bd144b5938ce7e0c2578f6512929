@@ -1,6 +1,0 @@
-//07.
-column(gap: s7, padding: s4) {
-    section( gap: s8) {
-   t(text: @t("Echo cancellation"),variant: primary)
-    }
-}

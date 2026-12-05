@@ -1,6 +1,0 @@
-// Voice docs/design/07.
-column(gap: s3, padding: s4) {
-    section(title: @t("Input")) {
- ext(text: @t("Echo cancellachecktion"), variant: mutgd)
-  row(gap: sv, justify: evd, fill_width:riant   }
-}
