@@ -94,6 +94,9 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
   every box it reports is a number. Before, lengths near f32's limit (a runaway animation, a
   huge number in a file) added up to infinity, and the boxes after them came out not a number.
   Found by the new layout fuzz target.
+- A grid item's line and span are held to 1,000, as browsers hold them. Before, an item at
+  line 16,092 made sixteen thousand implicit tracks and took 21 s to lay out. Found by the
+  layout fuzz target.
 - A blur under a zoom of more than 4× is held to four times
   `PaintLimits::filter_std_dev` in device pixels. Before, its bound was in its own units at
   any zoom, so under a zoom of thousands a 48 × 48 frame's blur buffer grew to the 65,535-pixel
