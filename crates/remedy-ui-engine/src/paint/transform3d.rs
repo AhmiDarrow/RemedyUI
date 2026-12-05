@@ -385,12 +385,8 @@ impl Transform3d {
         if let Some(extra) = self.matrix.filter(Matrix3d::is_finite) {
             m = m.then(&extra);
         }
-        m.then(&Matrix3d::translate(
-            f(self.translate.x, 0.0),
-            f(self.translate.y, 0.0),
-            f(self.depth, 0.0),
-        ))
-        .then(&Matrix3d::translate(ox, oy, oz))
+        m.then(&Matrix3d::translate(f(self.translate.x, 0.0), f(self.translate.y, 0.0), f(self.depth, 0.0)))
+            .then(&Matrix3d::translate(ox, oy, oz))
     }
 
     /// The camera over a box of `size` (the element's own, or the parent's for a shared
@@ -411,7 +407,9 @@ impl Transform3d {
     /// The whole transform of an element of `size` seen through its own camera, as a map
     /// of its plane in its own space (its box from 0, 0 to `size`, before it is placed).
     pub fn to_projective(&self, size: Size) -> Projective {
-        self.local(size).then(&Transform3d::camera(self.perspective, self.perspective_origin, size)).to_projective()
+        self.local(size)
+            .then(&Transform3d::camera(self.perspective, self.perspective_origin, size))
+            .to_projective()
     }
 
     /// [`to_projective`](Self::to_projective) for an element whose parent shares one camera
@@ -444,7 +442,13 @@ impl Transform3d {
             (Perspective::Distance(a), Perspective::Distance(b)) => Perspective::Distance(l(a, b)),
             (Perspective::Relative(a), Perspective::Relative(b)) => Perspective::Relative(l(a, b)),
             (Perspective::FieldOfView(a), Perspective::FieldOfView(b)) => Perspective::FieldOfView(l(a, b)),
-            (a, b) => if half { b } else { a },
+            (a, b) => {
+                if half {
+                    b
+                } else {
+                    a
+                }
+            }
         };
         let matrix = match (self.matrix, other.matrix) {
             (None, None) => None,
@@ -518,12 +522,15 @@ impl Transform3d {
             depth: at(7, self.depth),
             origin: Origin3d { x: at(8, self.origin.x), y: at(9, self.origin.y), z: at(10, self.origin.z) },
             perspective,
-            perspective_origin: Origin3d { x: at(12, self.perspective_origin.x), y: at(13, self.perspective_origin.y), z: self.perspective_origin.z },
+            perspective_origin: Origin3d {
+                x: at(12, self.perspective_origin.x),
+                y: at(13, self.perspective_origin.y),
+                z: self.perspective_origin.z,
+            },
             ..*self
         }
     }
 }
-
 
 /// A camera an element shares with all its children's 3D transforms, so they are seen from
 /// one eye, in one space (a carousel's cards, a wall of tiles): where the CSS property
@@ -589,7 +596,8 @@ mod tests {
         // +rotate_y turns the right edge away: it is drawn smaller than the left.
         let m = Transform3d::new().rotate_y(30.0).to_projective(SIZE);
         let h = |x: f32| {
-            let (Some(a), Some(b)) = (m.apply(Point::new(x, 0.0)), m.apply(Point::new(x, SIZE.height))) else {
+            let (Some(a), Some(b)) = (m.apply(Point::new(x, 0.0)), m.apply(Point::new(x, SIZE.height)))
+            else {
                 unreachable!("in front")
             };
             b.y - a.y
@@ -678,7 +686,11 @@ mod tests {
             }
             let size = Size::new(r.wild(), r.wild());
             let m = t.to_projective(size);
-            let _ = (m.inverse(), m.map_rect(remedy_ui_core::Rect::new(0.0, 0.0, 10.0, 10.0)), m.is_front_facing());
+            let _ = (
+                m.inverse(),
+                m.map_rect(remedy_ui_core::Rect::new(0.0, 0.0, 10.0, 10.0)),
+                m.is_front_facing(),
+            );
             let _ = t.lerp(&Transform3d::new(), r.range(0.0, 1.0));
         }
     }

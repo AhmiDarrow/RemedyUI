@@ -386,7 +386,8 @@ impl CompositeTarget for Recorder<'_> {
         if w == 0 || h == 0 || pw == 0 || ph == 0 {
             return;
         }
-        let target = Rect::new(f32::from(x), f32::from(y), f32::from(x) + f32::from(w), f32::from(y) + f32::from(h));
+        let target =
+            Rect::new(f32::from(x), f32::from(y), f32::from(x) + f32::from(w), f32::from(y) + f32::from(h));
         let need = project::levels_needed(&group.matrix, target, pw, ph);
         let levels = match self.projections.get(group) {
             Some(levels) => levels,
@@ -408,9 +409,16 @@ impl CompositeTarget for Recorder<'_> {
                 self.projections.put(group, project::Levels::new(pw, ph, pixels, 0))
             }
         };
-        levels.ensure(need);
+        Arc::make_mut(levels).ensure(need);
         let mut out = Pixmap::new(w, h);
-        project::warp(levels, &inv, out.data_as_u8_slice_mut(), u32::from(w), (f32::from(x), f32::from(y)), need);
+        project::warp(
+            levels,
+            &inv,
+            out.data_as_u8_slice_mut(),
+            u32::from(w),
+            (f32::from(x), f32::from(y)),
+            need,
+        );
         out.set_may_have_transparency(true);
         crate::render_cpu::matrix::place(self.ctx, ImageSource::Pixmap(Arc::new(out)), group.rect);
     }

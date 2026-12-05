@@ -34,8 +34,9 @@ use crate::view::motion::{Motion, Target};
 /// gives): `None` without a 3D transform.
 pub(crate) fn projection(d: &ElData, rect: Rect, parent: Option<(&ElData, Size)>) -> Option<Projection> {
     let t = d.transform3d.as_deref()?;
-    let shared = parent
-        .and_then(|(p, size)| p.shared_camera.map(|(perspective, origin)| SharedCamera::new(perspective, origin, size)));
+    let shared = parent.and_then(|(p, size)| {
+        p.shared_camera.map(|(perspective, origin)| SharedCamera::new(perspective, origin, size))
+    });
     let m = t.to_projective_shared(rect.size(), rect.min.to_vec2(), shared.as_ref());
     Some(Projection::new(m).backface_hidden(t.backface == Backface::Hidden))
 }
@@ -48,9 +49,8 @@ pub(crate) fn unproject(p: &Projection, abs: Point) -> Projective {
     if !p.shows() {
         return NOTHING;
     }
-    let forward = Projective::translate(-abs.x, -abs.y)
-        .then(&p.matrix)
-        .then(&Projective::translate(abs.x, abs.y));
+    let forward =
+        Projective::translate(-abs.x, -abs.y).then(&p.matrix).then(&Projective::translate(abs.x, abs.y));
     forward.inverse().unwrap_or(NOTHING)
 }
 
@@ -170,7 +170,8 @@ impl El {
         .on_hover(move |on| {
             if !on {
                 let flat = leave.transform_3d_target().rotate_x(0.0).rotate_y(0.0);
-                leave.animate(Target::Transform3d(flat), leave.ui.motion(crate::view::motion::Pace::Standard));
+                leave
+                    .animate(Target::Transform3d(flat), leave.ui.motion(crate::view::motion::Pace::Standard));
             }
         })
     }

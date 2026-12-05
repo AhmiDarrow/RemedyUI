@@ -119,7 +119,8 @@ fn content(ui: &Ui) -> El {
 
 fn app(app: &App) {
     let _ = app.open(WindowSpec::new("Elements in 3D").size(860.0, 860.0), |ui, _| {
-        let back = ui.el("background").style(Style::new().background(Color::rgb8(14, 22, 18))).child(content(ui));
+        let back =
+            ui.el("background").style(Style::new().background(Color::rgb8(14, 22, 18))).child(content(ui));
         ui.root().child(back.grow(1.0));
     });
 }

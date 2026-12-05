@@ -504,7 +504,11 @@ fn elements_turn_in_3d_from_markup() {
     assert!(rust.contains("rotate_x: Some(-10.0_f32)"), "{rust}");
     assert!(rust.contains("backface_hidden: remedy_ui_markup::rt::backface_hidden(\"hidden\")"), "{rust}");
     assert!(rust.contains("flipped: Some(b.flipped)"), "{rust}");
-    assert_eq!(rust, include_str!("golden/card_3d.rs").replace("\r\n", "\n"), "regenerate tests/rui/golden/card_3d.rs");
+    assert_eq!(
+        rust,
+        include_str!("golden/card_3d.rs").replace("\r\n", "\n"),
+        "regenerate tests/rui/golden/card_3d.rs"
+    );
     // The compiled card turns the same way.
     let ui = crate::ui();
     let b = card_3d::Bindings { flipped: Signal::new(false) };

@@ -13,7 +13,11 @@ use remedy_ui_engine::render_gpu::*;
 
 fn card(w: f32, h: f32) -> DisplayList {
     let mut l = DisplayList::new();
-    l.fill_rounded(Rect::new(0.0, 0.0, w, h), CornerRadii::all(12.0), Brush::Solid(Color::rgb8(240, 236, 220)));
+    l.fill_rounded(
+        Rect::new(0.0, 0.0, w, h),
+        CornerRadii::all(12.0),
+        Brush::Solid(Color::rgb8(240, 236, 220)),
+    );
     l.fill_rect(Rect::new(0.0, 0.0, w, 28.0), Brush::Solid(Color::rgb8(40, 110, 70)));
     let mut x = 8.0;
     while x < w - 8.0 {
@@ -31,7 +35,8 @@ fn plans(moving: bool) -> Vec<FramePlan> {
             for k in 0..100_u64 {
                 let x = 10.0 + (k % 10) as f32 * 126.0;
                 let y = 10.0 + (k / 10) as f32 * 78.0;
-                let mut layer = Layer::new(LayerId(10 + k), Rect::new(x, y, x + 116.0, y + 70.0), card(116.0, 70.0));
+                let mut layer =
+                    Layer::new(LayerId(10 + k), Rect::new(x, y, x + 116.0, y + 70.0), card(116.0, 70.0));
                 if moving {
                     let a = (i as f32 * 0.1 + k as f32).sin();
                     layer.transform = Affine::translate(Vec2::new(a * 6.0, -a * 4.0));

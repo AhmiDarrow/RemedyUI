@@ -120,7 +120,10 @@ fn filter_end(all: &[CompositeOp], at: usize) -> usize {
                 depth += 1;
             }
             CompositeOp::PopFilter if depth == 0 => return k,
-            CompositeOp::PopClip | CompositeOp::PopOpacity | CompositeOp::PopFilter | CompositeOp::PopProjection => {
+            CompositeOp::PopClip
+            | CompositeOp::PopOpacity
+            | CompositeOp::PopFilter
+            | CompositeOp::PopProjection => {
                 depth = depth.saturating_sub(1);
             }
             CompositeOp::Tile { .. }
