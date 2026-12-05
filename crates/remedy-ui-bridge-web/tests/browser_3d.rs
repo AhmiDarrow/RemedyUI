@@ -1,6 +1,7 @@
 //! Elements turned in 3D in a real browser (run with `tools/web-test.sh`): a card turned
 //! about its vertical axis is drawn where its projection falls, on the GPU (WebGL2 or
-//! WebGPU) and on the CPU, and the box it would cover unturned is left clear at its sides.
+//! WebGPU) and on the CPU, and the box it would cover unturned is left clear at its sides; and
+//! a child sharing its turned parent's 3D space (preserve-3d) turns with it in 3D.
 
 #![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 
@@ -67,6 +68,13 @@ async fn until(limit: u32, ok: impl Fn() -> bool) -> bool {
 /// Starts an app whose window shows a 200 × 200 red card at (40, 40), turned 60° about its
 /// vertical axis: its projection spans about the middle half of its box.
 fn start(config: AppConfig, seen: Rc<RefCell<Option<App>>>, tick: Signal<u32>) {
+    start_with(config, seen, tick, false);
+}
+
+/// [`start`], or with `cube` the card turned 45° one way, sharing its 3D space with a blue face
+/// that fills it turned 45° the other way: in 3D the turns cancel and the face lies flat over
+/// the card's whole box.
+fn start_with(config: AppConfig, seen: Rc<RefCell<Option<App>>>, tick: Signal<u32>, cube: bool) {
     let s = seen.clone();
     let run = remedy_ui::run(config, move |app: &App| {
         *s.borrow_mut() = Some(app.clone());
@@ -79,8 +87,27 @@ fn start(config: AppConfig, seen: Rc<RefCell<Option<App>>>, tick: Signal<u32>) {
                     l.inset = Insets { top: 40.0, start: 40.0, end: AUTO, bottom: AUTO };
                 })
                 .width(200.0)
-                .height(200.0)
-                .transform_3d(Transform3d::new().rotate_y(60.0).perspective(Perspective::Distance(600.0)));
+                .height(200.0);
+            let card = if cube {
+                let face = ui
+                    .el("face")
+                    .style(Style::new().background(Color::rgb8(30, 40, 220)))
+                    // Over the card's whole box, whatever padding the theme gives it.
+                    .layout(|l| {
+                        l.position = Position::Absolute;
+                        l.inset = Insets { top: 0.0, start: 0.0, end: AUTO, bottom: AUTO };
+                    })
+                    .width(200.0)
+                    .height(200.0)
+                    .transform_3d(Transform3d::new().rotate_y(45.0));
+                card.preserve_3d(true)
+                    .transform_3d(
+                        Transform3d::new().rotate_y(-45.0).perspective(Perspective::Distance(600.0)),
+                    )
+                    .child(face)
+            } else {
+                card.transform_3d(Transform3d::new().rotate_y(60.0).perspective(Perspective::Distance(600.0)))
+            };
             // A label that changes on demand: the bridge draws a frame then, and the picture
             // is read in that same frame (a WebGL canvas keeps no frame past it).
             let label = ui.el("label").text(move || format!("Frame {}", tick.get()));
@@ -162,6 +189,59 @@ async fn a_turned_card_is_drawn_in_perspective_on_the_gpu_and_the_cpu() {
         let _ = JsFuture::from(next_frame()).await;
     }
     check(&gpu, tick, &format!("gpu ({kind})")).await;
+    if let Some(app) = seen.borrow().clone() {
+        app.quit();
+    }
+    assert!(until(60, || !remedy_ui::web::is_running()).await);
+}
+
+fn blue(p: [u8; 4]) -> bool {
+    p[2] > 150 && p[0] < 90 && p[1] < 100
+}
+
+/// The face lies flat over the card's whole box: blue at its middle and both sides.
+async fn check_shared(canvas: &web_sys::HtmlCanvasElement, tick: Signal<u32>, what: &str) {
+    for _ in 0..600 {
+        if pixel(canvas, tick, 400.0, 400.0).await[3] > 0 {
+            break;
+        }
+    }
+    let left = pixel(canvas, tick, 46.0, 140.0).await;
+    let mid = pixel(canvas, tick, 140.0, 140.0).await;
+    let right = pixel(canvas, tick, 234.0, 140.0).await;
+    web_sys::console::log_1(&format!("{what}: left {left:?}, middle {mid:?}, right {right:?}").into());
+    assert!(
+        blue(left) && blue(mid) && blue(right),
+        "{what}: the counter-turned face lies flat: {left:?} {mid:?} {right:?}"
+    );
+}
+
+#[wasm_bindgen_test]
+async fn a_child_sharing_its_parents_3d_space_turns_with_it_on_the_gpu_and_the_cpu() {
+    let tick = Signal::new(0u32);
+    let seen = Rc::new(RefCell::new(None));
+    start_with(AppConfig::new("3D space CPU").cpu_only(), seen.clone(), tick, true);
+    assert!(until(600, || renderer(&seen) == Some(RendererKind::Cpu)).await, "the window draws");
+    for _ in 0..10 {
+        let _ = JsFuture::from(next_frame()).await;
+    }
+    check_shared(&canvas("[data-remedy-window] canvas"), tick, "cpu").await;
+    if let Some(app) = seen.borrow().clone() {
+        app.quit();
+    }
+    assert!(until(60, || !remedy_ui::web::is_running()).await);
+
+    let seen = Rc::new(RefCell::new(None));
+    start_with(AppConfig::new("3D space GPU").gpu_first(), seen.clone(), tick, true);
+    let problem = || seen.borrow().as_ref().and_then(App::graphics_problem);
+    until(36_000, || renderer(&seen) == Some(RendererKind::Gpu) || problem().is_some()).await;
+    assert_eq!(renderer(&seen), Some(RendererKind::Gpu), "the GPU: {:?}", problem());
+    let gpu = canvas("canvas[data-raw-handle]");
+    let kind = context(&gpu);
+    for _ in 0..10 {
+        let _ = JsFuture::from(next_frame()).await;
+    }
+    check_shared(&gpu, tick, &format!("gpu ({kind})")).await;
     if let Some(app) = seen.borrow().clone() {
         app.quit();
     }
