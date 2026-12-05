@@ -126,6 +126,24 @@ async fn pixel(canvas: &web_sys::HtmlCanvasElement, tick: Signal<u32>, css_x: f6
     <[u8; 4]>::try_from(px.as_slice()).unwrap_or_else(|_| unreachable!("one RGBA pixel: {px:?}"))
 }
 
+/// [`pixel`], read again while it comes back empty: a WebGL canvas read just after its frame
+/// was let go is all zeros, which says nothing about what was drawn.
+async fn drawn_pixel(
+    canvas: &web_sys::HtmlCanvasElement,
+    tick: Signal<u32>,
+    css_x: f64,
+    css_y: f64,
+) -> [u8; 4] {
+    let mut p = pixel(canvas, tick, css_x, css_y).await;
+    for _ in 0..30 {
+        if p[3] > 0 {
+            break;
+        }
+        p = pixel(canvas, tick, css_x, css_y).await;
+    }
+    p
+}
+
 fn red(p: [u8; 4]) -> bool {
     p[0] > 150 && p[1] < 90 && p[2] < 100
 }
@@ -196,12 +214,29 @@ fn blue(p: [u8; 4]) -> bool {
 
 /// The face lies flat over the card's whole box: blue at its middle and both sides.
 async fn check_shared(canvas: &web_sys::HtmlCanvasElement, tick: Signal<u32>, what: &str) {
-    let left = pixel(canvas, tick, 306.0, 140.0).await;
-    let mid = pixel(canvas, tick, 400.0, 140.0).await;
-    let right = pixel(canvas, tick, 494.0, 140.0).await;
+    let left = drawn_pixel(canvas, tick, 306.0, 140.0).await;
+    let mid = drawn_pixel(canvas, tick, 400.0, 140.0).await;
+    let right = drawn_pixel(canvas, tick, 494.0, 140.0).await;
     web_sys::console::log_1(&format!("{what}: left {left:?}, middle {mid:?}, right {right:?}").into());
     assert!(
         blue(left) && blue(mid) && blue(right),
         "{what}: the counter-turned face lies flat: {left:?} {mid:?} {right:?}"
     );
+}
+
+/// Another app in the same page, after one that drew on the GPU quit (whichever of the two
+/// tests runs second): a WebGL2 device draws only on the canvas it was made on, so the first
+/// app's device must not keep this one on the CPU.
+#[wasm_bindgen_test]
+async fn a_later_app_in_the_page_draws_on_the_gpu_too() {
+    let tick = Signal::new(0u32);
+    let seen = Rc::new(RefCell::new(None));
+    start(AppConfig::new("3D GPU again").gpu_first(), seen.clone(), tick);
+    let problem = || seen.borrow().as_ref().and_then(App::graphics_problem);
+    until(36_000, || renderer(&seen) == Some(RendererKind::Gpu) || problem().is_some()).await;
+    assert_eq!(renderer(&seen), Some(RendererKind::Gpu), "the GPU: {:?}", problem());
+    if let Some(app) = seen.borrow().clone() {
+        app.quit();
+    }
+    assert!(until(60, || !remedy_ui::web::is_running()).await);
 }
