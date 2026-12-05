@@ -229,9 +229,17 @@ async fn check_shared(canvas: &web_sys::HtmlCanvasElement, tick: Signal<u32>, wh
 /// app's device must not keep this one on the CPU.
 #[wasm_bindgen_test]
 async fn a_later_app_in_the_page_draws_on_the_gpu_too() {
-    let tick = Signal::new(0u32);
-    let seen = Rc::new(RefCell::new(None));
-    start(AppConfig::new("3D GPU again").gpu_first(), seen.clone(), tick);
+    // A plain window: what is checked is the renderer it gets (a first frame of the 3D scene
+    // on a new device takes a software GPU in a debug build long enough to stall the page).
+    let seen: Rc<RefCell<Option<App>>> = Rc::new(RefCell::new(None));
+    let s = seen.clone();
+    let run = remedy_ui::run(AppConfig::new("GPU again").gpu_first(), move |app: &App| {
+        *s.borrow_mut() = Some(app.clone());
+        app.open(WindowSpec::new("GPU again"), |ui, _| {
+            ui.root().child(ui.el("label").text("Again"));
+        });
+    });
+    assert!(run.is_ok(), "{:?}", run.err());
     let problem = || seen.borrow().as_ref().and_then(App::graphics_problem);
     until(36_000, || renderer(&seen) == Some(RendererKind::Gpu) || problem().is_some()).await;
     assert_eq!(renderer(&seen), Some(RendererKind::Gpu), "the GPU: {:?}", problem());
