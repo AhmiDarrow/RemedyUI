@@ -585,6 +585,12 @@ struct Walk<'a> {
     /// [`Walk::layers_below`] answers this frame, so nested filtered elements each walk a
     /// subtree once, not once per filtered ancestor.
     layered: HashMap<ElementId, bool>,
+    /// The 3D space being drawn ([`El::preserve_3d`](crate::view::El::preserve_3d)): its root
+    /// element and where that one's flat box is in the layer its space's layers go in.
+    space: Option<(ElementId, Point)>,
+    /// The layers of the turned elements in that space, with their depths, taken out of their
+    /// parents' pictures to be drawn farthest first beside the root's.
+    hoisted: Vec<(f32, Layer)>,
 }
 
 /// The corners of a box styled `s`, physical: start and end swapped in right-to-left layout.
@@ -647,15 +653,51 @@ impl Walk<'_> {
         if !d.scroll
             && let Some(projection) = crate::view::space3d::projection(d, rect, self.parent_of(id))
         {
-            b.split(self.state);
             let size = rect.size();
-            let mut pb = Builder::new(space_id(id), Rect::from_origin_size(at, size));
             let local = Rect::from_origin_size(Point::ZERO, size);
             let transform = isolate.unwrap_or(Affine::IDENTITY);
+            // In a 3D space an ancestor opened: turned on top of its turns, through its camera,
+            // and drawn beside its root (by depth) rather than flat into its parent.
+            let placed = self.space.and_then(|(root, root_at)| {
+                let sp = crate::view::space3d::in_space(&self.inner.els, &self.inner.tree, self.rects, id)?;
+                (sp.root == root).then(|| (sp, Point::new(root_at.x + sp.offset.x, root_at.y + sp.offset.y)))
+            });
+            if let Some((sp, flat_at)) = placed {
+                let mut pb = Builder::new(space_id(id), Rect::from_origin_size(flat_at, size));
+                self.isolated(
+                    &mut pb,
+                    id,
+                    local,
+                    Point::ZERO,
+                    transform,
+                    (glass, layer_filters, own_filters),
+                );
+                let mut layer = pb.finish_into(self.state);
+                layer.projection = Some(sp.projection);
+                self.hoisted.push((sp.depth, layer));
+                return;
+            }
+            b.split(self.state);
+            let opens = self.space.is_none() && crate::view::space3d::opens_space(d);
+            let first = self.hoisted.len();
+            if opens {
+                self.space = Some((id, at));
+            }
+            let mut pb = Builder::new(space_id(id), Rect::from_origin_size(at, size));
             self.isolated(&mut pb, id, local, Point::ZERO, transform, (glass, layer_filters, own_filters));
             let mut layer = pb.finish_into(self.state);
             layer.projection = Some(projection);
-            b.children.push(layer);
+            if opens {
+                self.space = None;
+                // The root and the planes in its space, farthest first; a stable sort keeps
+                // the order they were drawn in for planes at one depth.
+                let mut planes: Vec<(f32, Layer)> = self.hoisted.drain(first..).collect();
+                planes.push((crate::view::space3d::root_depth(d, size), layer));
+                planes.sort_by(|a, b| a.0.total_cmp(&b.0));
+                b.children.extend(planes.into_iter().map(|(_, l)| l));
+            } else {
+                b.children.push(layer);
+            }
             return;
         }
         if let Some(transform) = isolate.filter(|_| !d.scroll) {
@@ -1294,6 +1336,9 @@ impl Ui {
         let mut unprojected: Vec<(ElementId, bool)> = Vec::new();
         // Bounds: window coordinates for hit testing, local rects for painting.
         let mut rects: HashMap<ElementId, Rect> = HashMap::new();
+        // The forward maps of turned elements in window coordinates, for their children in a
+        // shared 3D space.
+        let mut forwards: HashMap<ElementId, remedy_ui_core::Projective> = HashMap::new();
         // Sticky elements, in their scroll container's content space: the compositor moves
         // their layers as it scrolls, and their bounds move here by the same offset.
         let mut stickies: HashMap<ElementId, crate::compositor::Sticky> = HashMap::new();
@@ -1373,10 +1418,24 @@ impl Ui {
                     let size = rects.get(&p).map_or(Size::ZERO, |pr| pr.size());
                     i.els.get(&p).map(|pd| (pd, size))
                 });
-                let map = (id != root)
-                    .then(|| crate::view::space3d::projection(d, r, parent))
+                // In a shared 3D space, from the parent's flat space through both turns.
+                let in_space = (id != root)
+                    .then(|| crate::view::space3d::in_space(&i.els, &i.tree, &rects, id))
                     .flatten()
-                    .map(|p| crate::view::space3d::unproject(&p, abs));
+                    .and_then(|sp| Some((sp, *forwards.get(&i.tree.parent(id)?)?)));
+                let map = match in_space {
+                    Some((sp, parent)) => {
+                        forwards.insert(id, crate::view::space3d::forward(&sp.projection, abs));
+                        Some(crate::view::space3d::unproject_in(&parent, &sp.projection, abs))
+                    }
+                    None => (id != root)
+                        .then(|| crate::view::space3d::projection(d, r, parent))
+                        .flatten()
+                        .map(|p| {
+                            forwards.insert(id, crate::view::space3d::forward(&p, abs));
+                            crate::view::space3d::unproject(&p, abs)
+                        }),
+                };
                 if i.tree.unproject(id) != map {
                     let _ = i.tree.set_unproject(id, map);
                     projected_changed = true;
@@ -1611,6 +1670,8 @@ impl Ui {
                 boxes: &boxes,
                 stickies: &stickies,
                 layered: HashMap::new(),
+                space: None,
+                hoisted: Vec::new(),
             };
             walk.element(&mut b, root, Point::ZERO);
             let layer = b.finish_into(&mut state);
