@@ -820,8 +820,13 @@ impl Walk<'_> {
         let Some(d) = self.inner.els.get(&id) else { return };
         let s = &d.resolved;
         if d.states.contains(States::FOCUS_VISIBLE) && s.shows_focus_ring() {
-            let grow = s.outline_offset + s.outline_width;
-            let ring = local.deflate(Insets::all(-grow));
+            // On the device grid, as the box's own border: around its snapped box, the gap
+            // and the line whole device pixels, so the ring is crisp at 125% or 150% too.
+            let scale = self.inner.scale;
+            let width = crisp_width(s.outline_width, scale);
+            let offset = crisp_gap(s.outline_offset, scale);
+            let grow = offset + width;
+            let ring = self.boxes.get(&id).map_or(local, |b| b.1).deflate(Insets::all(-grow));
             // Each round corner grows with the ring; a square one stays square.
             let c = corners(s, self.rtl(d));
             let out = |r: f32| if r > 0.0 { (r + grow).max(0.0) } else { 0.0 };
@@ -831,7 +836,7 @@ impl Walk<'_> {
                 bottom_end: out(c.bottom_end),
                 bottom_start: out(c.bottom_start),
             };
-            b.list.border(ring, radii, s.outline_width, s.outline);
+            b.list.border(ring, radii, width, s.outline);
         }
     }
 
@@ -990,8 +995,9 @@ impl Walk<'_> {
         }
         // Something dragged over it would be taken: the theme's accent outline, inside.
         if d.states.contains(States::DROP_TARGET) {
-            let w = 2.0;
-            b.list.border(local, corners(&d.resolved, self.rtl(d)), w, self.inner.theme.colors.accent);
+            let w = crisp_width(2.0, self.inner.scale);
+            let edge = self.boxes.get(&id).map_or(local, |b| b.1);
+            b.list.border(edge, corners(&d.resolved, self.rtl(d)), w, self.inner.theme.colors.accent);
         }
         // The focus ring goes over the element and its children, so nothing inside hides it.
         for _ in &filters {
@@ -1924,6 +1930,15 @@ fn crisp_width(width: f32, scale: f32) -> f32 {
     match remedy_ui_core::units::Scale::new(scale) {
         Some(g) if width > 0.0 => g.crisp_line(width),
         _ => width,
+    }
+}
+
+/// A gap `gap` logical pixels wide rounded to whole device pixels (none stays none; a negative
+/// one, a ring drawn inside, rounds the same way).
+fn crisp_gap(gap: f32, scale: f32) -> f32 {
+    match remedy_ui_core::units::Scale::new(scale) {
+        Some(_) if gap.is_finite() => (gap * scale).round() / scale,
+        _ => gap,
     }
 }
 
