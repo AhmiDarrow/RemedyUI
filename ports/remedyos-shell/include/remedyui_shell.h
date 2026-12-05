@@ -60,6 +60,7 @@ typedef struct { uint32_t byte; int32_t x, y, h; } RuiShellStop;
 #define RUI_SCENE_GRID 6u
 #define RUI_SCENE_TEXT 7u
 #define RUI_SCENE_LINE 8u
+#define RUI_SCENE_SHADOW 9u
 #define RUI_SCENE_MAX_HEIGHT 4096u
 
 typedef struct {
