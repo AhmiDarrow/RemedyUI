@@ -30,8 +30,9 @@ use windows_sys::Win32::Security::Isolation::{
 use windows_sys::Win32::Security::{
     AdjustTokenPrivileges, CopySid, CreateRestrictedToken, DISABLE_MAX_PRIVILEGE, FreeSid, GetLengthSid,
     GetTokenInformation, LUA_TOKEN, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_REMOVED, SECURITY_CAPABILITIES,
-    TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_PRIVILEGES, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_PRIVILEGES, TOKEN_QUERY, TokenIsAppContainer, TokenPrivileges,
+    SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_PRIVILEGES, TOKEN_ADJUST_SESSIONID,
+    TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER, TokenIsAppContainer,
+    TokenPrivileges, TokenUser,
 };
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows_sys::Win32::System::JobObjects::{
@@ -245,7 +246,7 @@ pub(crate) fn forget() {
 
 /// This process's token with every privilege but bypass-traverse removed (the helper drops
 /// that one itself, see `drop_traverse`) and administrator groups made deny-only.
-fn restricted_token() -> io::Result<OwnedHandle> {
+fn restricted_token(sid: &Sid) -> io::Result<OwnedHandle> {
     let mut token: HANDLE = null_mut();
     let access =
         TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID;
@@ -273,7 +274,78 @@ fn restricted_token() -> io::Result<OwnedHandle> {
     if ok == 0 {
         return Err(last());
     }
-    owned(restricted)
+    let restricted = owned(restricted)?;
+    let user = query_token(token.as_raw_handle(), TokenUser).ok_or_else(last)?;
+    // SAFETY: TokenUser's answer starts with a TOKEN_USER, and `user` is 8-aligned.
+    let user_sid = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    grant_default_dacl(restricted.as_raw_handle(), &[user_sid, sid.0.as_ptr().cast_mut().cast()])?;
+    Ok(restricted)
+}
+
+/// A token's information of `class`, in 8-aligned memory.
+fn query_token(token: HANDLE, class: i32) -> Option<Vec<u64>> {
+    let mut len = 0u32;
+    // SAFETY: the size query.
+    unsafe { GetTokenInformation(token, class, null_mut(), 0, &mut len) };
+    let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+    // SAFETY: `buf` holds `len` bytes, 8-aligned.
+    let ok = unsafe { GetTokenInformation(token, class, buf.as_mut_ptr().cast(), len, &mut len) };
+    (ok != 0).then_some(buf)
+}
+
+/// Adds full access for `sids` to `token`'s default DACL, which becomes the security of what
+/// the helper makes, its own token included. Run from an elevated administrator, the default
+/// DACL grants only Administrators and SYSTEM; with the administrators group deny-only in the
+/// restricted token the helper could not open its own token to drop bypass-traverse (as
+/// Chromium's sandbox, it gets the user and its AppContainer added).
+fn grant_default_dacl(token: HANDLE, sids: &[*mut core::ffi::c_void]) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::{GENERIC_ALL, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, SetEntriesInAclW, TRUSTEE_IS_SID,
+        TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+    };
+    use windows_sys::Win32::Security::{ACL, NO_INHERITANCE, TOKEN_DEFAULT_DACL, TokenDefaultDacl};
+    let old = query_token(token, TokenDefaultDacl).ok_or_else(last)?;
+    // SAFETY: TokenDefaultDacl's answer starts with a TOKEN_DEFAULT_DACL (its ACL may be null).
+    let old_acl = unsafe { (*old.as_ptr().cast::<TOKEN_DEFAULT_DACL>()).DefaultDacl };
+    let entries: Vec<EXPLICIT_ACCESS_W> = sids
+        .iter()
+        .map(|&sid| EXPLICIT_ACCESS_W {
+            grfAccessPermissions: GENERIC_ALL,
+            grfAccessMode: GRANT_ACCESS,
+            grfInheritance: NO_INHERITANCE,
+            Trustee: TRUSTEE_W {
+                pMultipleTrustee: null_mut(),
+                MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+                TrusteeForm: TRUSTEE_IS_SID,
+                TrusteeType: TRUSTEE_IS_UNKNOWN,
+                ptstrName: sid.cast(),
+            },
+        })
+        .collect();
+    let mut new_acl: *mut ACL = null_mut();
+    // SAFETY: `entries` name live SIDs; `old_acl` lives in `old`; the new ACL is freed below.
+    let code = unsafe { SetEntriesInAclW(entries.len() as u32, entries.as_ptr(), old_acl, &mut new_acl) };
+    if code != 0 {
+        return Err(io::Error::from_raw_os_error(code as i32));
+    }
+    let dacl = TOKEN_DEFAULT_DACL { DefaultDacl: new_acl };
+    // SAFETY: a token handle with full access (just made) and a TOKEN_DEFAULT_DACL whose ACL
+    // lives until it is freed after the call, which copies it.
+    let ok = unsafe {
+        let ok = SetTokenInformation(
+            token,
+            TokenDefaultDacl,
+            (&raw const dacl).cast(),
+            size_of::<TOKEN_DEFAULT_DACL>() as u32,
+        );
+        LocalFree(new_acl.cast());
+        ok
+    };
+    if ok == 0 {
+        return Err(last());
+    }
+    Ok(())
 }
 
 /// An anonymous pipe: (read end, write end), neither inheritable yet.
@@ -486,7 +558,7 @@ impl Child {
     }
 
     fn create(exe: &Path, sid: &Sid) -> io::Result<Child> {
-        let token = restricted_token().map_err(at("restricted token"))?;
+        let token = restricted_token(sid).map_err(at("restricted token"))?;
         let (child_in, host_in) = pipe()?;
         let (host_out, child_out) = pipe()?;
         let (host_err, child_err) = pipe()?;
