@@ -1,6 +1,6 @@
 //! Gradient backgrounds: CSS's `linear-gradient`, `radial-gradient` (circles and ellipses,
-//! with the extent keywords) and `conic-gradient`, as values and parsed from CSS text, with
-//! colors from theme roles. An element's `background_layers` draw over its `background` color,
+//! with the extent keywords) and `conic-gradient`, their `repeating-` forms, and stops placed
+//! in pixels, as values and parsed from CSS text, with colors from theme roles. An element's `background_layers` draw over its `background` color,
 //! the first layer on top, as CSS's `background-image` does.
 
 use std::collections::HashSet;
@@ -168,6 +168,21 @@ pub enum Gradient {
         /// The stops.
         stops: Vec<GradientStop>,
     },
+    /// The gradient's stops repeated end to end over all the box draws (CSS
+    /// `repeating-linear-gradient` and the others): the run from its first stop to its last
+    /// is one period. A period too fine to draw (more than 4,096 stops to fill the box, or
+    /// none at all) fills with its average color, as CSS allows.
+    Repeating(Box<Gradient>),
+    /// The gradient with some stops placed in logical pixels along its line rather than as a
+    /// fraction of it (CSS `red 20px`): along the gradient line for a linear gradient, along
+    /// the horizontal radius for a radial one. `px[i]`, when set, places stop `i`; a conic
+    /// gradient has no length, so it ignores them.
+    PixelStops {
+        /// The gradient.
+        gradient: Box<Gradient>,
+        /// Each stop's place in logical pixels, or `None` to keep its own.
+        px: Vec<Option<f32>>,
+    },
 }
 
 /// Where a gradient lies in a box, in the box's own logical pixels.
@@ -243,10 +258,61 @@ impl Gradient {
 
     /// The same radial gradient with offset 1 at `size` (other kinds are unchanged).
     pub fn size(mut self, new: RadialSize) -> Gradient {
-        if let Gradient::Radial { size, .. } = &mut self {
-            *size = new;
+        match &mut self {
+            Gradient::Radial { size, .. } => *size = new,
+            Gradient::Repeating(g) | Gradient::PixelStops { gradient: g, .. } => {
+                **g = std::mem::replace(&mut **g, Gradient::linear(0.0, [])).size(new);
+            }
+            _ => {}
         }
         self
+    }
+
+    /// The same gradient repeated over the box (CSS `repeating-linear-gradient`).
+    ///
+    /// ```
+    /// use remedy_ui_core::{Color, Size};
+    /// use remedy_ui_core::style::*;
+    ///
+    /// // A black-to-white ramp 10 px long, repeated across a box 40 px wide.
+    /// let g = Gradient::linear(90.0, [GradientStop::new(Color::BLACK), GradientStop::new(Color::WHITE)])
+    ///     .stop_px(1, 10.0)
+    ///     .repeating();
+    /// let stops = g.stops_in(&Theme::dark_forest(), Size::new(40.0, 10.0));
+    /// assert_eq!(stops.len(), 8); // four periods of two stops
+    /// ```
+    pub fn repeating(self) -> Gradient {
+        Gradient::Repeating(Box::new(self))
+    }
+
+    /// The same gradient with stop `index` placed `px` logical pixels along its line (see
+    /// [`Gradient::PixelStops`]).
+    pub fn stop_px(self, index: usize, px: f32) -> Gradient {
+        let mut g = match self {
+            g @ Gradient::PixelStops { .. } => g,
+            g => {
+                let n = g.stop_list().len();
+                Gradient::PixelStops { gradient: Box::new(g), px: vec![None; n] }
+            }
+        };
+        if let Gradient::PixelStops { px: list, .. } = &mut g {
+            if list.len() <= index {
+                list.resize(index + 1, None);
+            }
+            if let Some(slot) = list.get_mut(index) {
+                *slot = Some(px);
+            }
+        }
+        g
+    }
+
+    /// Whether its stops repeat over the box.
+    pub fn is_repeating(&self) -> bool {
+        match self {
+            Gradient::Repeating(_) => true,
+            Gradient::PixelStops { gradient, .. } => gradient.is_repeating(),
+            _ => false,
+        }
     }
 
     /// Its stops as written.
@@ -256,6 +322,7 @@ impl Gradient {
             | Gradient::LinearToCorner { stops, .. }
             | Gradient::Radial { stops, .. }
             | Gradient::Conic { stops, .. } => stops,
+            Gradient::Repeating(g) | Gradient::PixelStops { gradient: g, .. } => g.stop_list(),
         }
     }
 
@@ -265,6 +332,7 @@ impl Gradient {
             | Gradient::LinearToCorner { stops, .. }
             | Gradient::Radial { stops, .. }
             | Gradient::Conic { stops, .. } => stops,
+            Gradient::Repeating(g) | Gradient::PixelStops { gradient: g, .. } => g.stop_list_mut(),
         }
     }
 
@@ -277,11 +345,35 @@ impl Gradient {
         g
     }
 
-    /// Where each stop sits, fixed up as CSS does (see [`stops`](Self::stops)), before
-    /// the cut at the drawn range.
-    fn positions(&self) -> Vec<f32> {
-        let list = self.stop_list();
-        let mut at: Vec<Option<f32>> = list.iter().map(|s| s.at).collect();
+    /// Each stop's place as written, as a fraction of the line in a box `size` large (pixel
+    /// stops divided by the line's length).
+    fn written_at(&self, size: Size) -> Vec<Option<f32>> {
+        match self {
+            Gradient::Repeating(g) => g.written_at(size),
+            Gradient::PixelStops { gradient, px } => {
+                let mut at = gradient.written_at(size);
+                let len = match gradient.shape(size) {
+                    GradientGeometry::Linear { start, end } => (end - start).length(),
+                    GradientGeometry::Radial { radii, .. } => radii.x,
+                    GradientGeometry::Conic { .. } => 0.0,
+                };
+                if len.is_finite() && len > 0.0 {
+                    for (a, p) in at.iter_mut().zip(px) {
+                        if let Some(p) = p.filter(|p| p.is_finite()) {
+                            *a = Some(p / len);
+                        }
+                    }
+                }
+                at
+            }
+            g => g.stop_list().iter().map(|s| s.at).collect(),
+        }
+    }
+
+    /// Where each stop sits in a box `size` large, fixed up as CSS does (see
+    /// [`stops`](Self::stops)), before the cut at the drawn range.
+    fn positions(&self, size: Size) -> Vec<f32> {
+        let mut at = self.written_at(size);
         if let Some(first) = at.first_mut() {
             first.get_or_insert(0.0);
         }
@@ -318,10 +410,18 @@ impl Gradient {
 
     /// The stops ready to draw: colors under `theme` with their alpha applied, and positions
     /// fixed up as CSS does (a missing first is 0, a missing last 1, missing ones between
-    /// spread evenly, and none before the one ahead of it).
+    /// spread evenly, and none before the one ahead of it). Pixel stops and repeats depend on
+    /// the box: this measures them in a box 100 px square; [`stops_in`](Self::stops_in) takes
+    /// the box, as drawing does.
     pub fn stops(&self, theme: &Theme) -> Vec<(f32, Color)> {
+        self.stops_in(theme, Size::new(100.0, 100.0))
+    }
+
+    /// [`stops`](Self::stops) for a box `size` large: what drawing it there uses, with
+    /// [`geometry`](Self::geometry) for the same size.
+    pub fn stops_in(&self, theme: &Theme, size: Size) -> Vec<(f32, Color)> {
         let list = self.stop_list();
-        let at = self.positions();
+        let at = self.positions(size);
         let placed: Vec<(f32, Color)> = list
             .iter()
             .zip(at)
@@ -334,23 +434,46 @@ impl Gradient {
         // there, as CSS draws them (not moved to the ends, which changed every color between):
         // 0 to 1 for a linear or conic gradient (a box holds no more of its line, a turn no
         // more of its circle), and out to the last stop for a radial one, which lies past its
-        // offset-1 shape (the shape grows to match: see `radial_reach`).
-        let reach = self.radial_reach();
+        // offset-1 shape (the shape grows to match: see `reach`). A repeating one is laid end
+        // to end over that range first.
+        let reach = self.reach(size);
+        let placed = if self.is_repeating() { repeat_stops(placed, reach) } else { placed };
         let cut = cut_stops(placed, reach);
         cut.into_iter().map(|(a, c)| (a / reach, c)).collect()
     }
 
-    /// How far past its offset-1 shape a radial gradient's last stop lies, as a multiple of
-    /// it (at least 1, at most 1,000); 1 for other kinds.
-    fn radial_reach(&self) -> f32 {
-        match self {
-            Gradient::Radial { .. } => self.positions().last().copied().unwrap_or(1.0).clamp(1.0, 1000.0),
-            _ => 1.0,
+    /// How far the drawn range runs past a radial gradient's offset-1 shape, as a multiple of
+    /// it (at most 1,000): to its last stop (at least 1), or for a repeating one to the
+    /// farthest corner of the box. 1 for other kinds.
+    fn reach(&self, size: Size) -> f32 {
+        let GradientGeometry::Radial { center, radii } = self.shape(size) else { return 1.0 };
+        if self.is_repeating() {
+            if !(radii.x > 0.0 && radii.y > 0.0) {
+                return 1.0;
+            }
+            let corners = [(0.0, 0.0), (size.width, 0.0), (0.0, size.height), (size.width, size.height)];
+            let far = corners
+                .iter()
+                .map(|&(x, y)| ((x - center.x) / radii.x).hypot((y - center.y) / radii.y))
+                .fold(0.0f32, f32::max);
+            return if far.is_finite() { far.clamp(1e-3, 1000.0) } else { 1.0 };
         }
+        self.positions(size).last().copied().unwrap_or(1.0).clamp(1.0, 1000.0)
     }
 
     /// Where it lies in a box `size` large, as CSS places it.
     pub fn geometry(&self, size: Size) -> GradientGeometry {
+        match self.shape(size) {
+            // Stops past offset 1 grow the shape to reach them (`stops` scales them back).
+            GradientGeometry::Radial { center, radii } => {
+                GradientGeometry::Radial { center, radii: radii * self.reach(size) }
+            }
+            g => g,
+        }
+    }
+
+    /// [`geometry`](Self::geometry) with a radial gradient's offset-1 shape as written.
+    fn shape(&self, size: Size) -> GradientGeometry {
         let (w, h) = (size.width, size.height);
         let center = |at: &[Pos; 2]| Point::new(at[0].px(w), at[1].px(h));
         let linear = |angle: f32| {
@@ -393,13 +516,12 @@ impl Gradient {
                         Extent::FarthestCorner => Vec2::new(far_x, far_y) * std::f32::consts::SQRT_2,
                     },
                 };
-                // Stops past offset 1 grow the shape to reach them (`stops` scales them back).
-                let reach = self.radial_reach();
-                GradientGeometry::Radial { center: c, radii: radii * reach }
+                GradientGeometry::Radial { center: c, radii }
             }
             Gradient::Conic { from, at, .. } => {
                 GradientGeometry::Conic { center: center(at), start_angle: (from - 90.0).to_radians() }
             }
+            Gradient::Repeating(g) | Gradient::PixelStops { gradient: g, .. } => g.shape(size),
         }
     }
 
@@ -408,28 +530,52 @@ impl Gradient {
     /// `white`, a theme role as `var(--accent)` (any role's name; other names are the theme's
     /// custom colors), and `color-mix(in srgb, <color> N%, transparent)`. Lengths are `px`,
     /// `rem`/`em` (16 px) and `%`; angles `deg`, `turn`, `rad` and `grad`, or `to right` and
-    /// the other sides, or `to top right` and the other corners.
+    /// the other sides, or `to top right` and the other corners. Stop positions are `%` or a
+    /// length (`px`, `rem`/`em`, not on a conic gradient), and each kind has its `repeating-`
+    /// form.
     pub fn parse(css: &str) -> Result<Gradient, ParseGradientError> {
         let css = css.trim();
         let open = css.find('(').ok_or_else(|| err("no arguments"))?;
         let inner = css[open + 1..].strip_suffix(')').ok_or_else(|| err("no closing parenthesis"))?;
         let name = css[..open].trim();
+        let (repeating, name) = match name.strip_prefix("repeating-") {
+            Some(rest) => (true, rest),
+            None => (false, name),
+        };
         let args = split_top(inner, ',');
         let (prelude, stop_args) = match args.first().map(|a| parse_stops(a)) {
             Some(Ok(_)) | None => (None, &args[..]),
             Some(Err(_)) => (args.first().copied(), args.get(1..).unwrap_or_default()),
         };
-        let mut stops = Vec::new();
+        let (mut stops, mut px) = (Vec::new(), Vec::new());
         for a in stop_args {
-            stops.extend(parse_stops(a)?);
+            for (stop, p) in parse_stops(a)? {
+                stops.push(stop);
+                px.push(p);
+            }
         }
         if stops.len() < 2 {
             return Err(err("a gradient needs at least two stops"));
         }
         let words: Vec<&str> = prelude.map(|p| split_top(p, ' ')).unwrap_or_default();
+        let pixel_stops = px.iter().any(Option::is_some);
+        if pixel_stops && name == "conic-gradient" {
+            return Err(err("a conic gradient's stops are placed in % (it has no length)"));
+        }
+        let base = Self::parse_kind(name, &words, stops)?;
+        let g = if pixel_stops { Gradient::PixelStops { gradient: Box::new(base), px } } else { base };
+        Ok(if repeating { g.repeating() } else { g })
+    }
+
+    /// One gradient kind (`linear-gradient` and the others) from its prelude's words and stops.
+    fn parse_kind(
+        name: &str,
+        words: &[&str],
+        stops: Vec<GradientStop>,
+    ) -> Result<Gradient, ParseGradientError> {
         match name {
             "linear-gradient" => {
-                let angle = match words.as_slice() {
+                let angle = match words {
                     [] => 180.0,
                     ["to", side] => match *side {
                         "top" => 0.0,
@@ -455,7 +601,7 @@ impl Gradient {
                 Ok(Gradient::Linear { angle, stops })
             }
             "radial-gradient" => {
-                let (shape, at) = split_at_keyword(&words);
+                let (shape, at) = split_at_keyword(words);
                 let at = position(at)?;
                 let (mut circle, mut extent, mut lengths) = (None, None, Vec::new());
                 for w in shape {
@@ -479,7 +625,7 @@ impl Gradient {
                 Ok(Gradient::Radial { circle, size, at, stops })
             }
             "conic-gradient" => {
-                let (head, at) = split_at_keyword(&words);
+                let (head, at) = split_at_keyword(words);
                 let from = match head {
                     [] => 0.0,
                     ["from", a] => angle(a)?,
@@ -625,19 +771,92 @@ fn position(words: &[&str]) -> Result<[Pos; 2], ParseGradientError> {
     }
 }
 
-/// One stop argument: a color and up to two positions (two make two stops).
-fn parse_stops(arg: &str) -> Result<Vec<GradientStop>, ParseGradientError> {
+/// One stop argument: a color and up to two positions (two make two stops), each with its
+/// place in pixels when it was written as a length.
+fn parse_stops(arg: &str) -> Result<Vec<(GradientStop, Option<f32>)>, ParseGradientError> {
     let words = split_top(arg, ' ');
     let (first, rest) = words.split_first().ok_or_else(|| err("empty stop"))?;
     let (color, alpha) = parse_color(first)?;
     let stop = GradientStop { color, alpha, at: None };
-    let fraction =
-        |w: &str| number(w, "%").map(|p| p / 100.0).ok_or_else(|| err(&format!("bad stop position `{w}`")));
+    let placed = |w: &str| match length(w) {
+        Ok(Pos::Fraction(f)) => Ok((stop.at(f), None)),
+        Ok(Pos::Px(p)) => Ok((stop, Some(p))),
+        Err(_) => Err(err(&format!("bad stop position `{w}`"))),
+    };
     match rest {
-        [] => Ok(vec![stop]),
-        [a] => Ok(vec![stop.at(fraction(a)?)]),
-        [a, b] => Ok(vec![stop.at(fraction(a)?), stop.at(fraction(b)?)]),
+        [] => Ok(vec![(stop, None)]),
+        [a] => Ok(vec![placed(a)?]),
+        [a, b] => Ok(vec![placed(a)?, placed(b)?]),
         _ => Err(err(&format!("bad stop `{arg}`"))),
+    }
+}
+
+/// Most stops a repeating gradient is laid out with before it fills with its average color.
+const MAX_REPEATED_STOPS: usize = 4096;
+
+/// `stops` (one period, in order) laid end to end to cover `0..=hi`, or two stops of their
+/// average color when the period is empty or would take more than [`MAX_REPEATED_STOPS`].
+fn repeat_stops(stops: Vec<(f32, Color)>, hi: f32) -> Vec<(f32, Color)> {
+    let (Some(&(first, _)), Some(&(last, _))) = (stops.first(), stops.last()) else { return stops };
+    let period = last - first;
+    let copies = |p: f32| {
+        let lo = (-first / p).floor();
+        let up = ((hi - last) / p).ceil();
+        (lo, up)
+    };
+    if period > hi * 1e-6 && period.is_finite() {
+        let (lo, up) = copies(period);
+        let count = up - lo + 1.0;
+        if count.is_finite() && count >= 1.0 && count * stops.len() as f32 <= MAX_REPEATED_STOPS as f32 {
+            let mut out = Vec::with_capacity(count as usize * stops.len());
+            let mut m = lo;
+            while m <= up {
+                out.extend(stops.iter().map(|&(a, c)| (a + m * period, c)));
+                m += 1.0;
+            }
+            return out;
+        }
+    }
+    let avg = average_color(&stops);
+    vec![(0.0, avg), (hi, avg)]
+}
+
+/// The average color along `stops` (premultiplied, each span weighted by its length; an
+/// empty span averages the stops themselves).
+fn average_color(stops: &[(f32, Color)]) -> Color {
+    let pre = |c: Color| [c.r * c.a, c.g * c.a, c.b * c.a, c.a];
+    let (mut sum, mut weight) = ([0.0f32; 4], 0.0f32);
+    for w in stops.windows(2) {
+        if let [(a, ca), (b, cb)] = w {
+            let span = b - a;
+            if span > 0.0 {
+                let (pa, pb) = (pre(*ca), pre(*cb));
+                for ((acc, x), y) in sum.iter_mut().zip(pa).zip(pb) {
+                    *acc += (x + y) / 2.0 * span;
+                }
+                weight += span;
+            }
+        }
+    }
+    if weight <= 0.0 || !weight.is_finite() {
+        sum = [0.0; 4];
+        for (_, c) in stops {
+            for (acc, x) in sum.iter_mut().zip(pre(*c)) {
+                *acc += x;
+            }
+        }
+        weight = stops.len().max(1) as f32;
+    }
+    let [r, g, b, a] = sum.map(|v| v / weight);
+    if a > 0.0 {
+        Color {
+            r: (r / a).clamp(0.0, 1.0),
+            g: (g / a).clamp(0.0, 1.0),
+            b: (b / a).clamp(0.0, 1.0),
+            a: a.clamp(0.0, 1.0),
+        }
+    } else {
+        Color::TRANSPARENT
     }
 }
 
@@ -1036,5 +1255,86 @@ mod tests {
         let long = "x".repeat(MAX_CUSTOM_NAME + 1);
         assert!(Gradient::parse(&format!("linear-gradient(var(--{long}), #000)")).is_err());
         assert!(Gradient::parse("linear-gradient(var(--gold), #000)").is_ok());
+    }
+
+    #[test]
+    fn pixel_stops_are_measured_along_the_line_of_the_box() {
+        let t = theme();
+        let g = Gradient::parse("linear-gradient(to right, #000 20px, #f00 3rem, #fff 50%)")
+            .unwrap_or_else(|e| unreachable!("{e:?}"));
+        assert!(matches!(g, Gradient::PixelStops { .. }), "{g:?}");
+        let at = |w: f32| g.stops_in(&t, Size::new(w, 10.0)).iter().map(|s| s.0).collect::<Vec<_>>();
+        // 20 px and 48 px (3rem) are fractions of the line, which the % stop is not.
+        assert_eq!(at(200.0), vec![0.1, 0.24, 0.5]);
+        assert_eq!(at(400.0), vec![0.05, 0.12, 0.5]);
+        // Along a radial gradient's horizontal radius.
+        let r = Gradient::parse("radial-gradient(circle 40px at 50% 50%, #000 10px, #fff 40px)")
+            .unwrap_or_else(|e| unreachable!("{e:?}"));
+        assert_eq!(
+            r.stops_in(&t, Size::new(100.0, 100.0)).iter().map(|s| s.0).collect::<Vec<_>>(),
+            vec![0.25, 1.0]
+        );
+        // A conic gradient has no length to measure.
+        assert!(Gradient::parse("conic-gradient(#000 10px, #fff)").is_err());
+        // The builder gives the same as the text.
+        let built =
+            Gradient::linear(90.0, [GradientStop::new(Color::BLACK), GradientStop::new(Color::WHITE)])
+                .stop_px(0, 20.0)
+                .stop_px(1, 100.0);
+        let from_css = Gradient::parse("linear-gradient(90deg, #000 20px, #fff 100px)")
+            .unwrap_or_else(|e| unreachable!("{e:?}"));
+        assert_eq!(built.stops_in(&t, Size::new(200.0, 10.0)), from_css.stops_in(&t, Size::new(200.0, 10.0)));
+    }
+
+    #[test]
+    fn repeating_gradients_repeat_their_period_over_the_box() {
+        let t = theme();
+        // Stripes: black 0 to 10 px, white 10 to 20 px, over 50 px.
+        let g =
+            Gradient::parse("repeating-linear-gradient(90deg, #000 0px, #000 10px, #fff 10px, #fff 20px)")
+                .unwrap_or_else(|e| unreachable!("{e:?}"));
+        assert!(g.is_repeating());
+        let stops = g.stops_in(&t, Size::new(50.0, 10.0));
+        assert!(stops.windows(2).all(|w| matches!(w, [a, b] if a.0 <= b.0)), "in order: {stops:?}");
+        assert_eq!((stops.first().map(|s| s.0), stops.last().map(|s| s.0)), (Some(0.0), Some(1.0)));
+        let color_at = |x: f32| {
+            let f = x / 50.0;
+            let i = stops.iter().position(|s| s.0 > f).unwrap_or(stops.len());
+            stops.get(i.saturating_sub(1)).map_or(-1.0, |s| s.1.r)
+        };
+        for (x, want) in [(5.0, 0.0), (15.0, 1.0), (25.0, 0.0), (35.0, 1.0), (45.0, 0.0)] {
+            assert_eq!(color_at(x), want, "at {x} px: {stops:?}");
+        }
+        // A period that starts before 0 is shifted back to cover the start.
+        let off = Gradient::parse("repeating-linear-gradient(90deg, #000 30%, #fff 80%)")
+            .unwrap_or_else(|e| unreachable!("{e:?}"));
+        let s = off.stops_in(&t, Size::new(100.0, 10.0));
+        assert_eq!(s.first().map(|s| s.0), Some(0.0));
+        assert!(
+            s.first().is_some_and(|s| (s.1.r - 0.4).abs() < 1e-3),
+            "0 is 40% of the way through a period: {s:?}"
+        );
+        // Radial: the range runs to the farthest corner, which the shape grows to reach.
+        let r = Gradient::parse("repeating-radial-gradient(circle 10px at 0 0, #000, #fff 10px)")
+            .unwrap_or_else(|e| unreachable!("{e:?}"));
+        let size = Size::new(30.0, 40.0);
+        let GradientGeometry::Radial { radii, .. } = r.geometry(size) else { unreachable!() };
+        assert!((radii.x - 50.0).abs() < 1e-3, "out to the far corner, 50 px: {radii:?}");
+        assert_eq!(r.stops_in(&t, size).len(), 10, "five periods of two stops");
+    }
+
+    #[test]
+    fn a_repeating_gradient_too_fine_to_draw_fills_with_its_average() {
+        let t = theme();
+        // An empty period, and one that needs a million stops: both the average grey.
+        for css in [
+            "repeating-linear-gradient(90deg, #000 10px, #fff 10px)",
+            "repeating-linear-gradient(90deg, #000 0, #fff 0.001px)",
+        ] {
+            let g = Gradient::parse(css).unwrap_or_else(|e| unreachable!("{e:?}"));
+            let s = g.stops_in(&t, Size::new(1000.0, 10.0));
+            assert_eq!(s.len(), 2, "{css}: {s:?}");
+            assert!(s.iter().all(|(_, c)| (c.r - 0.5).abs() < 1e-3), "{css}: {s:?}");
+        }
     }
 }
