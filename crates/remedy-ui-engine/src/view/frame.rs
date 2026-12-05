@@ -690,10 +690,14 @@ impl Walk<'_> {
             if opens {
                 self.space = None;
                 // The root and the planes in its space, farthest first; a stable sort keeps
-                // the order they were drawn in for planes at one depth.
-                let mut planes: Vec<(f32, Layer)> = self.hoisted.drain(first..).collect();
-                planes.push((crate::view::space3d::root_depth(d, size), layer));
-                planes.sort_by(|a, b| a.0.total_cmp(&b.0));
+                // the tree's order for planes at one depth (the root first, so a child lying
+                // where its parent does is drawn over it, as on the web).
+                let mut planes: Vec<(f32, Layer)> = vec![(crate::view::space3d::root_depth(d, size), layer)];
+                planes.extend(self.hoisted.drain(first..));
+                // Depths are compared to 1/64 px, so float noise in composed turns (a face
+                // turned back flat over its parent) doesn't reorder planes that lie together.
+                let level = |d: f32| (d * 64.0).round() + 0.0; // -0 is +0
+                planes.sort_by(|a, b| level(a.0).total_cmp(&level(b.0)));
                 b.children.extend(planes.into_iter().map(|(_, l)| l));
             } else {
                 b.children.push(layer);

@@ -259,6 +259,11 @@ impl El {
         self
     }
 
+    /// Whether its turned children share its 3D space ([`El::preserve_3d`]).
+    pub fn preserves_3d(&self) -> bool {
+        self.ui.0.borrow().els.get(&self.id).is_some_and(|d| d.preserve3d)
+    }
+
     /// Lets its turned children share its 3D space (CSS `transform-style: preserve-3d`): each
     /// is turned in 3D on top of this element's turn and seen through this element's camera,
     /// instead of being drawn flat into it, and they are drawn farthest first (planes are not
@@ -385,4 +390,85 @@ pub fn overview(index: usize, count: usize, selected: usize, spread: f32) -> Tra
         .depth(-away * spread * 0.6)
         .rotate_y(-offset.clamp(-1.0, 1.0) * 40.0)
         .rotate_x(if offset == 0.0 { 0.0 } else { 6.0 })
+}
+
+/// A face of a cube ([`cube_face`], [`cube`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CubeFace {
+    /// Towards the viewer.
+    Front,
+    /// The right side.
+    Right,
+    /// Away from the viewer, facing out the back.
+    Back,
+    /// The left side.
+    Left,
+    /// The top.
+    Top,
+    /// The bottom.
+    Bottom,
+}
+
+impl CubeFace {
+    /// Every face, in the order [`cube`] takes them.
+    pub const ALL: [CubeFace; 6] =
+        [CubeFace::Front, CubeFace::Right, CubeFace::Back, CubeFace::Left, CubeFace::Top, CubeFace::Bottom];
+}
+
+/// The transform that stands a `size` × `size` element as `face` of a cube `size` across
+/// centered on it, facing out, in a parent that [preserves 3D](El::preserve_3d) (the faces
+/// laid over each other in the parent's box). Turn the parent to turn the cube.
+pub fn cube_face(face: CubeFace, size: f32) -> Transform3d {
+    let h = if size.is_finite() { size.max(0.0) / 2.0 } else { 0.0 };
+    match face {
+        CubeFace::Front => Transform3d::new().depth(h),
+        CubeFace::Right => Transform3d::new().rotate_y(90.0).translate(h, 0.0),
+        CubeFace::Back => Transform3d::new().rotate_y(180.0).depth(-h),
+        CubeFace::Left => Transform3d::new().rotate_y(-90.0).translate(-h, 0.0),
+        CubeFace::Top => Transform3d::new().rotate_x(90.0).translate(0.0, -h),
+        CubeFace::Bottom => Transform3d::new().rotate_x(-90.0).translate(0.0, h),
+    }
+}
+
+/// Side `index` of a prism of `count` sides, each `width` wide, standing round the vertical
+/// axis and facing out, turned `spin` degrees, in a parent that [preserves 3D](El::preserve_3d)
+/// (sides laid over each other in the parent's box): a carousel whose cards sort by depth with
+/// their neighbors, a rotating banner. With 4 sides of the parent's width it is a cube without
+/// a top and bottom.
+pub fn prism_side(index: usize, count: usize, width: f32, spin: f32) -> Transform3d {
+    let n = count.max(3) as f32;
+    let w = if width.is_finite() { width.max(0.0) } else { 0.0 };
+    // The distance from the axis to each side's middle.
+    let apothem = w / 2.0 / (std::f32::consts::PI / n).tan();
+    let angle = index as f32 * 360.0 / n + if spin.is_finite() { spin } else { 0.0 };
+    Transform3d::new().origin(Origin3d::CENTER.depth(-apothem)).depth(apothem).rotate_y(angle)
+}
+
+/// A cube `size` across: a `size` × `size` element that [preserves 3D](El::preserve_3d), with
+/// `faces` stood as its faces in [`CubeFace::ALL`]'s order (front, right, back, left, top,
+/// bottom), each sized to the cube and laid over the others. Turn the element it returns
+/// (`set_transform_3d`, `animate`, `tilt_on_hover`) to turn the cube; give it a perspective of
+/// its own (`Transform3d::perspective`) or its parent a
+/// [`shared_perspective`](El::shared_perspective).
+pub fn cube(ui: &crate::view::Ui, size: f32, faces: [El; 6]) -> El {
+    let px = remedy_ui_core::layout::Length::Px(size);
+    let mut cube = ui
+        .el("cube")
+        .layout(|l| {
+            l.width = px;
+            l.height = px;
+        })
+        .preserve_3d(true);
+    cube.set_transform_3d(Transform3d::new());
+    for (face, el) in CubeFace::ALL.into_iter().zip(faces) {
+        let el = el.layout(|l| {
+            l.position = remedy_ui_core::layout::Position::Absolute;
+            l.width = px;
+            l.height = px;
+        });
+        el.set_transform_3d(cube_face(face, size));
+        cube = cube.child(el);
+    }
+    cube
 }

@@ -10,6 +10,11 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- Shared 3D space helpers in `view::space3d`: `cube` builds a cube from six faces,
+  `cube_face` gives one face's turn (`CubeFace`, non-exhaustive) and `prism_side` places side
+  `i` of an `n`-sided ring; `El::preserves_3d` reads the flag. Scripted widgets: a turned
+  element's `preserve3d = true` key is `El::preserve_3d` (`script::Turn` gains `preserve3d`;
+  the struct is non-exhaustive). Checked in Firefox and Chrome on the CPU and WebGL2.
 - Reference-scene benchmarks: `cargo xtask bench` times start-up, first frame, an idle
   frame, scrolling a 100,000-row list and three 3D scenes in a release build and fails when a
   scene is more than 25% slower than the baseline saved in `docs/benchmarks/` for the machine
@@ -47,6 +52,10 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 - The RemedyOS shell port draws soft shadows (`Shadow`, primitive kind 9) for popups and panels.
 
 ### Changed
+
+- In a shared 3D space, planes at the same depth (to 1/64 px) are drawn in tree order, the
+  parent first: a child turned back flat over its parent is drawn over it, as on the web.
+  Before, float noise in the composed turns could put it behind.
 
 - Start-up: windows with system fonts share one listing of them and the fallbacks every
   text asks for, resolved once per UI thread (fontconfig, DirectWrite, Core Text). Before, each

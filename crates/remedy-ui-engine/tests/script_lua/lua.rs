@@ -844,6 +844,31 @@ fn computed_values_shown_are_worked_out_inside_the_render_call() {
 }
 
 #[test]
+fn a_lua_cube_shares_its_parents_3d_space() {
+    let src = r#"
+        local spin = ui.signal(20)
+        local function face(t, label) t[1] = ui.text(label); return ui.column(t) end
+        ui.mount(ui.column{ rotate_x = -20, rotate_y = spin, perspective = 900, preserve3d = true,
+            face({ depth = 100 }, "Front"),
+            face({ rotate_y = 90, depth = 0 }, "Right"),
+            ui.button("Spin", function() spin:set(spin:get() + 90) end) })
+        return { name = "Cube" }"#;
+    let mut w = load(src).must("loads");
+    let n = render(&mut w).must("renders");
+    let Node::Turned { turn, child } = &n else { unreachable!("{n:?}") };
+    assert!(turn.preserve3d, "{turn:?}");
+    assert_eq!(turn.rotate_y, 20.0);
+    let faces = children(child);
+    assert!(
+        matches!(faces.first(), Some(Node::Turned { turn, .. }) if turn.depth == 100.0 && !turn.preserve3d)
+    );
+    w.act(Action(0)).must("spins");
+    let n = render(&mut w).must("renders again");
+    let Node::Turned { turn, .. } = &n else { unreachable!("{n:?}") };
+    assert!(turn.preserve3d && turn.rotate_y == 110.0, "{turn:?}");
+}
+
+#[test]
 fn elements_turn_in_3d_from_lua_and_follow_a_signal() {
     let src = r#"
         local turn = ui.signal(0)

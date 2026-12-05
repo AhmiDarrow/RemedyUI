@@ -656,6 +656,9 @@ pub struct Turn {
     /// absent, or `"none"`) jumps; a pace eases there on the host, at the display's rate and
     /// with no script running between frames.
     pub motion: Option<TurnMotion>,
+    /// Its turned children share its 3D space instead of being drawn flat into it,
+    /// `preserve3d: true` (`El::preserve_3d`).
+    pub preserve3d: bool,
 }
 
 /// How a [`Turn`] that changes between renders moves to its new value (`motion` in a
@@ -672,10 +675,11 @@ pub enum TurnMotion {
 }
 
 /// The keys a [`Turn`] is read from.
-const TURN_KEYS: [&str; 8] =
-    ["rotate_x", "rotate_y", "rotate_z", "depth", "perspective", "backface", "tilt", "motion"];
+const TURN_KEYS: [&str; 9] =
+    ["rotate_x", "rotate_y", "rotate_z", "depth", "perspective", "backface", "tilt", "motion", "preserve3d"];
 
-/// The keys that turn an element: `motion` alone (how a turn moves) turns nothing.
+/// The keys that turn an element: `motion` (how a turn moves) or `preserve3d` (how its
+/// children turn) alone turns nothing.
 const TURNING_KEYS: [&str; 7] =
     ["rotate_x", "rotate_y", "rotate_z", "depth", "perspective", "backface", "tilt"];
 
@@ -715,7 +719,15 @@ impl Turn {
             },
             Some(other) => return Err(ScriptError::Shape(format!("motion is a word, not {other}"))),
         };
+        let preserve3d = match t.get("preserve3d") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(other) => {
+                return Err(ScriptError::Shape(format!("preserve3d is true or false, not {other}")));
+            }
+        };
         Ok(Some(Self {
+            preserve3d,
             rotate_x: n("rotate_x", -3600.0, 3600.0),
             rotate_y: n("rotate_y", -3600.0, 3600.0),
             rotate_z: n("rotate_z", -3600.0, 3600.0),
@@ -1156,6 +1168,16 @@ mod tests {
         assert_eq!(still.map(|d| d.node), Ok(Node::Divider));
         let bad =
             describe(&json!({ "kind": "divider", "rotate_y": 1, "motion": "warp" }), &Limits::default());
+        assert!(matches!(bad, Err(ScriptError::Shape(_))), "{bad:?}");
+        // Children sharing its 3D space: a flag that turns nothing alone; anything but a
+        // boolean is refused.
+        let space =
+            describe(&json!({ "kind": "column", "rotate_x": -20, "preserve3d": true }), &Limits::default());
+        assert!(matches!(space.map(|d| d.node), Ok(Node::Turned { turn, .. }) if turn.preserve3d));
+        let flat = describe(&json!({ "kind": "divider", "preserve3d": true }), &Limits::default());
+        assert_eq!(flat.map(|d| d.node), Ok(Node::Divider));
+        let bad =
+            describe(&json!({ "kind": "divider", "rotate_y": 1, "preserve3d": "yes" }), &Limits::default());
         assert!(matches!(bad, Err(ScriptError::Shape(_))), "{bad:?}");
     }
 
