@@ -284,3 +284,174 @@ fn nested_turns_hit_through_both() {
     let back = button.local_point(shown).unwrap_or_else(|| unreachable!("on the button"));
     assert!((back.x - 20.0).abs() < 0.05 && (back.y - 15.0).abs() < 0.05, "{back:?}");
 }
+
+const BLUE: Color = Color { r: 30.0 / 255.0, g: 30.0 / 255.0, b: 220.0 / 255.0, a: 1.0 };
+
+fn is_blue(p: [u8; 4]) -> bool {
+    p[2] > 180 && p[0] < 80 && p[1] < 80
+}
+
+/// A blue face filling the [`scene`] card, turned 45° one way while the card turns 45° the
+/// other; and the face.
+fn counter_turned(ui: &Ui, preserve: bool) -> El {
+    let face = sized(ui.el("face"), 100.0, 80.0).style(Style::new().background(BLUE));
+    let card = scene(ui, face.clone()).preserve_3d(preserve);
+    card.set_transform_3d(Transform3d::new().rotate_y(-45.0));
+    face.set_transform_3d(Transform3d::new().rotate_y(45.0));
+    face
+}
+
+#[test]
+fn preserving_3d_composes_a_childs_turn_with_its_parents() {
+    let first = ui();
+    let _ = counter_turned(&first, true);
+    let ui = first;
+    let mut w = Window::new();
+    w.frame(&ui);
+    // The turns cancel in 3D: the face lies flat, as wide as the card.
+    assert!(is_blue(w.px(103, 150)) && is_blue(w.px(196, 150)), "{:?} {:?}", w.px(103, 150), w.px(196, 150));
+
+    let ui = self::ui();
+    let _ = counter_turned(&ui, false);
+    let mut w = Window::new();
+    w.frame(&ui);
+    // Flattened, the face is drawn turned into the card, which turns again: narrower.
+    assert!(is_blue(w.px(150, 150)));
+    assert!(!is_blue(w.px(196, 150)) && !is_blue(w.px(103, 150)));
+}
+
+#[test]
+fn preserving_3d_draws_what_is_behind_the_parent_behind_it() {
+    let draw = |preserve: bool| {
+        let ui = ui();
+        let face = sized(ui.el("face"), 100.0, 80.0).style(Style::new().background(BLUE));
+        let card = scene(&ui, face.clone()).preserve_3d(preserve);
+        card.set_transform_3d(Transform3d::new().rotate_y(10.0));
+        face.set_transform_3d({
+            let mut t = Transform3d::new();
+            t.depth = -30.0;
+            t
+        });
+        let mut w = Window::new();
+        w.frame(&ui);
+        w.px(150, 150)
+    };
+    assert!(is_red(draw(true)), "pushed back, the face is behind the card: {:?}", draw(true));
+    assert!(is_blue(draw(false)), "flattened, a child is always drawn over its parent");
+}
+
+#[test]
+fn hit_testing_follows_a_preserved_3d_child() {
+    let ui = ui();
+    let face = counter_turned(&ui, true);
+    let mut w = Window::new();
+    w.frame(&ui);
+    let tree = ui.tree();
+    assert_eq!(tree.hit_test(Point::new(196.0, 150.0)), Some(face.id()), "where the face shows, flat");
+    let p = face.local_point(Point::new(196.0, 150.0)).unwrap_or_else(|| unreachable!("on the face"));
+    assert!((p.x - 96.0).abs() < 0.5 && (p.y - 40.0).abs() < 0.5, "{p:?}");
+}
+
+#[test]
+fn opacity_flattens_a_preserved_3d_space() {
+    let ui = ui();
+    let face = sized(ui.el("face"), 100.0, 80.0).style(Style::new().background(BLUE));
+    let card = scene(&ui, face.clone()).preserve_3d(true).style(Style::new().background(RED).opacity(0.99));
+    card.set_transform_3d(Transform3d::new().rotate_y(-45.0));
+    face.set_transform_3d(Transform3d::new().rotate_y(45.0));
+    let mut w = Window::new();
+    w.frame(&ui);
+    assert!(!is_blue(w.px(196, 150)), "as on the web, see-through groups draw flat");
+}
+
+/// A cube of six coloured faces, 80 on a side, turned to show three; its colours, front,
+/// right, top, back, left, bottom.
+const FACES: [[u8; 3]; 6] = [[230, 40, 40], [40, 200, 40], [40, 40, 230], [230, 230, 40], [230, 40, 230], [40, 230, 230]];
+
+fn cube(ui: &Ui, preserve: bool) {
+    let face = |i: usize, f: fn(Transform3d) -> Transform3d| {
+        let [r, g, b] = FACES[i];
+        let el = ui
+            .el("face")
+            .layout(|l| {
+                l.position = remedy_ui_core::layout::Position::Absolute;
+                l.width = Length::Px(80.0);
+                l.height = Length::Px(80.0);
+            })
+            .style(Style::new().background(Color::rgb8(r, g, b)));
+        el.set_transform_3d(f(Transform3d::new()));
+        el
+    };
+    let cube = sized(ui.el("cube"), 80.0, 80.0).preserve_3d(preserve);
+    cube.set_transform_3d(
+        Transform3d::new().rotate_x(-25.0).rotate_y(35.0).perspective(Perspective::Distance(400.0)),
+    );
+    // The back face last: flattened, it would be drawn over the front.
+    let cube = cube
+        .child(face(0, |t| t.depth(40.0)))
+        .child(face(1, |t| t.rotate_y(90.0).translate(40.0, 0.0)))
+        .child(face(2, |t| t.rotate_x(90.0).translate(0.0, -40.0)))
+        .child(face(4, |t| t.rotate_y(-90.0).translate(-40.0, 0.0)))
+        .child(face(5, |t| t.rotate_x(-90.0).translate(0.0, 40.0)))
+        .child(face(3, |t| t.rotate_y(180.0).depth(-40.0)));
+    ui.root().child(
+        ui.el("column")
+            .column()
+            .child(sized(ui.el("spacer"), 1.0, 110.0))
+            .child(ui.el("row").row().child(sized(ui.el("spacer"), 110.0, 1.0)).child(cube)),
+    );
+}
+
+/// How many pixels of each face's colour a frame shows.
+fn face_counts(f: &Frame) -> [usize; 6] {
+    let mut n = [0; 6];
+    for p in f.pixels.as_chunks::<4>().0 {
+        for (i, c) in FACES.iter().enumerate() {
+            if c.iter().zip(p.iter()).all(|(a, b)| a.abs_diff(*b) <= 6) {
+                n[i] += 1;
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn a_preserved_3d_cube_shows_its_three_near_faces() {
+    let ui = ui();
+    cube(&ui, true);
+    let mut w = Window::new();
+    w.frame(&ui);
+    let n = face_counts(w.last.as_ref().unwrap_or_else(|| unreachable!("drew")));
+    let shown = n.iter().filter(|&&c| c > 300).count();
+    assert_eq!(shown, 3, "three faces show: {n:?}");
+    assert_eq!(n[3], 0, "the back face is hidden behind the front: {n:?}");
+
+    let ui = self::ui();
+    cube(&ui, false);
+    let mut w = Window::new();
+    w.frame(&ui);
+    let n = face_counts(w.last.as_ref().unwrap_or_else(|| unreachable!("drew")));
+    assert!(n[3] > 300, "flattened, the back face is drawn last, over the front: {n:?}");
+}
+
+#[cfg(feature = "render-gpu")]
+#[test]
+fn a_preserved_3d_cube_draws_alike_on_the_gpu() {
+    use remedy_ui_engine::render_gpu::{GpuCompositor, GpuContext, GpuRenderer, LadderOptions};
+    let ui = ui();
+    cube(&ui, true);
+    let f = ui.frame(SIZE, 1.0);
+    let mut comp = Compositor::new(W, H, 1.0, ScrollPhysics::CLAMPED);
+    if let Some(l) = f.layers {
+        comp.commit(l);
+    }
+    let plan = comp.frame(Duration::ZERO);
+    let cpu = CpuCompositor::new().present(&plan, W, H, Color::BLACK).unwrap_or_else(|e| unreachable!("{e}"));
+    let ctx = GpuContext::new(&LadderOptions::default()).unwrap_or_else(|e| unreachable!("{e}"));
+    let mut gpu = GpuCompositor::new(GpuRenderer::new(ctx, None), LadderOptions::default());
+    let g = gpu.present_to_frame(&plan, W, H, Color::BLACK).unwrap_or_else(|e| unreachable!("{e}"));
+    let (cn, gn) = (face_counts(&cpu), face_counts(&g));
+    for i in 0..6 {
+        assert!(cn[i].abs_diff(gn[i]) <= cn[i] / 20 + 40, "face {i}: CPU {cn:?}, GPU {gn:?}");
+    }
+}
