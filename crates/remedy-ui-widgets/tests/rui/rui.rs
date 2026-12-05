@@ -521,3 +521,30 @@ fn elements_turn_in_3d_from_markup() {
     let t = el.transform_3d_now().must("turned");
     assert!((t.rotate_y - 20.0).abs() < 1e-4 && t.backface == Backface::Hidden, "{t:?}");
 }
+
+#[test]
+fn a_turned_element_shares_its_3d_space_from_markup() {
+    let ui = ui();
+    let src =
+        "column(rotate_y: 30, perspective: 600, preserve3d: true) { text(text: \"Face\", rotate_y: -30) }";
+    let m = Markup::parse("cube.rui", src).must("parses");
+    check(&m, &Scope::new(), &Widgets::new()).must("checks");
+    let el = build_markup(&ui, &m, &Scope::new(), &Widgets::new()).must("builds");
+    let _ = ui.root().child(el.clone());
+    frame(&ui);
+    assert!(el.preserves_3d(), "preserve3d: true shares the 3D space");
+    // Off unless asked for, and only a switch is taken.
+    let flat = build_markup(
+        &ui,
+        &Markup::parse("f.rui", "column(rotate_y: 30) { spacer }").must("parses"),
+        &Scope::new(),
+        &Widgets::new(),
+    )
+    .must("builds");
+    assert!(!flat.preserves_3d());
+    let bad = Markup::parse("b.rui", "column(preserve3d: \"yes\") { spacer }").must("parses");
+    assert!(check(&bad, &Scope::new(), &Widgets::new()).is_err());
+    // The compiled screen asks for the same.
+    let rust = codegen::compile_in(codegen::DIRECT_ROOT, "cube.rui", src, &[]).must("compiles");
+    assert!(rust.contains("preserve3d: true"), "{rust}");
+}

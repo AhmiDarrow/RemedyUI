@@ -10,6 +10,11 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- Markup: every `.rui` element takes `preserve3d: true` (`El::preserve_3d`), so a screen can
+  build a cube or a ring of cards in one 3D space, interpreted or compiled.
+  `remedy_ui_markup::rt::Common` gains `preserve3d` (generated code fills the rest with
+  `Default`; hand-written `Common` literals add `preserve3d: false` or `..Default::default()`).
+
 - Shared 3D space helpers in `view::space3d`: `cube` builds a cube from six faces,
   `cube_face` gives one face's turn (`CubeFace`, non-exhaustive) and `prism_side` places side
   `i` of an `n`-sided ring; `El::preserves_3d` reads the flag. Scripted widgets: a turned
