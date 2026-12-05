@@ -43,7 +43,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
         };
         if target != "web" {
-            sign_updates(&mut artifacts)?;
+            sign_updates(&mut artifacts, &p.version)?;
         }
         println!("Packaged {} {} for {target}:", p.name, p.version);
         for a in &artifacts {
@@ -139,7 +139,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     artifacts.push(zip_path);
 
     // 6. Update signatures.
-    sign_updates(&mut artifacts)?;
+    sign_updates(&mut artifacts, &p.version)?;
 
     println!("Packaged {} {}:", p.name, p.version);
     for a in &artifacts {
@@ -152,12 +152,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
 }
 
 /// Adds a `.sig` for each file when `REMEDY_UPDATE_KEY` names a key.
-fn sign_updates(artifacts: &mut Vec<PathBuf>) -> Result<(), String> {
+fn sign_updates(artifacts: &mut Vec<PathBuf>, version: &str) -> Result<(), String> {
     let Some(key) = std::env::var_os("REMEDY_UPDATE_KEY") else { return Ok(()) };
     let password = std::env::var("REMEDY_UPDATE_KEY_PASSWORD").ok();
     let sk = secret_key(Path::new(&key), password).map_err(|e| format!("REMEDY_UPDATE_KEY: {e}"))?;
     for a in artifacts.clone() {
-        artifacts.push(sign_update(&a, &sk)?);
+        artifacts.push(sign_update(&a, version, &sk)?);
     }
     Ok(())
 }
@@ -185,10 +185,12 @@ fn secret_key(path: &Path, password: Option<String>) -> Result<minisign::SecretK
     }
 }
 
-/// Writes `<file>.sig`: a minisign signature the updater checks against the app's key.
-pub fn sign_update(file: &Path, sk: &minisign::SecretKey) -> Result<PathBuf, String> {
+/// Writes `<file>.sig`: a minisign signature the updater checks against the app's key. Its
+/// signed comment names the file and its version, so an old release cannot pass as a new one.
+pub fn sign_update(file: &Path, version: &str, sk: &minisign::SecretKey) -> Result<PathBuf, String> {
     let data = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let comment = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let comment = format!("{name}\tversion:{version}");
     let sig = minisign::sign(None, sk, data, Some(comment.as_str()), None).map_err(|e| e.to_string())?;
     let sig_path = PathBuf::from(format!("{}.sig", file.display()));
     std::fs::write(&sig_path, sig.to_string()).map_err(|e| e.to_string())?;
@@ -481,6 +483,9 @@ AppId={id}
 AppName={name}
 AppVersion={version}
 AppPublisher={publisher}
+; The installer's own version, which its signature covers: the updater checks it.
+VersionInfoVersion={numbers}
+VersionInfoProductTextVersion={version}
 AppComments={description}
 DefaultDirName={{localappdata}}\Programs\{name}
 DisableProgramGroupPage=yes
@@ -530,6 +535,8 @@ Filename: "{{app}}\{exe_name}"; Description: "{{cm:LaunchProgram,{name_esc}}}"; 
         name = iss_string(&p.name),
         name_esc = p.name.replace(',', "%2c").replace('}', "%7d"),
         version = iss_string(&p.version),
+        // Windows' numbers have no prerelease part.
+        numbers = p.version.split(['-', '+']).next().unwrap_or_default(),
         publisher = iss_string(&p.publisher),
         description = iss_string(&p.description),
         out = out.display(),
@@ -700,14 +707,17 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let file = dir.join("app_1.0.0_x64-setup.exe");
         let _ = std::fs::write(&file, b"installer bytes");
-        let sig_path = sign_update(&file, &kp.sk).unwrap_or_default();
+        let sig_path = sign_update(&file, "1.0.0", &kp.sk).unwrap_or_default();
         let text = std::fs::read_to_string(&sig_path).unwrap_or_default();
         let sig = minisign::SignatureBox::from_string(&text);
         let ok = sig.and_then(|s| {
             minisign::verify(&kp.pk, &s, std::io::Cursor::new(b"installer bytes"), true, false, false)
         });
         assert!(ok.is_ok(), "{ok:?}");
-        assert!(text.contains("app_1.0.0_x64-setup.exe"), "the file name is the trusted comment");
+        assert!(
+            text.contains("trusted comment: app_1.0.0_x64-setup.exe\tversion:1.0.0\n"),
+            "the updater reads the version there: {text}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -729,6 +739,10 @@ mod tests {
             Path::new("C:/x/app.ico"),
             Path::new("C:/out"),
             "notes_1.2.3_x64-setup",
+        );
+        assert!(
+            iss.contains("\nVersionInfoVersion=1.2.3\nVersionInfoProductTextVersion=1.2.3-beta.1\n"),
+            "the installer says its version: {iss}"
         );
         assert!(iss.contains("AppId=app.remedy.notes") && iss.contains("PrivilegesRequired=lowest"), "{iss}");
         assert!(

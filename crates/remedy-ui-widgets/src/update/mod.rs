@@ -16,6 +16,17 @@
 //! installer's Authenticode signer pinned by thumbprint. An app that wants hashes alone on
 //! its own server signs its feed's downloads with minisign instead.
 //!
+//! A feed cannot pass off an old release as a new one. The version a release claims must be
+//! the one its publisher signed, and never older than the running version:
+//!
+//! - with minisign, the signed ("trusted") comment holds `version:<version>`, as
+//!   `cargo remedy package` writes it, or names a file with the version in it
+//!   (`notes_1.2.0_x64-setup.exe`), as Tauri's signer and `minisign` do by default;
+//! - with an Authenticode publisher, it is the installer's own product version.
+//!
+//! A download signed with neither is refused. [`Trust::Checksums`] without a publisher signs
+//! nothing, so there the version is only the feed's word.
+//!
 //! The calls block; run them off the UI thread (`App::background`). A download is held in
 //! memory until it verifies, so one that is cancelled ([`download_with`]) or fails leaves
 //! nothing on disk; a file that fails its publisher check is deleted.
@@ -558,17 +569,91 @@ fn signature_text(sig: &str) -> String {
         .unwrap_or_else(|| t.to_owned())
 }
 
-/// Checks `bytes` against the release's signature and hash (the Authenticode publisher, for
-/// [`Trust::Checksums`], is checked on the saved file by [`download`]).
+/// Whether `text` names `version` as a whole: `notes_1.2.0_x64-setup.exe` names 1.2.0, not
+/// 2.0, 11.2.0 or 1.2.01, and a name with a prerelease is not its final release.
+fn names_version(text: &str, version: &semver::Version) -> bool {
+    const PRERELEASES: [&str; 9] =
+        ["alpha", "beta", "rc", "pre", "dev", "nightly", "preview", "canary", "snapshot"];
+    let wanted = version.to_string();
+    text.match_indices(&wanted).any(|(at, _)| {
+        let mut before = text.get(..at).unwrap_or_default().chars().rev();
+        let starts = match before.next() {
+            Some('v' | 'V') => !before.next().is_some_and(char::is_alphanumeric),
+            Some('.') => !before.next().is_some_and(|c| c.is_ascii_digit()),
+            Some(c) => !c.is_alphanumeric(),
+            None => true,
+        };
+        let mut after = text.get(at + wanted.len()..).unwrap_or_default().chars();
+        let ends = match after.next() {
+            Some('.') => !after.next().is_some_and(|c| c.is_ascii_digit()),
+            Some('-') => {
+                let word = after.as_str().to_ascii_lowercase();
+                !PRERELEASES.iter().any(|p| word.starts_with(p))
+            }
+            Some('+') => false,
+            Some(c) => !c.is_alphanumeric(),
+            None => true,
+        };
+        starts && ends
+    })
+}
+
+/// Checks that a signed ("trusted") minisign comment is for `version`.
+fn comment_is_for(comment: &str, version: &semver::Version) -> Result<(), UpdateError> {
+    let bad = |e: String| Err(UpdateError::Verification(e));
+    match comment.split('\t').find_map(|field| field.trim().strip_prefix("version:")) {
+        Some(signed) => match semver::Version::parse(signed.trim().trim_start_matches('v')) {
+            Ok(v) if v == *version => Ok(()),
+            _ => bad(format!("it is signed as version {signed}, not {version}")),
+        },
+        None if names_version(comment, version) => Ok(()),
+        None => bad(format!("its signature is not for version {version}")),
+    }
+}
+
+/// Checks that a signed installer's own product version (`1.2.0`, or Windows' four numbers)
+/// is `version`. One without a prerelease part stands for its prereleases too: installers
+/// often hold the numbers alone.
+fn product_is(product: Option<&str>, version: &semver::Version) -> Result<(), UpdateError> {
+    let Some(text) = product.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Err(UpdateError::Verification("the installer does not say which version it is".into()));
+    };
+    let numbers = text.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    let three = match text.rsplit_once('.') {
+        Some((three, _)) if numbers && three.split('.').count() == 3 => three,
+        _ => text,
+    };
+    match semver::Version::parse(three.trim_start_matches('v')) {
+        Ok(v)
+            if v == *version
+                || (v.pre.is_empty()
+                    && (v.major, v.minor, v.patch) == (version.major, version.minor, version.patch)) =>
+        {
+            Ok(())
+        }
+        _ => Err(UpdateError::Verification(format!("the installer is version {text}, not {version}"))),
+    }
+}
+
+/// Checks `bytes` against the release's signature and hash, and that the release is the
+/// version it was signed as and no older than the running one (see the module's notes). For
+/// [`Trust::Checksums`], the Authenticode publisher and the installer's version are checked on
+/// the saved file by [`download`].
 pub fn verify(cfg: &UpdateConfig, release: &Release, bytes: &[u8]) -> Result<(), UpdateError> {
     let bad = |e: String| UpdateError::Verification(e);
+    let claimed = version(&release.version)?;
+    if claimed < version(&cfg.current)? {
+        return Err(bad(format!("version {claimed} is older than the running {}", cfg.current)));
+    }
     match &cfg.trust {
         Trust::Minisign(public_key) => {
             let key = minisign_verify::PublicKey::from_base64(public_key.trim())
                 .map_err(|e| bad(format!("public key: {e}")))?;
             let sig = minisign_verify::Signature::decode(&signature_text(&release.signature))
                 .map_err(|e| bad(format!("signature: {e}")))?;
+            // This checks the trusted comment's own signature too, so what it says holds.
             key.verify(bytes, &sig, false).map_err(|e| bad(format!("signature does not match: {e}")))?;
+            comment_is_for(sig.trusted_comment(), &claimed)?;
         }
         Trust::Checksums { file, .. } if release.sha256.is_none() => {
             return Err(bad(format!("no checksum from {file}")));
@@ -643,6 +728,7 @@ pub fn download_with(
     std::fs::write(&path, &bytes).map_err(|e| UpdateError::Io(e.to_string()))?;
     if let Trust::Checksums { publisher: Some(thumbprint), .. } = &cfg.trust
         && let Err(e) = verify_publisher(&path, thumbprint)
+            .and_then(|()| product_is(os::product_version(&path).as_deref(), &version(&release.version)?))
     {
         let _ = std::fs::remove_file(&path);
         return Err(e);
@@ -965,6 +1051,33 @@ mod json_feed_tests {
         let mac = json_release_on(&v, "macos", "aarch64")?;
         assert!(mac.url.contains("aarch64"));
         assert_eq!(mac.signature, "mac-sig");
+        Ok(())
+    }
+
+    #[test]
+    fn an_installer_is_the_version_it_says() -> Result<(), UpdateError> {
+        let is = |product: Option<&str>, v: &str| version(v).and_then(|v| product_is(product, &v)).is_ok();
+        // Inno Setup pads its texts; Windows' numbers are four and hold no prerelease.
+        for (product, v) in [
+            ("1.0.5               ", "1.0.5"),
+            ("1.0.5.0", "1.0.5"),
+            ("2.51.0.1", "2.51.0"),
+            ("1.2.0-beta.1", "1.2.0-beta.1"),
+            ("1.2.0", "1.2.0-beta.1"),
+        ] {
+            assert!(is(Some(product), v), "{product} is {v}");
+        }
+        for (product, v) in [
+            (Some("1.0.4"), "1.0.5"),
+            (Some("1.0.4.5"), "1.0.5"),
+            (Some("1.2.0-beta.1"), "1.2.0"),
+            (Some("1.2.0-beta.1"), "1.2.0-beta.2"),
+            (Some("latest"), "1.0.5"),
+            (Some("  "), "1.0.5"),
+            (None, "1.0.5"),
+        ] {
+            assert!(!is(product, v), "{product:?} is not {v}");
+        }
         Ok(())
     }
 
