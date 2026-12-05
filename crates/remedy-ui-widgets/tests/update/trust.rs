@@ -115,17 +115,26 @@ fn checksum_files_are_read_like_sha256sum_writes_them() {
     assert_eq!(checksum_for(&format!("{a}  Other.exe"), "HearthSetup.exe"), None);
 }
 
-/// Authenticode against programs on this PC: Git for Windows is signed, rustup is not.
+/// Authenticode against programs on this PC: the first Authenticode-signed one found (Git for
+/// Windows where its installer signed it, else Microsoft Edge), and this test program, which
+/// nobody signed. (CI machines carry a Git built without signatures.)
 #[cfg(windows)]
 #[test]
 fn installers_must_be_signed_by_the_named_publisher() {
     use remedy_ui_widgets::update::verify_publisher;
-    let signed = std::path::Path::new("C:/Program Files/Git/git-bash.exe");
-    let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default();
-    let unsigned = home.join(".cargo/bin/rustup.exe");
-    assert!(signed.exists() && unsigned.exists(), "this test needs Git for Windows and rustup installed");
-    let (_, thumb) = remedy_ui_widgets::update::authenticode_of(signed);
-    let thumb = thumb.unwrap_or_else(|| unreachable!("Git for Windows is Authenticode-signed"));
+    let candidates = [
+        "C:/Program Files/Git/git-bash.exe",
+        "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+        "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+    ];
+    let found = candidates.iter().map(std::path::Path::new).find_map(|p| {
+        let (_, thumb) = remedy_ui_widgets::update::authenticode_of(p);
+        thumb.map(|t| (p, t))
+    });
+    let (signed, thumb) =
+        found.unwrap_or_else(|| unreachable!("this test needs a signed program: one of {candidates:?}"));
+    let unsigned = std::env::current_exe().unwrap_or_default();
+    assert!(unsigned.exists(), "the test program itself");
     assert_eq!(thumb.len(), 40);
     assert!(verify_publisher(signed, &thumb.to_lowercase()).is_ok(), "thumbprints compare in any case");
     assert!(
@@ -136,6 +145,7 @@ fn installers_must_be_signed_by_the_named_publisher() {
     // The same file changed after signing is refused.
     let copy = std::env::temp_dir().join(format!("remedy-ui-tamper-{}.exe", std::process::id()));
     let mut bytes = std::fs::read(signed).unwrap_or_default();
+    assert!(bytes.len() > 4096, "{signed:?} read");
     if let Some(b) = bytes.get_mut(4096) {
         *b ^= 0xFF;
     }
