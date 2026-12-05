@@ -737,6 +737,19 @@ fn fuzz_targets() -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// The test fixtures a fuzz target starts from as well as `fuzz/seeds/<target>`: real files
+/// of its format, read in place rather than copied (libFuzzer reads folders recursively).
+fn fixture_seeds(target: &str) -> &'static [&'static str] {
+    match target {
+        "media_matroska" | "media_mp4" | "subtitles" => &["crates/remedy-ui-media-playback/tests/fixtures"],
+        "media_ts" | "media_hls_playlist" => &["crates/remedy-ui-media-playback/tests/fixtures/hls"],
+        "font_file" => {
+            &["crates/remedy-ui-text/tests/fixtures/shaping", "crates/remedy-ui-text/tests/fixtures/inter"]
+        }
+        _ => &[],
+    }
+}
+
 /// Runs fuzz targets (all, or those named) for `--seconds` each (default 60) with cargo-fuzz
 /// on a nightly toolchain: seeds from `fuzz/seeds/<target>`, what it finds kept in
 /// `fuzz/corpus/<target>` (not committed) and crashes in `fuzz/artifacts/<target>`.
@@ -768,6 +781,7 @@ fn fuzz(args: &[String]) -> Result<(), String> {
             .args(["+nightly", "fuzz", "run", "-O", t])
             .arg(&corpus)
             .arg(fuzz_dir.join("seeds").join(t))
+            .args(fixture_seeds(t).iter().map(|d| repo_root().join(d)))
             .arg("--")
             .arg(format!("-max_total_time={seconds}"))
             .args(["-rss_limit_mb=2048", "-timeout=10"])

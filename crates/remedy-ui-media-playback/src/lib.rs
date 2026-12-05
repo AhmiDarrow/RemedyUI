@@ -102,6 +102,48 @@ mod subtitles;
 pub mod synth;
 mod widget;
 
+/// The readers RemedyUI runs over bytes from outside, for the fuzz targets in `fuzz/` (feature
+/// `fuzzing`). Not part of the public API.
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzzing {
+    use std::io::{BufReader, Cursor};
+
+    /// A Matroska or WebM file's text subtitle tracks (`mkv`), how many were read.
+    pub fn matroska(data: &[u8]) -> usize {
+        let r = BufReader::new(Cursor::new(data));
+        crate::mkv::read(r, data.len() as u64).map_or(0, |t| t.len())
+    }
+
+    /// An HLS playlist, as fetched from a server.
+    pub fn hls_playlist(text: &str) -> bool {
+        crate::hls::playlist::parse(text, "https://media.example/stream/index.m3u8").is_ok()
+    }
+
+    /// An MPEG-TS segment taken apart: its PES packets, their H.264 units and parameter
+    /// sets, AAC and MP3 frames.
+    pub fn ts_segment(data: &[u8]) -> usize {
+        use crate::hls::ts;
+        let mut n = 0;
+        for pes in ts::demux(data) {
+            for nal in ts::nal_units(&pes.data) {
+                n += usize::from(ts::parse_sps(nal).is_some());
+            }
+            n += ts::adts_frames(&pes.data).len() + ts::mp3_frames(&pes.data).len();
+        }
+        n += ts::adts_frames(data).len() + ts::mp3_frames(data).len();
+        let _ = crate::hls::avcc(data);
+        n
+    }
+
+    /// An MP4 file whole, and its start as a download that has not finished.
+    pub fn mp4(data: &[u8]) -> bool {
+        let half = data.get(..data.len() / 2).unwrap_or_default();
+        let _ = crate::mp4::parse_head(half, data.len() as u64);
+        crate::mp4::parse(data).is_ok()
+    }
+}
+
 use std::sync::Arc;
 
 pub use capture::{Microphone, MicrophoneOptions, MicrophoneState};
