@@ -40,8 +40,7 @@
 //!   Extensions ([`WebBackend`]). An app with its own decoder
 //!   implements the trait. HLS (`.m3u8` of MPEG-TS with H.264 and AAC or MP3) is taken apart
 //!   by the crate's own reader and decoded by Media Foundation on Windows, GStreamer on Linux,
-//!   MediaCodec on Android and VideoToolbox and AudioToolbox on macOS (cross-compiled only,
-//!   not yet run on a Mac).
+//!   MediaCodec on Android and VideoToolbox and AudioToolbox on macOS.
 //! - [`Microphone`]: the default sound input, captured on a worker of its own and handed to
 //!   the app as it arrives (a tuner's pitch detection, a singing coach's pitch graph, a
 //!   level meter), with its state and level as signals. WASAPI on Windows, the system's
