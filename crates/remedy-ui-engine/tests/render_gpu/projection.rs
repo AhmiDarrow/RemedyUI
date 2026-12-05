@@ -41,7 +41,11 @@ fn differing(a: &Frame, b: &Frame, tol: u8) -> (usize, u8) {
 /// badly) and a solid header.
 fn card(w: f32, h: f32) -> DisplayList {
     let mut l = DisplayList::new();
-    l.fill_rounded(Rect::new(0.0, 0.0, w, h), CornerRadii::all(12.0), Brush::Solid(Color::rgb8(240, 236, 220)));
+    l.fill_rounded(
+        Rect::new(0.0, 0.0, w, h),
+        CornerRadii::all(12.0),
+        Brush::Solid(Color::rgb8(240, 236, 220)),
+    );
     l.fill_rect(Rect::new(0.0, 0.0, w, 28.0), Brush::Solid(Color::rgb8(40, 110, 70)));
     let mut x = 8.0;
     while x < w - 8.0 {
@@ -167,8 +171,11 @@ fn flat_projection_is_pixel_exact() {
         let size = Size::new(160.0, 220.0);
         let root = Layer::new(LayerId(1), Rect::new(0.0, 0.0, 2000.0, 2000.0), DisplayList::new());
         let mut root = root;
-        root.children
-            .push(Arc::new(Layer::new(LayerId(10), Rect::new(40.0, 30.0, 200.0, 250.0), card(size.width, size.height))));
+        root.children.push(Arc::new(Layer::new(
+            LayerId(10),
+            Rect::new(40.0, 30.0, 200.0, 250.0),
+            card(size.width, size.height),
+        )));
         comp.commit(LayerTree::new(vec![root]));
         let p = comp.frame(Duration::ZERO);
         CpuCompositor::new().present(&p, 240, 280, Color::WHITE).unwrap_or_else(|e| unreachable!("{e}"))
@@ -266,7 +273,8 @@ fn fuzz_projections_never_panic() {
 #[ignore = "benchmark: cargo test --release --test projection -- --ignored --nocapture"]
 fn bench_projection() {
     let (w, h) = (1280u32, 800u32);
-    let flip = |i: usize| vec![(Transform3d::new().rotate_y(i as f32 * 3.0), Rect::new(440.0, 150.0, 840.0, 650.0))];
+    let flip =
+        |i: usize| vec![(Transform3d::new().rotate_y(i as f32 * 3.0), Rect::new(440.0, 150.0, 840.0, 650.0))];
     let grid = |i: usize| {
         (0..100)
             .map(|k| {
@@ -287,8 +295,11 @@ fn bench_projection() {
             .collect::<Vec<_>>()
     };
     type Scene = Box<dyn Fn(usize) -> Vec<(Transform3d, Rect)>>;
-    let scenes: [(&str, Scene); 3] =
-        [("card flip", Box::new(flip)), ("100 tilted cards", Box::new(grid)), ("100 flat cards", Box::new(flat))];
+    let scenes: [(&str, Scene); 3] = [
+        ("card flip", Box::new(flip)),
+        ("100 tilted cards", Box::new(grid)),
+        ("100 flat cards", Box::new(flat)),
+    ];
     for (name, scene) in scenes {
         let frames = 60;
         let mut comp = Compositor::new(w, h, 1.0, ScrollPhysics::CLAMPED);
@@ -309,6 +320,7 @@ fn bench_projection() {
         let c = time(&mut |p| {
             cpu.present_frame(p, w, h, Color::WHITE).map(drop).unwrap_or_else(|e| unreachable!("{e}"));
         });
+
         let gt = time(&mut |p| {
             g.present_to_frame(p, w, h, Color::WHITE).map(drop).unwrap_or_else(|e| unreachable!("{e}"));
         });

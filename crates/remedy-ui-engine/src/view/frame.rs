@@ -695,8 +695,7 @@ impl Walk<'_> {
         // paint and children in a layer the compositor transforms. The box's shadow and
         // the focus ring go around the box, outside the clip, in the layer below.
         // Filtered, the shadow is filtered with the rest, inside the layer.
-        if !layer_filters && let Some(shadow) = box_shadow(&d.resolved, self.rtl(d), rect.size(), opacity)
-        {
+        if !layer_filters && let Some(shadow) = box_shadow(&d.resolved, self.rtl(d), rect.size(), opacity) {
             b.push(Item::PushTransform(Affine::translate(rect.min.to_vec2())));
             b.list.push(shadow);
             b.pop(Item::PopTransform);
@@ -709,8 +708,7 @@ impl Walk<'_> {
         // Glass fades with its element: the opacity goes on the layer holding the glass, so the
         // compositor fades the blurred backdrop and the content as one.
         let faded = glass > 0.0 && opacity < 1.0;
-        let paint =
-            Paint { ring: false, shadow: layer_filters, opacity: !faded, filters: !layer_filters };
+        let paint = Paint { ring: false, shadow: layer_filters, opacity: !faded, filters: !layer_filters };
         self.body(&mut ib, id, Rect::from_origin_size(Point::ZERO, size), Point::ZERO, paint);
         let mut layer = ib.finish_into(self.state);
         layer.transform = transform;
@@ -2067,11 +2065,8 @@ fn sync_semantics(i: &mut Inner, rects: &HashMap<ElementId, Rect>) {
         } else {
             bounds
         };
-        let (origin, size) = if shown == bounds {
-            (origin, rect.size())
-        } else {
-            (shown.min - parent_at, shown.size())
-        };
+        let (origin, size) =
+            if shown == bounds { (origin, rect.size()) } else { (shown.min - parent_at, shown.size()) };
         // The web ARIA bridge positions its DOM mirrors from absolute node bounds.
         let s = if cfg!(windows) { s.local_bounds(origin, size) } else { s.bounds(shown) };
         i.a11y.set(key, s);

@@ -673,7 +673,9 @@ impl Turn {
             Some(Value::String(s)) if s == "visible" => false,
             Some(Value::String(s)) if s == "hidden" => true,
             Some(other) => {
-                return Err(ScriptError::Shape(format!("backface is \"visible\" or \"hidden\", not {other}")));
+                return Err(ScriptError::Shape(format!(
+                    "backface is \"visible\" or \"hidden\", not {other}"
+                )));
             }
         };
         Ok(Some(Self {
@@ -1100,7 +1102,8 @@ mod tests {
         let bad = describe(&json!({ "kind": "divider", "backface": 3 }), &Limits::default());
         assert!(matches!(bad, Err(ScriptError::Shape(_))), "{bad:?}");
         // The app's own elements turn too, the turn kept out of their properties.
-        let el = describe_with(&json!({ "kind": "scene", "rotate_z": 5 }), &Limits::default(), &|k| k == "scene");
+        let el =
+            describe_with(&json!({ "kind": "scene", "rotate_z": 5 }), &Limits::default(), &|k| k == "scene");
         let Ok(Node::Turned { child, .. }) = el.map(|d| d.node) else { unreachable!() };
         assert!(matches!(*child, Node::Element { ref props, .. } if props.is_empty()), "{child:?}");
     }

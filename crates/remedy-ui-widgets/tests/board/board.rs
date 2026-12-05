@@ -747,7 +747,8 @@ fn a_scripted_widget_turns_in_3d() {
         ui.mount(ui.column{ rotate_y = 25, backface = "hidden", ui.text("Front") })
         return { name = "Card" }"#;
     let mut w = LuaEngine::new().load_source(src, limits()).unwrap_or_else(|e| unreachable!("{e:?}"));
-    let n = w.render(&serde_json::Map::new(), &serde_json::json!({})).unwrap_or_else(|e| unreachable!("{e:?}"));
+    let n =
+        w.render(&serde_json::Map::new(), &serde_json::json!({})).unwrap_or_else(|e| unreachable!("{e:?}"));
     let shared: SharedWidget = Rc::new(std::cell::RefCell::new(Box::new(w)));
     let open: Rc<dyn Fn(&str)> = Rc::new(|_| {});
     let stopped: Rc<dyn Fn(remedy_ui_engine::view::FailurePhase, ScriptError)> = Rc::new(|_, _| {});

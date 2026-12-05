@@ -34,7 +34,14 @@ pub(crate) struct Budget {
 
 impl Default for Budget {
     fn default() -> Self {
-        Budget { limits: crate::paint::paint_limits(), depth: 0, drawn: 0, glass_depth: 0, glass_drawn: 0, projections: 0 }
+        Budget {
+            limits: crate::paint::paint_limits(),
+            depth: 0,
+            drawn: 0,
+            glass_depth: 0,
+            glass_drawn: 0,
+            projections: 0,
+        }
     }
 }
 

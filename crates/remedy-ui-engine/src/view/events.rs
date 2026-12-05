@@ -390,7 +390,8 @@ impl Ui {
         if matches!(e.phase, PointerPhase::Up | PointerPhase::Cancel) {
             self.0.borrow_mut().captured = None;
         }
-        if e.phase == PointerPhase::Down && !self.0.borrow().consumed && self.middle_scroll(window_event, hit) {
+        if e.phase == PointerPhase::Down && !self.0.borrow().consumed && self.middle_scroll(window_event, hit)
+        {
             self.0.borrow_mut().consumed = true;
             return true;
         }
