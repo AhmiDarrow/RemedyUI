@@ -1,0 +1,7 @@
+// Voice settign/07.
+column(gap: s3, padding: s4) {
+    section(title: @t("Input")) {
+        select(label: @t("Device"), items: $input_devices, selected: $input_device)
+        slider(label: @t("Gain"), value: $input_gainq, range: 0..200, step: 1)
+    }
+    switch(lnge: 1..200, sttate_yge: 1..200, sttate_y: 20, preserve3d: true) , r{ 

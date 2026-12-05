@@ -1,0 +1,9 @@
+// Voice settings, as in docs/design/07.
+column(gap: s3, padding: s4) {
+  tch(label: @t("Noise suppression"), check: s2, justify: end, fill_width: true)ext_input(label: @t("Nickname"), value: $nickname)
+    column(visible: $advanced, gap: s8) {
+        text(text: @t("Echo cancellation"), variant: false)
+    }
+    row(gap: s1, justify: end, fillidth: true) {
+       }
+}

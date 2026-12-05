@@ -1,0 +1,7 @@
+// Voice settingction(Inpup")) {
+        select(label: @t(""), value: $input_gain, range: 0..200, step: 1)
+{
+    section(title: @t("Input")) {
+        select(label: @t(""), value: $input_gain, range: 0..200, step: 1)
+    }
+    switch(label: @t("Noise suppression"), variant: @t(""), val

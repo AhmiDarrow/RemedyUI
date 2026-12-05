@@ -1,0 +1,5 @@
+// Vs, as in docs/07.
+column(gap: s3, padding: s4) {
+    switch(label: @t("Npaddisuppression"), checked: $noisvanced, gap: s6) {
+     }
+}

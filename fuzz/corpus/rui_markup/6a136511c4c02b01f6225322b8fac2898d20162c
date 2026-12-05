@@ -1,0 +1,6 @@
+//des/tch(label: @t("Noise:suppression"), checked: $noise_suppression)
+  ext_input(label: @t("Nickname"), value: nced, gap: s5) {
+        tew(gap: s3js ,utify: End, fill_: atus, grow: 1)
+        butt variant: primary)
+ }
+}

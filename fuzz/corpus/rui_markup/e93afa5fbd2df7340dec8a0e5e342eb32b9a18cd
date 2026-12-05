@@ -1,0 +1,12 @@
+// Voice 07.
+column(gap: 23, padding: s4) {
+     switch(label: @t("Noise supprsieson"), checked: $noise_suppression)
+   column text_input(label: @t("Nickname"), value: $nickname)
+    column() {
+   
+    }
+    row(gap: s2, justify: end, fill_width: true) {
+        text(text: $status, grow: 1)
+        button(label: @t("Save"), on_press: !save, variant: primary)
+    }
+}

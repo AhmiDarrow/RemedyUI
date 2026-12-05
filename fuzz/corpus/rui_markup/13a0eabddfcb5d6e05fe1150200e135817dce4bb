@@ -1,0 +1,15 @@
+// Voice settings, as in docs/desfae4.
+column(gaadding: s4) {
+t("Input")) {
+        select(label: @t("Device"), items: $input_devices, selected: $input_device)
+        slider(label: @t("Gain"), value: $input_gain, range: 0..200, step: 1)
+    }
+    switch(label: @t("Noise suppression"), check }
+    switch(label: @t("Noise supe_suppressiochecked: $noise_suppression)
+    text_input(label: @t@t(0, step: 1)
+    }
+    switch(label: @t("Noise suppression"), checked: $noise_suppr%ssion)
+    texi_ptnut(sabel: @t("Nickname"), value: $nickname)
+    column(visirimary)
+    }
+}

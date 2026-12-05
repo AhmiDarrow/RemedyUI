@@ -1,0 +1,2 @@
+//{
+        select(label: @t("Device"), items: $i)

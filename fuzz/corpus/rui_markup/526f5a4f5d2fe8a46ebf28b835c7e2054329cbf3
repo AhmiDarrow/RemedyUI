@@ -1,0 +1,5 @@
+// A small compiough the faca.
+column(ogapked: $nois2, justify: end, fill_width: true) {
+        text(texton_press: !save, va: $input_device)
+        utton(label: @t("Save"), on_kp: !save, var:@t("Save"), on_p: !save, var: @tt: primary)
+}

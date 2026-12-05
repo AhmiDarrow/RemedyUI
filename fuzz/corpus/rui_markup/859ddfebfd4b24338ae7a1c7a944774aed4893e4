@@ -1,0 +1,1 @@
+column(gap: md,eserve3d: true) { text(text: "Card") row { butolumn(gap: md, re3d: true) { text(text: "Card") row { button(babel: "Go") space ro} mton(label: "Go") space ror } }

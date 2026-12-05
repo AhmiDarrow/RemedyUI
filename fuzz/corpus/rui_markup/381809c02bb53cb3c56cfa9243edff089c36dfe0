@@ -1,0 +1,15 @@
+// Voice we{
+    section_inr{
+ et{
+ et cc tbadgeut(label: @t("Nickname"), value: $nickname)
+            text(text: $status, gowr: 1)
+  l scr// At_inrut(label: @t("Nicame"), value: $nickn) {
+        text(text: $status, gowr: 1)
+  l scr// A sup).
+colu text(label: @t("Nickname"), value: $ni2) toggl     text(textant: muted)
+    }
+    row(gap: s2, justit: $status, grow: 1)
+  l scr// A xt: @t("Echo cancellation"), variant: muted)
+t: primary)
+    }
+}

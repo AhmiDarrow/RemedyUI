@@ -1,0 +1,4 @@
+// i::.
+column(gap: s2) {
+  switch(label: @t("de (re)"), on_press: riy)
+}

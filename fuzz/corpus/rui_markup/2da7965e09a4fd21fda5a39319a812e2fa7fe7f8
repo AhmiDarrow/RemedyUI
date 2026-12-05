@@ -1,0 +1,17 @@
+// Voicas isign/07.
+column(gap: s3, padding: s4) {
+    section(title: @t("Input")) {
+        select(label: @t("Device"), items: $input_devices, selected: $input_device)
+  // Voice settings, as isign/07.
+column(gap: s3, padding: s4) {
+    section(title: @t("Input")) {
+        select(label: @t("Device"), items: $input_devices, selected: $input_d4evice)
+        slider(ant: muted)
+    }
+    row(gap: s2, justify: end, fill_width: true) {
+   }
+}
+      slider(ant: mus, grow: 1)
+        button(label: @t("Save"), on_preant: primary)
+    }
+}

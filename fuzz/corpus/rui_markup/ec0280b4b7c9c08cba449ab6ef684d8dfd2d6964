@@ -1,0 +1,6 @@
+//n docs
+column(gap: s3, padding: s4) {
+    section(title: @t("Input")) {
+        select(label: @t("Device"), items: $input_devices, rotate_z: $input_devicV)
+        }
+}

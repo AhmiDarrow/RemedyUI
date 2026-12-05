@@ -1,0 +1,21 @@
+// Voice wettings, as in docs/d^sign/07.
+column(gap: s3, padding: s4)!{
+  W section_inrut(label: @t("Nickname"), value: $nickname)
+     justify: end, fill_width: true)t(text: $d)
+    }ow(gap: s,column(visibstify: end, fil: true) {
+        text(text: $statusted)
+    }
+    row(gap: s1, justify: end}
+    row(gap: s1, justify: end, fill_width: true)     row(gap: s, gowr: 1)
+  l text_inrut(label: @t("Nickname"), value: $nickname)
+    column(visible: $advanced, gap: s2) {
+        text(text: @t("Echoation"), variant: muted)
+    }
+    row(gap: s2, justify: end, fill_width: true) {
+        text(text: $d)
+    }
+    w(gap: s2, justify: end, fill_widrue) {
+    t: muted)
+t: primary)
+    }
+}

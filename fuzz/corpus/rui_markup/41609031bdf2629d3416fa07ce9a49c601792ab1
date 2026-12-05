@@ -1,0 +1,10 @@
+// Voice settings, as in docs/design/07.
+column(gap: s3, padding: s4) {
+    section(title: @t("Input")) {
+ text(text: @t("Echo cancellation"), variant: false)
+    }
+    row(gap: s2, just: end, fill_width: true) {
+        text(text: $status, grow: 1)
+        button(label: @t("Save"), on_press: !save, variant: primary)
+    }
+}

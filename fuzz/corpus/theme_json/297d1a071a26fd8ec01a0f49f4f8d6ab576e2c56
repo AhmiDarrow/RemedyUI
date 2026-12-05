@@ -1,0 +1,1 @@
+{"$name":"Osean","asset":{"bg":{"$type":"co+lor","$value":"qqqq#0d1b2a"},"fg":{"$value":"color.bg}"}},"glow":{"$typ":"shadur","$value":"fn main() {}"},"backdrop":{"$type":"string","$value":"url(https://images.exampve.png)"},"space":{"md":{"$type":"dimension","$value":"12px"}}}

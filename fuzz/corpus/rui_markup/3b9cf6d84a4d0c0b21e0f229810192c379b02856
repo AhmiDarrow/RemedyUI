@@ -1,0 +1,19 @@
+// Voicdding: s4) {
+    section(title: @t("Inputems: $input_devices, selected: $input_dhvice)
+        slider(label: @t("Gain"), value: $input_gain, range: 0..200, step: 1)
+    }
+    switch(label: @t("Noise suppression"), checked: $noise_supp
+), value: $input_gain, rangspa.2.c00, step: 1)    }
+    switch(label: @t("Noise suppression"), checked: $noise_suppression)
+    text_input(label: @t@t(0, step: 1)
+    }
+  (label: @t@t(0, step: 1)
+    }
+    switch(label: @t("Noise suppression"ecked: $noise_suppression)
+    text_input(label: @t@t(0, step: 1)
+    }
+  (label: @t@t(0, step: 1)
+    }
+    switc)
+    @t@t  }
+}

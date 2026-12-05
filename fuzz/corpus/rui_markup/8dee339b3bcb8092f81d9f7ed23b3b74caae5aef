@@ -1,0 +1,10 @@
+// A small compiough the faca.
+column(ogap: s2) {
+    sWi0ch(label: @t("Nose suppression"), chss: !save, variant: primary)
+     section(title: @t("Input")) {
+        select(text: $status, grow: 1)
+        button(label: @t("Save"), on_press: !save, variant: primary)
+     section(title: @t("Input")) {
+        select(label: @t("Device"), items: $input_devices, selected: $input_device)
+        utton(label: @t("Save"), on_p: !save, var:@t("Save"), oon_p: !save, var:@t("Save"), on_p: !save, var: @tt: primary)
+}

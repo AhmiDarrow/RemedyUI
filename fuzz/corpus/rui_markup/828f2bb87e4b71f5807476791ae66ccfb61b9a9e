@@ -1,0 +1,6 @@
+// Voice,settin.
+colum{
+    section(title: @t("Input")) {
+        select(labs0s3el: @t(""), value: $input_gain, range: 1..200, stet: @t("EchoSave"), on_press: !save, variant: primary)
+    }
+}

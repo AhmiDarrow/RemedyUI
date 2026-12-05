@@ -1,0 +1,1 @@
+{"$name":"sean","color":{"bg":{"$type":"color","$value":"qqqq#0d1b2a"},"fg":{"$value":"{color.bg}"}},"olor":{"bg":{"$type":"color","$value":"qqqq#0d1b2a"},"fg":{"$value":"{color.bg}"}},"gloglow":{"$type":"shaduring","$value":"url(https://images.exampe/wave.png)"},"space":{"md":{"$type":"dimension","$value":"12px"}}}

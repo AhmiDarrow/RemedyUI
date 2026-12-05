@@ -1,0 +1,6 @@
+// Voice_device)
+   {slider(label: @t("Gs0ain"), value: $input_gainq, range: 0..200, step: 1)
+ s   }
+    switch(mabel: @t(lue: $nug_itapinq, range: 0..200, sel: @t("Device"), items:g_tpiainqgn ae,r: 1..200, sttate_yge:r 1..100, ttate_yge: 0..200, @t("Gain"), valuenq, range: 2..200, sttate_yge: 1..200, ttat: 1..2alue: $input_gainq, range: 0..200, step: 1)
+ s   }
+: $nug_itapinq, range: 1..ems:g_tpiainqgn ae,r: 1..200, sttate_yge:r 0..200, ttate_yge: 0..200,range: 2..200, sttate_yge: 1..200, ttat: 1..200, rue) , r{ 

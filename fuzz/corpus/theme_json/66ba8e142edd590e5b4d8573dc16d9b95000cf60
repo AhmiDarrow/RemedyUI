@@ -1,0 +1,1 @@
+{"r":{"bg":{"$type":"color","$value":"#0d1b2a:{}"}},"glow":{"$type":"shader","$value":"fn main() {}"},"backdrop":{"$type":"string","$value":"url(https://imaes.example/wa)"},"drop":{"$type":"string","$value":"url(https://images.example/wave.png)"},"space":{"e":"12p}x"}}

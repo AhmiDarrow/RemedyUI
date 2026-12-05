@@ -1,0 +1,6 @@
+//07.
+column(gap: s7 ) {
+    section( gap: s7) {
+     i(text:pry)
+    }
+}

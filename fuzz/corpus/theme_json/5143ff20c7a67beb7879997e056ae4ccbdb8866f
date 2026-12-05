@@ -1,0 +1,1 @@
+{"$name":"Ocean","color":{"bg":{"$type":"color","$valu.":"#2d1b2a"},"fg":{"$value":"{color.bg}"}},"glow":{"$type":"shader","$va{{{":{"$value":"{color.bg}"}},"glow":{"$typ{{{{{{{{{{ue":"cean","color":{"bg":{"$type":"color","$valu.":"#0d1b2a"},"fg":{"$value":"n fn main() {"},"space":{"e":"12px"}}}

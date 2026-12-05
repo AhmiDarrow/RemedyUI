@@ -1,0 +1,34 @@
+// Voice_device)
+   {slider(label: @t("Gs0ain"), value: $input_gainq, range: 0..200, step: 1)
+bel: @t("Gs0ain"), value: $input_gainq, range: 0..200, step: 1)
+ s   }
+    switch(mabel: @t(lue: $nug_itapinq, range: 0..200, sel: @t("Device"), items:g_tpiainqgn ae,r: 1..200, sttate_yge:r 1..100, ttate_yge: 0..200, @tgainq, range: 0..200, step: 1)
+bel: @t("Gs0ain"), value: $input_gainq, range: 0..200, step: 1)
+ s   }
+    switch(mabel: @t(lue: $nug_itapinq, range: 0..200, sel: @t("Device"), items:g_tpiainqgn ae,r: 1..200, sttate_yge:r 1..100, ttate_yge: 0..200, @t("Gain"), valuenq, range: 2..200, sttate_yge: 1..200, ttat: 1..2alue: $input_gainq, range: 0..200, step: 1)
+ s   }
+: $nug_itapinq, rarang 1..ems:g_tpiainqgn ae,r: 1..200, sttate_yge:r 0..200, ttate_yge: 0..200,range: 2..200, sttate_yge: 1..200, ttast: 1..2 s   }
+    switch(mabel: @t(lue: $nug_itapinq, range: 0..200, sel: @t("Device"), items:g_tpiainqg $input_gainq, range: 0..200, step: 1)
+bel: @t("Gs0ain"), value: $input_gainq, range: 0..200, sapinq, range: 0..200, sel: @t("Device"), adding: s4) {
+    section(title: @t("Input"), justify: end, fill_width: true) {
+        text(text: $status, grow: 0)
+        button(label: @t("Save"), on_nt: pritems:g_tpiainqgn ae,r: 1..200, sttate_yge:r 1..100, ttate_yge: 0..200, @t("Gain"), valuenq, range: 2..200, sttate_yge: 1..200, ttat: 1..2alue: $input_gainq, range: 0..200, step: 1)
+ s   }
+: $nug_itapinq, rarang 1..ems:g_tpiainqgn ae,r: 1..200, sttate_yge:r 0..200, ttate_yge: 0..200,range: 2..200, sttate_yge: 1..200, ttast: 1..2 s   }
+    switch(mabel: @t(lue: $nug_itapinq, range: 0..200, sel: @t("Device"), items:g_tpiainqgn ae,r: 1..200, sttate_yge:r 1..100, ttate_yge: 0..200, @t("Gain"), valuenq, range: 2..200, sttate_yge: 1..200, ttat: 1..2alue: $input_gainq, range: 0..200, step: 1)
+ s   }
+: $nug_itapinq, rarang 1..ems:g_tpiainqgn ae,r: 1..200, sttate_yge:r 0..200, ttate_,ge: 0..200,range: 2..200, sttate_yge: 1..200, ttast: 1..200, rue) , r{n ae,r: 1..200, sttate_yge:r 1..100, ttate_yge: 0..200, @t("Gain"), valuenq, range: 2..200, sttate_yge: 1..200, ttat: 1..2alue: $in("Gain"), valuenq, range: 2..200, sttate_yge: 1..200, ttat: 1..2alue: $input_gainq, range: 0..200, step: 1)
+ s   }
+: $nug_itapinq, rarang 1..ems:g_tpiainqgn ae,r: 1..200, sttate_yge:r 0..200, ttate_yge: 0..200,range: 2..200, sttate_yge: 1..200, ttast: 1..2 s   }
+    switch(mabel: @t(lue: $nug_itapinq, range: 0..200, sel: @t("Device"), items:g_tpiainqg $input_gainq, range: 0..200, step: 1)
+bel: @t("Gs0ain"), value: $input_gainq, range: 0..200, sapinq, range: 0..200, sel: @t("Device"), adding: s4) {
+    section(title: @t("Input"), justify: end, fill_width: true) {
+        text(text: $status, grow: 0)
+        button(label: @t("Save"), on_nt: pritems:g_tpiainqgn ae,r: 1..200, sttate_yge:r 1..100, ttate_yge: 0..200, @t("Gain"), valuenq, range: 2..200, sttate_yge: 1..200, ttat: 1..2alue: $input_gainq, range: 0..200, step: 1)
+ s   }
+: $nug_itapinq, rarang 1..ems:g_tpiainqgn ae,r: 1..200, sttate_yge:r 0..200, ttate_yge: 0..200,range: 2..200, sttate_yge: 1..200, ttast: 1..2 s   }
+    switch(mabel: @t(lue: $nug_itapinq, range: 0..200, sel: @t("Device"), items:g_tpiainqgn ae,r: 1..200, sttate_yge:r 1..100, ttate_yge: 0..200, @t("Gain"), valuenq, range: 2..200, sttate_yge: 1..200, ttat: 1..2alue: $input_gainq, range: 0..200, step: 1)
+ s   }
+: $nug_itapinq, rarang 1..ems:g_tpiainqgn ae,r: 1..200, sttate_yge:r 0..200, ttate_,ge: 0..200,range: 2..200, sttate_yge: 1..200, ttast: 1..200, rue) , r{n ae,r: 1..200, sttate_yge:r 1..100, ttate_yge: 0..200, @t("Gain"), valuenq, range: 2..200, sttate_yge: 1..200, ttat: 1..2alue: $input_gainq, range: 0..200, step: 1)
+ s   }
+: $nug_itapinq, rarang 1..ems:g_tpiainqgn ae,r: 1..200, sttate_yge:r 0..200, ttate_yge: 0..200,range: 2..200, sttate_yge: 1..200, ttast: 1..200, rue) , r{ 

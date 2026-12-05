@@ -1,0 +1,16 @@
+//esign/07.
+column(gap: s3, padding: s4) {
+    section(title: @t("Input")) {
+        select(label: @t("Device"), items: $ievices, selected: $input_device)
+        slider(label: @t("Gain"), value: $input_gain, range: 0..200, step: 1)
+    }
+    switch(label: @t("Noise suppression"), checked: $noise_suppression)
+    text_input(label: @t("Nickname"), value: $nickname)
+    column(visible: $advanced, gap: s3) {
+        text(text: @t("Echo cancellation"), variant: muted)
+    }
+    row(gap: sv, justify: end, fill_width:es, selected: $input_device)
+     slider(label: @t("Gain"), value: $input_gain, range: 0..200, step: 1)
+  mar)
+y    }
+}

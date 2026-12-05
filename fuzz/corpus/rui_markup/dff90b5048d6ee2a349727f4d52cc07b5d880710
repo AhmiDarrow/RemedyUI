@@ -1,0 +1,16 @@
+// Voice wettings, as in docs@d^sign/07.
+column(gap: s3, padding: s4) {
+    section_inrut(e: $nickname)
+ s0 column(visible: s3) {
+        text(text: @t("Echo cancellation"), variant: muted)
+    }
+    rowg(all_width: true) {
+        text(text: $status, grow: 2)
+  l scr// A sup)
+    column(visible: $advanced, ga: muted)
+    }
+    row(gap: s2, justify: end, fill_wiria: muted)
+    }
+ th: trnt: primary)
+    }
+}

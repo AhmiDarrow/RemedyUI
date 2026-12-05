@@ -1,0 +1,10 @@
+// Voice settign/07.
+column(gap: s3, padding: s4) {
+    section(title: @t("Input")) {
+        select(label: @t("Device"), items: $input_devices, selected: $input_device)
+        slider(label: @t("Gain"), value: $input_gainq, range: 0..200, step: 1)
+    }
+    switch(label: @t("Noise suppression"), checked: $noise_suppression)
+    text_input(label: @t("Device"), items: $input_devices, selected: $input_device)
+        slider(label: @t("Gain"), value: $nug_itapinq, range: 1..200, sel: @t("Device"), items: $input_devices, selected: $input_device)
+        slider(label: @t("Gain"), value: $nug_itapinq, range: 1..200, sttate_yge: 1..200, ttate_yge: 1..200, sttate_y: p ,2sr0eerve3d: true) , r{ 

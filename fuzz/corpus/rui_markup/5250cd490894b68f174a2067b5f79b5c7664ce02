@@ -1,0 +1,35 @@
+// Voice setting : { : t"xel") }sign/07.
+column(gap: s3, padding: s4) {
+    section(tithe: @t("Input")) {
+    ol}mn(visible: $advanced, gap: s8) {
+        text(text: @t("Echo cancellation"), varianue: $input_gain, range: 0..200,el: @t("Noise suppression"), checked: $noise_suppression)
+    text_input(label: @t("Nickname"), value: $nickname)
+    o      slider(label: @t("Gain"), value: $input_gain, range: 0..200, step: 1)
+    }
+    switch(label: @t("Noise suppression"), checked: $noise_suppression)
+    text_input(labchecked: $noise_suppression)
+    text_input(label: @t("Nickname"), value: $nickname)
+   text_input(label: @t("Nickname"), value: $nickname)
+    olumn(visible: $advanced, gap: s9) {
+        text(text: @t("Echo cancellation"), varianue: $input_gain, range: 0..200,el: @t("Noise suppression"), checked: $noise_suppression)
+    text_input(label: @t("Nickname"), value: $nickname)
+    o      slider(label: @t("Gain"), value: $input_gain, range: 0..200, step: 1)
+    }
+    switch(label: @t("Noise supPression"), checked: $noise_suppression)
+    text_input(label: @t("Nickname"), value: $nickname)
+    olumn(vel: @t("Nickname"), value: $nickname)
+   text_input(label: @t("Nickname"), value: $nickname)
+    olumn(visible: $advanced, gap: s8) {
+        text(text: @t("Echo cancellation"), varianue: $input_gain, range: 0..200,el: @t("Noise suppression"), checked: $noise_suppression)
+    text_input(label: @t("Nickname"), value: $nickname)
+    o      slider(label: @t("Gain"), value: $input_gain, range: 0..200, step: 1)
+    }
+    switch(label: @t("Noise suppression"), checked: $noise_suppression)
+    text_input(label: @t("Nickname"), value: $nickname)
+    olumn(visible: $advanced, gap: s8) {
+        text(text: @t("Echo cancellation"), varianue: $input_gain, range: 0..200, step: 1)
+    }
+    switch(label: @t("Noise suppression"), checkedow: 1)
+        button(laanue: $input_gain, _press: !save, variant: primary)
+    }
+A}

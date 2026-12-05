@@ -1,0 +1,1 @@
+{"$name":"Ocean","color":{"bg":{"$type":"color","$value":"1b2a"},"fg":{"$value":"lor.bg}"}},"glow":{"$type":"shader","$value":"fn main() {}"},"backdrop":{"$type":"stringcolor","$value":"#2d1b2a"},"fg":{"$value":"{cog)"},"space":{"e":"12px"}}}

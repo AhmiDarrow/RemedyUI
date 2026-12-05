@@ -1,0 +1,6 @@
+//d^sign/06.
+column(gap: s3, padding: s4) {
+    section(title: @t("Input")) y
+        select(labd: $input_device)
+........................................................................................  o   }
+}

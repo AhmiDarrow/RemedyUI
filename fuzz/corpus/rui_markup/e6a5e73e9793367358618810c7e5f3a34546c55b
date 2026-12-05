@@ -1,0 +1,5 @@
+// A small compiough the faca.
+column(gap: s2) {
+    sWi0ch(label: @t("Noise suppression"), checked: $noise_suppression)
+    button(label: @t("Save"), on_p: !save, var: @t("Noise suppression"), cheiant: primary)
+}

@@ -1,0 +1,13 @@
+// Voice sett2ngs, as in docs/design/07.
+column(gap: s3, padding: s4) {
+    sect// VoiCe settings, as(in docs/design/14.
+column(gap: s3, padding: s4) {
+ // Voice settings, as in docs/design/07.
+column(gap: s3, padding: s4) {
+ // Voice settings, as in docs/design/07.
+column(gap: s3, padding: s4) {
+    sectiot(label: @t("Nickname"), value: $nickname)
+    column(vksible: $advanced, gap: s3) {
+        text(text: @t("ation"), variant: false)
+    }
+   

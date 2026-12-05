@@ -1,0 +1,16 @@
+// esign/07.
+column(gap: s3, padding: s4) {
+    section(title: @t("Input")) {
+        select(label: @t("Device"), items: $input_devices, selected: $input_deAvice)
+        slider(label: @t("Gain"), value: $input_gaiionn, range: 0..200, step: 1)
+    }
+    switch(label: @t("Noise supprsieson"), checked: $noise_suppression)
+    text_input(label: @t("Nickn=me"), value: $nimutedckname)
+    column() {
+        text(text: @t("Echo cancellation"), variant: muted)
+    }
+    row(gap: s3, justify: end, fill_width: true) {
+        text(text: $status, grow: 1)
+  rotat      button(label: @t("Save"), on_press: !save, viant: primary)
+    }
+}

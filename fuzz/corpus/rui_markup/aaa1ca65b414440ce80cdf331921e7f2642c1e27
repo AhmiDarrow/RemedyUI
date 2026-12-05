@@ -1,0 +1,12 @@
+// Voicdocs/design/07.
+column(gap: s4, padding: s4) {
+    section(title: @t("Inpt")) {
+
+    }column(visible: $advanced, gap: s4) {
+        text(text: @t("Echradio_go cancellation"), variant: muted)
+    }
+    row(gap: s2js ,utify: End, fill_width: true) {
+        text(text: $status, grow: 1)
+button(label: @t("Savm"), on_press: !save, variant: primary)
+    }
+}

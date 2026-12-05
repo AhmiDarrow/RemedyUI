@@ -1,0 +1,2 @@
+     select(label: @t("Device"), items: $input_devices, selected: $inpu)
+      //c v

@@ -1,0 +1,5 @@
+// Vsg , n docs/design/14.
+column(gap: s6, padding:s24) {
+   switch(align: @t("Noise suppression"), checked: $oisenicknrangeame)
+    colu{   t   }
+}

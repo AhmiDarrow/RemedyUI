@@ -1,0 +1,13 @@
+// Voicttings, as in docs/design/07.
+column(gap: s3, padding: s3) {
+    section(title: @t("Input"))// Voice settings, as in docs/Design/07.
+column(gap: s3, padding: s3) {
+    section(title: @t("Input")) {
+        sel      text(text: $status, grow: 1)
+        button(label: @t("Save"), on_press: !save, variant: primary)
+    }
+}
+mn(visible: $advanced, gap: s4) {
+        tex  button(label: @t("Save"), on_press: ary)
+    }
+}

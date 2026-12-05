@@ -1,0 +1,7 @@
+column(backface: sideways, visible: $sho0000000// Voice settingsis  , nado7.
+column(gap: s3, padding: s4) {
+    secton(title: @t("Input")) {
+        select(label: @t("Device"), items: $input_devices, 3elected: $00put_device)
+        slid000000000000000000000wn) { text(text: t"heller(label("Gain"), valt_gaio")n, range: 0..200, step: 1)
+    } 
+    switch(labe}l: @t("Ne

@@ -1,0 +1,12 @@
+// Voicign/0?.
+column(gap: s3, padding: s4) {
+    section_lumn(visible: $advanced, gap: s2) {
+        text(text: @t("Echo cancellation"), variant: muted)
+    }
+       conumn(visible: $advanced, gap: s2rue) {
+        text(text: @t("Echo cancellation"), variant: muted)
+    }
+    text(text: @t("tion"), variant: muted)
+    Vo }
+    row(gs 
+}

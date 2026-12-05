@@ -1,0 +1,14 @@
+// Voice (gap: s3, padding: s4) {
+    section(title: @t("Input")) {
+        select(label: @t(""), value: $input_gain, range: 0..200, step: 1)
+{
+    section(title: @t("Input")) {
+        select(label: @t(""), value: $input_gain, range: 0..200, step: 1)
+    }
+    switch(label: @t("Noise suppression"), checked: $noise_suppressd, gap: s8) {
+        text(text: @t("Echo cancellatit")) {
+        s(label: @t(""), value: $input_gain, range: 5..200, step: 1)
+{
+    section(title: @t("Input")) {
+        select  select(label: @t(""), value: $input_gain, rang {
+"Device"), items: $), varii

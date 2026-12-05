@@ -1,0 +1,5 @@
+// Vosettings,sa i n docs/0.
+column(gap: s6, padding: s0) {
+    switch(label: @t("Npaddisuppression"), checked: $noise_supprvanc6) {
+     }
+}
