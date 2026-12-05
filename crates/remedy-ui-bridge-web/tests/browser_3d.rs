@@ -226,23 +226,23 @@ async fn check_shared(canvas: &web_sys::HtmlCanvasElement, tick: Signal<u32>, wh
 
 /// Another app in the same page, after one that drew on the GPU quit (whichever of the two
 /// tests runs second): a WebGL2 device draws only on the canvas it was made on, so the first
-/// app's device must not keep this one on the CPU.
+/// app's device must not keep this one on the CPU, and the 3D scene's first frames on the new
+/// device come as quickly as on the first (they once stalled Chrome's software GPU for over
+/// 30 s, drawing through the device left on the first app's canvas).
 #[wasm_bindgen_test]
 async fn a_later_app_in_the_page_draws_on_the_gpu_too() {
-    // A plain window: what is checked is the renderer it gets (a first frame of the 3D scene
-    // on a new device takes a software GPU in a debug build long enough to stall the page).
-    let seen: Rc<RefCell<Option<App>>> = Rc::new(RefCell::new(None));
-    let s = seen.clone();
-    let run = remedy_ui::run(AppConfig::new("GPU again").gpu_first(), move |app: &App| {
-        *s.borrow_mut() = Some(app.clone());
-        app.open(WindowSpec::new("GPU again"), |ui, _| {
-            ui.root().child(ui.el("label").text("Again"));
-        });
-    });
-    assert!(run.is_ok(), "{:?}", run.err());
+    let t0 = js_sys::Date::now();
+    let tick = Signal::new(0u32);
+    let seen = Rc::new(RefCell::new(None));
+    start(AppConfig::new("GPU again").gpu_first(), seen.clone(), tick);
     let problem = || seen.borrow().as_ref().and_then(App::graphics_problem);
     until(36_000, || renderer(&seen) == Some(RendererKind::Gpu) || problem().is_some()).await;
     assert_eq!(renderer(&seen), Some(RendererKind::Gpu), "the GPU: {:?}", problem());
+    check(&canvas("canvas[data-raw-handle]"), tick, "gpu, second app").await;
+    let took = js_sys::Date::now() - t0;
+    web_sys::console::log_1(&format!("second app: GPU and checked 3D frames in {took:.0} ms").into());
+    // Seconds on a software GPU in a debug build (1.4 s in Chrome's SwiftShader).
+    assert!(took < 20_000.0, "the second app's first 3D frames took {took:.0} ms");
     if let Some(app) = seen.borrow().clone() {
         app.quit();
     }
