@@ -215,6 +215,15 @@ impl std::fmt::Debug for GpuSurface {
     }
 }
 
+/// Whether the device can hold a `width` × `height` texture. A window larger than this
+/// (remembered geometry on a smaller GPU, a huge monitor wall, a VM's GL limits) would fail
+/// wgpu's validation, and a surface that never configured makes wgpu abort at its next frame;
+/// refused here, the window falls back to the CPU renderer instead.
+fn fits(ctx: &GpuContext, width: u32, height: u32) -> bool {
+    let max = ctx.device.limits().max_texture_dimension_2d;
+    width <= max && height <= max
+}
+
 fn build(
     ctx: &GpuContext,
     handles: &Arc<dyn WindowHandles>,
@@ -239,6 +248,9 @@ fn build(
         .into_iter()
         .find(|f| caps.formats.contains(f))
         .ok_or_else(|| GpuError::Surface(format!("no 8-bit RGBA/BGRA format among {:?}", caps.formats)))?;
+    if !fits(ctx, width.max(1), height.max(1)) {
+        return Err(GpuError::BadSize);
+    }
     let mut config = surface
         .get_default_config(&ctx.adapter, width.max(1), height.max(1))
         .ok_or_else(|| GpuError::Surface("the adapter cannot present to this window".into()))?;
@@ -468,6 +480,12 @@ impl GpuCompositor {
     pub fn resize_surface(&self, surface: &mut GpuSurface, width: u32, height: u32) {
         surface.config.width = width.max(1);
         surface.config.height = height.max(1);
+        if !fits(self.renderer().context(), surface.config.width, surface.config.height) {
+            // Too large for this GPU: the next present refuses it and the window falls back to
+            // the CPU renderer, rather than configuring a surface wgpu would reject.
+            surface.surface = None;
+            return;
+        }
         let device = &self.renderer().context().device;
         match &mut surface.surface {
             Some(Swap::Wgpu(s)) => s.configure(device, &surface.config),
@@ -516,6 +534,9 @@ impl GpuCompositor {
         surface: &mut GpuSurface,
         background: Color,
     ) -> Result<Presented, GpuError> {
+        if !fits(self.renderer().context(), surface.config.width, surface.config.height) {
+            return Err(GpuError::BadSize);
+        }
         if surface.generation != self.generation() || surface.surface.is_none() {
             // A window has one swapchain: the old one goes before the new one is made.
             surface.surface = None;

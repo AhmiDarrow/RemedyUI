@@ -68,6 +68,9 @@ impl El {
 
 // ---------- failures ----------
 
+/// The most failures a window keeps ([`Ui::failures`]); older ones are dropped.
+pub const MAX_FAILURES: usize = 256;
+
 /// Where failing code ran.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -195,6 +198,12 @@ impl Ui {
         };
         let rev = match self.0.try_borrow_mut() {
             Ok(mut i) => {
+                // A handler or painter that fails on every event or frame must not grow the
+                // list without end: the oldest go first.
+                if i.failures.len() >= MAX_FAILURES {
+                    let over = i.failures.len() + 1 - MAX_FAILURES;
+                    i.failures.drain(..over);
+                }
                 i.failures.push(err.clone());
                 Some(i.failures_rev)
             }
@@ -232,7 +241,7 @@ impl Ui {
         self.0.borrow_mut().error_hook = f;
     }
 
-    /// The failures caught in this window so far, oldest first. Reading it inside a binding
+    /// The failures caught in this window so far, oldest first (the latest [`MAX_FAILURES`]). Reading it inside a binding
     /// follows the list (the inspector's Failures page does).
     pub fn failures(&self) -> Vec<CaughtError> {
         let rev = self.0.borrow().failures_rev;

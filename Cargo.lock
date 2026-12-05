@@ -4133,6 +4133,7 @@ dependencies = [
 name = "remedy-ui-media"
 version = "1.6.1"
 dependencies = [
+ "flate2",
  "gif",
  "image",
  "image-webp",

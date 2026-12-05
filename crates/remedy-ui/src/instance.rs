@@ -128,18 +128,49 @@ mod unix {
     use super::frame::{FLAG_EXIT, MARK, decode, encode};
     use super::{Claimed, ReplyWait, SharedInbox, deliver};
 
-    /// A per-user socket: in the runtime directory where there is one, else the per-user
-    /// temporary directory with the user's name in the file name.
-    fn socket(app: &str) -> PathBuf {
+    /// A per-user socket: in the runtime directory where there is one, else in a private
+    /// directory of this user's under the temporary directory. A shared temporary directory
+    /// lets anyone create a name first, so the socket never sits there directly.
+    pub(super) fn socket(app: &str) -> Result<PathBuf, String> {
         let id: String = app.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-        match std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-            Some(dir) => PathBuf::from(dir).join(format!("remedyui-{id}.sock")),
-            None => {
-                let user = std::env::var("USER").unwrap_or_default();
-                std::env::temp_dir().join(format!("remedyui-{id}-{user}.sock"))
-            }
+        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+            return Ok(PathBuf::from(dir).join(format!("remedyui-{id}.sock")));
+        }
+        let user: String = std::env::var("USER")
+            .unwrap_or_default()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+            .collect();
+        Ok(private_dir(&std::env::temp_dir().join(format!("remedyui-{user}")))?.join(format!("{id}.sock")))
+    }
+
+    /// `dir`, created as this user's own (mode 0700) when missing; `Err` when it is a link,
+    /// someone else's, or open to others.
+    pub(super) fn private_dir(dir: &std::path::Path) -> Result<PathBuf, String> {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(dir);
+        let refuse =
+            |why: &str| format!("{} {why}; the single-instance socket stays out of it", dir.display());
+        let meta = std::fs::symlink_metadata(dir).map_err(|e| refuse(&e.to_string()))?;
+        if !meta.is_dir() {
+            return Err(refuse("is not a directory"));
+        }
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err(refuse("is open to other users"));
+        }
+        // Whoever creates a file there is who this process runs as.
+        let probe = dir.join(format!(".probe-{}", std::process::id()));
+        let made = std::fs::File::create(&probe).and_then(|f| f.metadata());
+        let _ = std::fs::remove_file(&probe);
+        match made {
+            Ok(m) if m.uid() == meta.uid() => Ok(dir.to_path_buf()),
+            Ok(_) => Err(refuse("belongs to another user")),
+            Err(e) => Err(refuse(&e.to_string())),
         }
     }
+
+    /// The most a launch may send: far more than any command line holds.
+    const MAX_LAUNCH: u64 = 4 << 20;
 
     /// Hands `args` over; `Err` when nobody listens. With `wait`, the reply code (and, with
     /// `wait.exit`, once the first instance exited).
@@ -193,14 +224,17 @@ mod unix {
         }
         if first[0] != MARK {
             let mut rest = first.to_vec();
-            s.read_to_end(&mut rest).ok()?;
-            return Some((decode(&rest), None));
+            std::io::Read::take(&mut *s, MAX_LAUNCH).read_to_end(&mut rest).ok()?;
+            return (rest.len() as u64 <= MAX_LAUNCH).then(|| (decode(&rest), None));
         }
         let mut head = [0u8; 5];
         s.read_exact(&mut head).ok()?;
         let [flags, len @ ..] = head;
         // Read as it arrives: the length is the sender's word, and nothing is set aside for it.
         let len = u64::from(u32::from_le_bytes(len));
+        if len > MAX_LAUNCH {
+            return None;
+        }
         let mut payload = Vec::new();
         if std::io::Read::take(&mut *s, len).read_to_end(&mut payload).ok()? as u64 != len {
             return None;
@@ -228,7 +262,7 @@ mod unix {
         wait: Option<ReplyWait>,
         inbox: SharedInbox,
     ) -> Result<Claimed, String> {
-        let path = socket(app);
+        let path = socket(app)?;
         if let Ok(sent) = send(&path, args, wait) {
             return sent.map(Claimed::HandedOver);
         }
@@ -443,19 +477,31 @@ mod tests {
         let name = format!("remedy-ui-lock-test-{}", std::process::id());
         assert_eq!(claim(&name, &[], None, SharedInbox::default()), Ok(Claimed::First));
         // Its socket is gone (cleared by a launch racing it, or by hand) while it runs.
-        let id: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-        let dir = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty());
-        let path = match dir {
-            Some(dir) => std::path::PathBuf::from(dir).join(format!("remedyui-{id}.sock")),
-            None => {
-                let user = std::env::var("USER").unwrap_or_default();
-                std::env::temp_dir().join(format!("remedyui-{id}-{user}.sock"))
-            }
-        };
+        let path = unix::socket(&name);
+        let Ok(path) = path else { unreachable!("socket: {path:?}") };
         assert!(std::fs::remove_file(&path).is_ok(), "the first instance bound {}", path.display());
         let second = claim(&name, &[], None, SharedInbox::default());
         assert!(second.is_err(), "a second first instance: {second:?}");
         let _ = std::fs::remove_file(path.with_extension("lock"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_socket_directory_must_be_this_users_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("remedy-ui-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::create_dir_all(&base);
+        let mine = base.join("mine");
+        assert_eq!(unix::private_dir(&mine).ok(), Some(mine.clone()), "made private");
+        let open = base.join("open");
+        let _ = std::fs::create_dir(&open);
+        let _ = std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777));
+        assert!(unix::private_dir(&open).is_err(), "open to others");
+        let link = base.join("link");
+        let _ = std::os::unix::fs::symlink(&mine, &link);
+        assert!(unix::private_dir(&link).is_err(), "a link");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// The first instance for [`a_second_launch_gets_the_reply_and_waits_for_the_exit`]: run
