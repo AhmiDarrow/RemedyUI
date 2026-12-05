@@ -366,11 +366,11 @@ fn opacity_flattens_a_preserved_3d_space() {
 
 /// A cube of six coloured faces, 80 on a side, turned to show three; its colours, front,
 /// right, top, back, left, bottom.
-const FACES: [[u8; 3]; 6] = [[230, 40, 40], [40, 200, 40], [40, 40, 230], [230, 230, 40], [230, 40, 230], [40, 230, 230]];
+const FACES: [[u8; 3]; 6] =
+    [[230, 40, 40], [40, 200, 40], [40, 40, 230], [230, 230, 40], [230, 40, 230], [40, 230, 230]];
 
-fn cube(ui: &Ui, preserve: bool) {
-    let face = |i: usize, f: fn(Transform3d) -> Transform3d| {
-        let [r, g, b] = FACES[i];
+fn cube(ui: &Ui, preserve: bool) -> El {
+    let face = |[r, g, b]: [u8; 3], f: fn(Transform3d) -> Transform3d| {
         let el = ui
             .el("face")
             .layout(|l| {
@@ -388,37 +388,37 @@ fn cube(ui: &Ui, preserve: bool) {
     );
     // The back face last: flattened, it would be drawn over the front.
     let cube = cube
-        .child(face(0, |t| t.depth(40.0)))
-        .child(face(1, |t| t.rotate_y(90.0).translate(40.0, 0.0)))
-        .child(face(2, |t| t.rotate_x(90.0).translate(0.0, -40.0)))
-        .child(face(4, |t| t.rotate_y(-90.0).translate(-40.0, 0.0)))
-        .child(face(5, |t| t.rotate_x(-90.0).translate(0.0, 40.0)))
-        .child(face(3, |t| t.rotate_y(180.0).depth(-40.0)));
+        .child(face(FACES[0], |t| t.depth(40.0)))
+        .child(face(FACES[1], |t| t.rotate_y(90.0).translate(40.0, 0.0)))
+        .child(face(FACES[2], |t| t.rotate_x(90.0).translate(0.0, -40.0)))
+        .child(face(FACES[4], |t| t.rotate_y(-90.0).translate(-40.0, 0.0)))
+        .child(face(FACES[5], |t| t.rotate_x(-90.0).translate(0.0, 40.0)))
+        .child(face(FACES[3], |t| t.rotate_y(180.0).depth(-40.0)));
     ui.root().child(
         ui.el("column")
             .column()
             .child(sized(ui.el("spacer"), 1.0, 110.0))
-            .child(ui.el("row").row().child(sized(ui.el("spacer"), 110.0, 1.0)).child(cube)),
+            .child(ui.el("row").row().child(sized(ui.el("spacer"), 110.0, 1.0)).child(cube.clone())),
     );
+    cube
 }
 
 /// How many pixels of each face's colour a frame shows.
 fn face_counts(f: &Frame) -> [usize; 6] {
-    let mut n = [0; 6];
-    for p in f.pixels.as_chunks::<4>().0 {
-        for (i, c) in FACES.iter().enumerate() {
-            if c.iter().zip(p.iter()).all(|(a, b)| a.abs_diff(*b) <= 6) {
-                n[i] += 1;
-            }
-        }
-    }
-    n
+    FACES.map(|c| {
+        f.pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| c.iter().zip(p.iter()).all(|(a, b)| a.abs_diff(*b) <= 6))
+            .count()
+    })
 }
 
 #[test]
 fn a_preserved_3d_cube_shows_its_three_near_faces() {
     let ui = ui();
-    cube(&ui, true);
+    let _ = cube(&ui, true);
     let mut w = Window::new();
     w.frame(&ui);
     let n = face_counts(w.last.as_ref().unwrap_or_else(|| unreachable!("drew")));
@@ -427,7 +427,7 @@ fn a_preserved_3d_cube_shows_its_three_near_faces() {
     assert_eq!(n[3], 0, "the back face is hidden behind the front: {n:?}");
 
     let ui = self::ui();
-    cube(&ui, false);
+    let _ = cube(&ui, false);
     let mut w = Window::new();
     w.frame(&ui);
     let n = face_counts(w.last.as_ref().unwrap_or_else(|| unreachable!("drew")));
@@ -439,7 +439,7 @@ fn a_preserved_3d_cube_shows_its_three_near_faces() {
 fn a_preserved_3d_cube_draws_alike_on_the_gpu() {
     use remedy_ui_engine::render_gpu::{GpuCompositor, GpuContext, GpuRenderer, LadderOptions};
     let ui = ui();
-    cube(&ui, true);
+    let _ = cube(&ui, true);
     let f = ui.frame(SIZE, 1.0);
     let mut comp = Compositor::new(W, H, 1.0, ScrollPhysics::CLAMPED);
     if let Some(l) = f.layers {
@@ -451,7 +451,42 @@ fn a_preserved_3d_cube_draws_alike_on_the_gpu() {
     let mut gpu = GpuCompositor::new(GpuRenderer::new(ctx, None), LadderOptions::default());
     let g = gpu.present_to_frame(&plan, W, H, Color::BLACK).unwrap_or_else(|e| unreachable!("{e}"));
     let (cn, gn) = (face_counts(&cpu), face_counts(&g));
-    for i in 0..6 {
-        assert!(cn[i].abs_diff(gn[i]) <= cn[i] / 20 + 40, "face {i}: CPU {cn:?}, GPU {gn:?}");
+    for (c, g) in cn.iter().zip(gn) {
+        assert!(c.abs_diff(g) <= c / 20 + 40, "CPU {cn:?}, GPU {gn:?}");
     }
+}
+
+#[test]
+fn spinning_a_preserved_3d_cube_repaints_nothing() {
+    let ui = ui();
+    let cube = cube(&ui, true);
+    let mut w = Window::new();
+    w.frame(&ui);
+    w.frame(&ui);
+    let mut rastered = 0;
+    let start = std::time::Instant::now();
+    for i in 1..=60 {
+        cube.set_transform_3d(
+            Transform3d::new()
+                .rotate_x(-25.0)
+                .rotate_y(35.0 + 6.0 * i as f32)
+                .perspective(Perspective::Distance(400.0)),
+        );
+        w.frame(&ui);
+        rastered += w.rastered;
+    }
+    let per = start.elapsed() / 60;
+    eprintln!(
+        "preserved cube: {per:?} a frame (view, compositor and CPU present at {W}x{H}), {rastered} tiles rastered"
+    );
+    // Each face is painted once and only warped as the cube spins: a plane is drawn again
+    // only when its turn crosses a step of sharpness (a few times in a whole turn), never
+    // each frame (7 planes × 60 frames would be 420).
+    assert!(rastered <= 7 * 4, "rastered {rastered} tiles in 60 frames");
+    let n = face_counts(w.last.as_ref().unwrap_or_else(|| unreachable!("drew")));
+    assert_eq!(
+        n.iter().filter(|&&c| c > 300).count().clamp(2, 3),
+        n.iter().filter(|&&c| c > 300).count(),
+        "{n:?}"
+    );
 }

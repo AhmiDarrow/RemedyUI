@@ -664,7 +664,14 @@ impl Walk<'_> {
             });
             if let Some((sp, flat_at)) = placed {
                 let mut pb = Builder::new(space_id(id), Rect::from_origin_size(flat_at, size));
-                self.isolated(&mut pb, id, local, Point::ZERO, transform, (glass, layer_filters, own_filters));
+                self.isolated(
+                    &mut pb,
+                    id,
+                    local,
+                    Point::ZERO,
+                    transform,
+                    (glass, layer_filters, own_filters),
+                );
                 let mut layer = pb.finish_into(self.state);
                 layer.projection = Some(sp.projection);
                 self.hoisted.push((sp.depth, layer));
@@ -1421,10 +1428,13 @@ impl Ui {
                         forwards.insert(id, crate::view::space3d::forward(&sp.projection, abs));
                         Some(crate::view::space3d::unproject_in(&parent, &sp.projection, abs))
                     }
-                    None => (id != root).then(|| crate::view::space3d::projection(d, r, parent)).flatten().map(|p| {
-                        forwards.insert(id, crate::view::space3d::forward(&p, abs));
-                        crate::view::space3d::unproject(&p, abs)
-                    }),
+                    None => (id != root)
+                        .then(|| crate::view::space3d::projection(d, r, parent))
+                        .flatten()
+                        .map(|p| {
+                            forwards.insert(id, crate::view::space3d::forward(&p, abs));
+                            crate::view::space3d::unproject(&p, abs)
+                        }),
                 };
                 if i.tree.unproject(id) != map {
                     let _ = i.tree.set_unproject(id, map);
