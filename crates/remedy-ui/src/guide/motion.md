@@ -88,6 +88,7 @@ is instant.
 
 ```
 use remedy_ui::motion::{Pace, Target};
+use remedy_ui::style::Space;
 use remedy_ui::testing::TestApp;
 use remedy_ui::widgets as w;
 use std::cell::OnceCell;
@@ -96,7 +97,7 @@ use std::rc::Rc;
 let slot = Rc::new(OnceCell::new());
 let s = slot.clone();
 let mut app = TestApp::window(move |ui, _| {
-    let toast = w::card(ui).child(w::text(ui, "Saved"));
+    let toast = w::card(ui).padding(Space::S4).child(w::text(ui, "Saved"));
     let _ = s.set(toast.clone());
     ui.root().child(toast);
 });

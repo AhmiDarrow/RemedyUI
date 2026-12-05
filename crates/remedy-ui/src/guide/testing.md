@@ -282,12 +282,13 @@ gallery, and a golden-image test against `tests/golden` (`test = false` leaves t
 
 ```
 use remedy_ui::devtools::{golden_test, preview};
+use remedy_ui::style::Space;
 use remedy_ui::widgets as w;
 use remedy_ui::{El, Ui};
 
 #[preview(themes = ["forest", "light"], locales = ["en-US", "ar-EG"], size = (320, 120), test = false)]
 fn sign_in_card(ui: &Ui) -> El {
-    w::card(ui).child(w::heading(ui, 2, "Sign in")).child(w::button(ui, "Continue", || {}))
+    w::card(ui).padding(Space::S4).child(w::heading(ui, 2, "Sign in")).child(w::button(ui, "Continue", || {}))
 }
 
 assert_eq!(SIGN_IN_CARD.preview().variations().len(), 4);
