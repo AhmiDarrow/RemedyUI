@@ -10,6 +10,10 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- CSS gradients run toward a corner: `linear-gradient(to top right, ...)` and the other
+  corners (`style::Gradient::LinearToCorner`, `style::Corner`), at the angle that depends on
+  the box's shape as browsers draw it (the other two corners lie on the middle color). Before,
+  a theme or stylesheet using one failed to parse.
 - Fuzzing: `fuzz/` holds coverage-guided cargo-fuzz targets for what RemedyUI reads from
   outside (`.rui` markup, HTML paste, image decoding, CSS gradients, script widget output,
   shared boards and themes), with committed seeds, and `cargo xtask fuzz` runs them. Two
@@ -82,6 +86,10 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Fixed
 
+- Gradient stops past the ends (`#000 -100%, #fff 200%`) draw as browsers draw them: cut
+  where the box ends, with the color the line has there (a linear gradient shows grey 85 to
+  170 here, on the CPU and GPU alike), and a radial gradient's stops past its shape grow it to
+  reach them. Before, they were moved to 0 and 1, which drew black to white.
 - A board layout from a peer is checked for overlapping areas in near-linear time. Before,
   every pair was compared: 192,000 one-cell areas took 169 s to check (a debug build); now
   the whole check takes under 0.3 s.
