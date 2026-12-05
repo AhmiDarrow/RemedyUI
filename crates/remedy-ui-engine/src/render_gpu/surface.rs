@@ -564,7 +564,7 @@ impl GpuCompositor {
             // device keeps them (the runner re-rasters only after a device change, so tiles
             // dropped here would stay missing from the window).
             if surface.generation != self.generation() {
-                surface.tiles.0.clear();
+                surface.tiles.clear();
                 surface.frame = None;
             }
             surface.generation = self.generation();

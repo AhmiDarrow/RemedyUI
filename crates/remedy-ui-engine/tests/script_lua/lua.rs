@@ -842,3 +842,21 @@ fn computed_values_shown_are_worked_out_inside_the_render_call() {
         "the effect ran with the first render"
     );
 }
+
+#[test]
+fn elements_turn_in_3d_from_lua_and_follow_a_signal() {
+    let src = r#"
+        local turn = ui.signal(0)
+        ui.mount(ui.column{ rotate_y = turn, perspective = 800, backface = "hidden", tilt = 6,
+                            ui.text("Front"), ui.button("Flip", function() turn:set(180) end) })
+        return { name = "Card" }"#;
+    let mut w = load(src).must("loads");
+    let n = render(&mut w).must("renders");
+    let Node::Turned { turn, child } = &n else { unreachable!("{n:?}") };
+    assert_eq!((turn.rotate_y, turn.perspective, turn.backface_hidden, turn.tilt), (0.0, 800.0, true, 6.0));
+    assert!(matches!(**child, Node::Column { .. }), "{child:?}");
+    w.act(Action(0)).must("flips");
+    let n = render(&mut w).must("renders again");
+    let Node::Turned { turn, .. } = &n else { unreachable!("{n:?}") };
+    assert_eq!(turn.rotate_y, 180.0);
+}

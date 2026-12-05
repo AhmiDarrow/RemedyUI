@@ -168,6 +168,8 @@ pub struct GpuRenderer {
     externals: HashMap<u64, TextureId>,
     /// The colour-matrix pass.
     pub(crate) matrix: MatrixPass,
+    /// The projected-layer passes.
+    pub(crate) project: crate::render_gpu::project::ProjectPass,
     pipeline_cache: Option<wgpu::PipelineCache>,
     store: Option<PipelineCacheStore>,
 }
@@ -199,8 +201,10 @@ impl GpuRenderer {
         let images = GpuImages::new(&ctx.device);
         let videos = GpuVideos::new(&ctx.device, pipeline_cache.as_ref());
         let matrix = MatrixPass::new(&ctx.device, pipeline_cache.as_ref());
+        let project = crate::render_gpu::project::ProjectPass::new(&ctx.device, pipeline_cache.as_ref());
         GpuRenderer {
             matrix,
+            project,
             ctx,
             vello,
             resources,

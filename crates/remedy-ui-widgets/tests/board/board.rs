@@ -737,3 +737,25 @@ fn toggling_a_reaction_keeps_its_button_and_the_keyboards_focus() {
     frame(&ui);
     assert_eq!(widgets(&ui, "button").len(), 3);
 }
+
+#[test]
+fn a_scripted_widget_turns_in_3d() {
+    use remedy_ui_engine::paint::Backface;
+    use remedy_ui_engine::script::ScriptWidget as _;
+    let ui = ui();
+    let src = r#"
+        ui.mount(ui.column{ rotate_y = 25, backface = "hidden", ui.text("Front") })
+        return { name = "Card" }"#;
+    let mut w = LuaEngine::new().load_source(src, limits()).unwrap_or_else(|e| unreachable!("{e:?}"));
+    let n =
+        w.render(&serde_json::Map::new(), &serde_json::json!({})).unwrap_or_else(|e| unreachable!("{e:?}"));
+    let shared: SharedWidget = Rc::new(std::cell::RefCell::new(Box::new(w)));
+    let open: Rc<dyn Fn(&str)> = Rc::new(|_| {});
+    let stopped: Rc<dyn Fn(remedy_ui_engine::view::FailurePhase, ScriptError)> = Rc::new(|_, _| {});
+    let el = build_node(&ui, &n, &shared, remedy_ui_core::reactive::Signal::new(0), &open, &stopped);
+    ui.root().child(el.clone());
+    frame(&ui);
+    let t = el.transform_3d_now().unwrap_or_else(|| unreachable!("turned"));
+    assert!((t.rotate_y - 25.0).abs() < 1e-4 && t.backface == Backface::Hidden, "{t:?}");
+    assert!(has_text(&ui, "Front"));
+}

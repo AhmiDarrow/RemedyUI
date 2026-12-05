@@ -623,11 +623,77 @@ pub enum Node {
         /// What the script put inside it.
         children: Vec<Node>,
     },
+    /// An element turned in 3D (protocol 3): any element given one of the [`Turn`] keys
+    /// (`rotate_x`, `rotate_y`, `rotate_z`, `depth`, `perspective`, `backface`, `tilt`).
+    Turned {
+        /// How it is turned.
+        turn: Turn,
+        /// The element.
+        child: Box<Node>,
+    },
+}
+
+/// How a [`Node::Turned`] element is turned: turns in degrees, distances in logical pixels,
+/// every value finite and in range (the reader clamps what a script gives).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Turn {
+    /// About the horizontal axis (the top tips away), `rotate_x`.
+    pub rotate_x: f32,
+    /// About the vertical axis (the right edge turns away), `rotate_y`.
+    pub rotate_y: f32,
+    /// In the screen's plane, `rotate_z`.
+    pub rotate_z: f32,
+    /// Towards the viewer, `depth`.
+    pub depth: f32,
+    /// How far away the eye is, `perspective`; 0 lets the host choose.
+    pub perspective: f32,
+    /// Its back is hidden when it turns away, `backface: "hidden"`.
+    pub backface_hidden: bool,
+    /// Leans towards the pointer over it by up to this many degrees, `tilt`; 0 for none.
+    pub tilt: f32,
+}
+
+/// The keys a [`Turn`] is read from.
+const TURN_KEYS: [&str; 7] = ["rotate_x", "rotate_y", "rotate_z", "depth", "perspective", "backface", "tilt"];
+
+impl Turn {
+    /// The turn `t` asks for, if it has any [`Turn`] key; out-of-range and non-finite values
+    /// are clamped (NaN reads as 0), so no description can break the host.
+    fn read(t: &Map<String, Value>) -> Result<Option<Self>, ScriptError> {
+        if !TURN_KEYS.iter().any(|k| t.get(*k).is_some_and(|v| !v.is_null())) {
+            return Ok(None);
+        }
+        let n = |k: &str, lo: f64, hi: f64| -> f32 {
+            let v = number(t, k).filter(|v| v.is_finite()).unwrap_or(0.0);
+            v.clamp(lo, hi) as f32
+        };
+        let backface_hidden = match t.get("backface") {
+            None | Some(Value::Null) => false,
+            Some(Value::String(s)) if s == "visible" => false,
+            Some(Value::String(s)) if s == "hidden" => true,
+            Some(other) => {
+                return Err(ScriptError::Shape(format!(
+                    "backface is \"visible\" or \"hidden\", not {other}"
+                )));
+            }
+        };
+        Ok(Some(Self {
+            rotate_x: n("rotate_x", -3600.0, 3600.0),
+            rotate_y: n("rotate_y", -3600.0, 3600.0),
+            rotate_z: n("rotate_z", -3600.0, 3600.0),
+            depth: n("depth", -10_000.0, 10_000.0),
+            perspective: n("perspective", 0.0, 100_000.0),
+            backface_hidden,
+            tilt: n("tilt", 0.0, 45.0),
+        }))
+    }
 }
 
 /// The element protocol's version: 1 had columns, rows, text, buttons, links, progress and
-/// dividers; 2 adds [`Node::Image`] and the app's own elements ([`Node::Element`]).
-pub const PROTOCOL: u32 = 2;
+/// dividers; 2 adds [`Node::Image`] and the app's own elements ([`Node::Element`]); 3 turns
+/// any element in 3D ([`Node::Turned`]).
+pub const PROTOCOL: u32 = 3;
 
 /// A description read by [`describe`]: the tree, and each button's `on` value by
 /// [`Action`].
@@ -695,7 +761,8 @@ fn node(
         }
     };
     let gap = number(t, "gap").unwrap_or(0.0).clamp(0.0, f64::from(limits.gap)) as f32;
-    Ok(match kind.as_str() {
+    let turn = Turn::read(t)?;
+    let node = match kind.as_str() {
         "column" => Node::Column { gap, children: children(handlers)? },
         "row" => Node::Row { gap, children: children(handlers)? },
         "text" => {
@@ -730,7 +797,7 @@ fn node(
             let mut props = Map::new();
             let mut own = Vec::new();
             for (k, v) in t {
-                if k == "kind" || k == "children" {
+                if k == "kind" || k == "children" || TURN_KEYS.contains(&k.as_str()) {
                     continue;
                 }
                 if (k == "on" || k.starts_with("on_")) && !v.is_null() {
@@ -744,6 +811,10 @@ fn node(
             Node::Element { kind: other.to_owned(), props, handlers: own, children: kids }
         }
         other => return Err(ScriptError::Shape(format!("unknown element {other}"))),
+    };
+    Ok(match turn {
+        Some(turn) => Node::Turned { turn, child: Box::new(node) },
+        None => node,
     })
 }
 
@@ -1011,7 +1082,30 @@ mod tests {
         assert_eq!(handlers, &[("on_press".to_owned(), Action(0))]);
         assert_eq!(children.first(), Some(&Node::Button { label: "Sit".into(), action: Action(1) }));
         assert_eq!(d.handler(Action(0)), Ok(&json!({ "join": 4 })));
-        assert_eq!(PROTOCOL, 2);
+        assert_eq!(PROTOCOL, 3);
+    }
+
+    #[test]
+    fn any_element_turns_in_3d_and_wild_values_are_clamped() {
+        let v = json!({ "kind": "column", "rotate_y": 30, "perspective": 800, "backface": "hidden",
+            "children": [{ "kind": "text", "text": "A", "rotate_x": 1e300, "tilt": -5, "depth": "far" }] });
+        let d = describe(&v, &Limits::default()).map(|d| d.node);
+        let Ok(Node::Turned { turn, child }) = d else { unreachable!("{d:?}") };
+        assert_eq!((turn.rotate_y, turn.perspective, turn.backface_hidden), (30.0, 800.0, true));
+        let Node::Column { children, .. } = *child else { unreachable!() };
+        let Some(Node::Turned { turn, child }) = children.first() else { unreachable!("{children:?}") };
+        assert_eq!((turn.rotate_x, turn.tilt, turn.depth), (3600.0, 0.0, 0.0));
+        assert_eq!(**child, Node::Text { text: "A".into(), style: TextStyle::Body });
+        // An element with no turn is left as it was, and a backface word it does not know is refused.
+        let plain = describe(&json!({ "kind": "divider", "rotate_z": null }), &Limits::default());
+        assert_eq!(plain.map(|d| d.node), Ok(Node::Divider));
+        let bad = describe(&json!({ "kind": "divider", "backface": 3 }), &Limits::default());
+        assert!(matches!(bad, Err(ScriptError::Shape(_))), "{bad:?}");
+        // The app's own elements turn too, the turn kept out of their properties.
+        let el =
+            describe_with(&json!({ "kind": "scene", "rotate_z": 5 }), &Limits::default(), &|k| k == "scene");
+        let Ok(Node::Turned { child, .. }) = el.map(|d| d.node) else { unreachable!() };
+        assert!(matches!(*child, Node::Element { ref props, .. } if props.is_empty()), "{child:?}");
     }
 
     #[test]
