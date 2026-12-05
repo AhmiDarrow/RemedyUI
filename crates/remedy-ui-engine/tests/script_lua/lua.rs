@@ -820,6 +820,27 @@ fn animated_values_take_only_finite_numbers() {
     assert_eq!(text_of(&render(&mut w).must("renders")), "false false false 1");
 }
 
+#[test]
+fn a_slip_in_an_easing_name_says_what_was_meant() {
+    // The message `a:to` fails with, for a slip of a known easing and for a stranger.
+    let src = r#"
+        local a = ui.animated(1)
+        local _, slip = pcall(a.to, a, 2, { duration = 200, easing = "linaer" })
+        local _, cased = pcall(a.to, a, 2, { duration = 200, easing = "Ease_In_Out" })
+        local _, other = pcall(a.to, a, 2, { duration = 200, easing = "bounce" })
+        local ok = pcall(a.to, a, 2, { duration = 200, easing = "decelerate" })
+        ui.mount(ui.text(tostring(slip) .. "|" .. tostring(cased) .. "|" .. tostring(other) .. "|" .. tostring(ok)))
+        return { name = "Easings" }"#;
+    let mut w = load(src).must("loads");
+    let shown = text_of(&render(&mut w).must("renders"));
+    let parts: Vec<&str> = shown.split('|').collect();
+    let [slip, cased, other, ok] = parts.as_slice() else { unreachable!("{shown}") };
+    assert!(slip.ends_with("unknown easing linaer; did you mean `linear`?"), "{slip}");
+    assert!(cased.ends_with("did you mean `ease_in_out`?"), "letter case is a slip: {cased}");
+    assert!(other.ends_with("unknown easing bounce"), "a stranger suggests nothing: {other}");
+    assert_eq!(*ok, "true", "a known easing still works");
+}
+
 /// A computed value an element shows is worked out inside the render's call, not while the
 /// host describes the tree afterwards: what it sets off (here an effect) runs with that call.
 #[test]
