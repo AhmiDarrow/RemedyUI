@@ -16,6 +16,11 @@ mod compiled {
     include!("golden/settings_voice.rs");
 }
 
+/// A card turned in 3D, compiled: it must build and say what the interpreter says.
+mod card_3d {
+    include!("golden/card_3d.rs");
+}
+
 trait Must<T> {
     fn must(self, why: &str) -> T;
 }
@@ -465,4 +470,54 @@ fn spacing_words_are_the_themes_scale_half_steps_included() {
 fn every_locale_has_every_message_with_its_plurals() {
     let problems = remedy_ui_engine::view::strings::check(&remedy_ui_widgets::rui::STRINGS);
     assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[test]
+fn elements_turn_in_3d_from_markup() {
+    use remedy_ui_engine::paint::Backface;
+    let ui = ui();
+    let flipped = Signal::new(false);
+    let scope = Scope::new().flag("flipped", flipped);
+    let src = "column(rotate_x: -10, rotate_y: 20, perspective: 600, backface: hidden, flipped: $flipped, tilt: 8) { text(text: \"Card\") }";
+    let m = Markup::parse("c.rui", src).must("parses");
+    check(&m, &scope, &Widgets::new()).must("checks");
+    let el = build_markup(&ui, &m, &scope, &Widgets::new()).must("builds");
+    let _ = ui.root().child(el.clone());
+    frame(&ui);
+    let t = el.transform_3d_now().must("turned");
+    assert!((t.rotate_x + 10.0).abs() < 1e-4 && (t.rotate_y - 20.0).abs() < 1e-4, "{t:?}");
+    assert_eq!(t.backface, Backface::Hidden);
+    // Turning it over animates a half turn about the vertical axis.
+    flipped.set(true);
+    for k in 1..200_u64 {
+        ui.set_frame_time(std::time::Duration::from_millis(k * 16));
+        frame(&ui);
+    }
+    let t = el.transform_3d_now().must("turned");
+    assert!((t.rotate_y - 200.0).abs() < 1e-3, "{t:?}");
+    // A word `backface` does not know is refused, and the compiled screen says the same things.
+    let bad = "column(backface: sideways) { spacer }";
+    let m = Markup::parse("b.rui", bad).must("parses");
+    assert!(check(&m, &Scope::new(), &Widgets::new()).is_err());
+    let rust = codegen::compile_in(codegen::DIRECT_ROOT, "c.rui", src, &[]).must("compiles");
+    assert!(rust.contains("rotate_y: Some(20.0_f32)"), "{rust}");
+    assert!(rust.contains("rotate_x: Some(-10.0_f32)"), "{rust}");
+    assert!(rust.contains("backface_hidden: remedy_ui_markup::rt::backface_hidden(\"hidden\")"), "{rust}");
+    assert!(rust.contains("flipped: Some(b.flipped)"), "{rust}");
+    assert_eq!(
+        rust,
+        include_str!("golden/card_3d.rs").replace("\r\n", "\n"),
+        "regenerate tests/rui/golden/card_3d.rs"
+    );
+    // The compiled card turns the same way.
+    let ui = crate::ui();
+    let b = card_3d::Bindings { flipped: Signal::new(false) };
+    assert_eq!((card_3d::FILE, card_3d::SOURCE), ("c.rui", src));
+    let m = Markup::parse(card_3d::FILE, card_3d::SOURCE).must("parses");
+    check(&m, &b.scope(|s| s.to_owned()), &Widgets::new()).must("its own scope checks");
+    let el = card_3d::build(&ui, &b, &|s| s.to_owned());
+    let _ = ui.root().child(el.clone());
+    frame(&ui);
+    let t = el.transform_3d_now().must("turned");
+    assert!((t.rotate_y - 20.0).abs() < 1e-4 && t.backface == Backface::Hidden, "{t:?}");
 }

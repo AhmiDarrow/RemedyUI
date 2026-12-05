@@ -10,7 +10,35 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- Elements in 3D ([docs/design/17-3d.md](docs/design/17-3d.md)): `El::transform_3d` turns any
+  element in space and shows it in perspective (`paint::Transform3d`: `rotate_x`/`y`/`z` in
+  degrees, scale, translation, depth, transform and perspective origins, `Perspective::Distance`,
+  `Relative`, `FieldOfView`, `None` or `Auto`, a raw `Matrix3d`, `Backface::Hidden`), composed
+  with 2D transforms. `El::shared_perspective` gives children one camera. Animatable with
+  `Target::Transform3d`, `RotateX`, `RotateY`, `RotateZ` and `Depth`. Presets: `El::flip_to`,
+  `El::tilt_on_hover`, and `view::space3d::{flip_front, flip_back, page_turn, carousel, overview}`.
+  The element is painted once and warped by the compositor (perspective-correct, mip-mapped,
+  anisotropic, clipped at w ≤ 0) on the GPU and the CPU renderer alike, which agree to within
+  1/255; turning it paints nothing. Hit testing uses the exact inverse projection, hidden back
+  faces and edge-on planes catch nothing, pointer events arrive in the element's flat space
+  (`El::local_point`), and accessibility reports the projected box.
+- Markup: every element takes `rotate_x`, `rotate_y`, `rotate_z`, `depth`, `perspective`,
+  `backface`, `tilt` and `flipped`.
+- `remedy_ui_core::Projective` (3×3 homogeneous maps, with inverse and `map_rect` clipped at
+  the near plane) and `tree::Tree::{set_unproject, unproject, unproject_point, project_rect}`.
+- Example `gallery_3d`: a card flip, tilt on hover and an overview switcher.
 - The RemedyOS shell port draws soft shadows (`Shadow`, primitive kind 9) for popups and panels.
+
+### Changed
+
+- Scripted widgets: element protocol 3 (`script::PROTOCOL`) adds `Node::Turned` and
+  `script::Turn`, so any element a script describes may carry the 3D keys above. Hosts that
+  match `Node` exhaustively add an arm (scripted widgets are experimental, docs/STABILITY.md).
+- Engine surface: `compositor::CompositeOp` gains `PushProjection` and `PopProjection`,
+  `compositor::Layer` a `projection` field (`compositor::Projection`), and
+  `render_cpu::CompositeTarget` a `projection_group` method (with a default) taking a
+  `ProjectionGroup`. Compositor backends outside RemedyUI that match `CompositeOp`
+  exhaustively add the two arms, and `Layer` literals add `projection: None`.
 
 ## [1.7.0] - 2026-12-04
 
