@@ -90,6 +90,11 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Changed
 
+- Cards (`w::card` / `ui.el("card")`, including `.rui` `card { }`) no longer have a built-in
+  16 px padding (`spacing.unit * 4`, Space::S4). The 1 px border, background and large radius
+  stay, so a sized card's content is inset only by that stroke. To keep the old look, add
+  `.padding(Insets::all(16.0))` or `.padding(Space::S4)` (in markup, `padding: s4`).
+
 - In a shared 3D space, planes at the same depth (to 1/64 px) are drawn in tree order, the
   parent first: a child turned back flat over its parent is drawn over it, as on the web.
   Before, float noise in the composed turns could put it behind.
