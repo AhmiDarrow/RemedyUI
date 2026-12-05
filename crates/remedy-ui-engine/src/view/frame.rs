@@ -156,15 +156,18 @@ pub fn gradient_brush(
     theme: &remedy_ui_core::style::Theme,
 ) -> Brush {
     use remedy_ui_core::style::GradientGeometry as G;
-    let stops: Vec<_> =
-        g.stops(theme).into_iter().map(|(offset, color)| crate::paint::Stop { offset, color }).collect();
+    let stops: Vec<_> = g
+        .stops_in(theme, size)
+        .into_iter()
+        .map(|(offset, color)| crate::paint::Stop { offset, color })
+        .collect();
     match g.geometry(size) {
         G::Linear { start, end } => Brush::Linear { start, end, stops },
         G::Radial { center, radii } if radii.x == radii.y => Brush::Radial { center, radius: radii.x, stops },
         G::Radial { center, radii } => Brush::Elliptical { center, radii, stops },
         G::Conic { center, start_angle } => Brush::Conic { center, start_angle, stops },
         // GradientGeometry is non_exhaustive; a kind this view does not know draws its first color.
-        _ => Brush::Solid(g.stops(theme).first().map_or(Color::TRANSPARENT, |s| s.1)),
+        _ => Brush::Solid(g.stops_in(theme, size).first().map_or(Color::TRANSPARENT, |s| s.1)),
     }
 }
 
