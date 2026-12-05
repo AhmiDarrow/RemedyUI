@@ -51,7 +51,8 @@ pub enum GpuError {
     Device(String),
     /// The device was lost; recover before drawing again.
     Lost,
-    /// The size is zero or beyond 65,535 pixels on an axis.
+    /// The size is zero, beyond 65,535 pixels on an axis, or larger than the device's largest
+    /// texture.
     BadSize,
     /// Drawing failed.
     Render(String),
@@ -70,7 +71,9 @@ impl std::fmt::Display for GpuError {
             GpuError::NoAdapter => f.write_str("no GPU adapter, hardware or software"),
             GpuError::Device(e) => write!(f, "the adapter refused a device: {e}"),
             GpuError::Lost => f.write_str("the GPU device was lost"),
-            GpuError::BadSize => f.write_str("the target size is zero or beyond 65,535 pixels on an axis"),
+            GpuError::BadSize => {
+                f.write_str("the target size is zero, beyond 65,535 pixels on an axis, or larger than the GPU's largest texture")
+            }
             GpuError::Render(e) => write!(f, "drawing failed: {e}"),
             GpuError::Readback(e) => write!(f, "reading pixels back failed: {e}"),
             GpuError::Surface(e) => write!(f, "the window surface failed: {e}"),

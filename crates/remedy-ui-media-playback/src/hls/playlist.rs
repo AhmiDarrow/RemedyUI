@@ -41,6 +41,15 @@ pub(crate) enum Playlist {
     Master(String),
 }
 
+/// The most segments one media playlist may list: more than a month of 6 s segments.
+const MAX_SEGMENTS: usize = 500_000;
+/// The longest URL a segment or variant may resolve to.
+const MAX_URL: usize = 8 << 10;
+/// The most bytes the segment URLs of one playlist may take together. Each segment keeps its
+/// whole absolute URL, so without it a playlist within `max_playlist` but full of one-letter
+/// lines under a long base URL would grow to gigabytes once resolved.
+const MAX_URL_BYTES: usize = 64 << 20;
+
 fn unsupported(why: &str) -> MediaError {
     MediaError::Unsupported(format!("HLS {why}"))
 }
@@ -63,6 +72,7 @@ pub(crate) fn parse(text: &str, url: &str) -> Result<Playlist, MediaError> {
     let mut best: Option<(u64, String)> = None;
     let mut variant: Option<Option<u64>> = None;
     let mut saw_variant = false;
+    let mut url_bytes = 0usize;
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         if let Some(tag) = line.strip_prefix('#') {
             let (name, value) = tag.split_once(':').unwrap_or((tag, ""));
@@ -106,8 +116,20 @@ pub(crate) fn parse(text: &str, url: &str) -> Result<Playlist, MediaError> {
             }
         } else {
             let d = duration.take().unwrap_or(Duration::ZERO);
+            if segments.len() >= MAX_SEGMENTS {
+                return Err(MediaError::Format(format!(
+                    "the HLS playlist lists over {MAX_SEGMENTS} segments"
+                )));
+            }
+            let segment_url = allowed(url, resolve(url, line))?;
+            url_bytes = url_bytes.saturating_add(segment_url.len());
+            if url_bytes > MAX_URL_BYTES {
+                return Err(MediaError::Format(format!(
+                    "the HLS playlist's segment URLs take over {MAX_URL_BYTES} bytes"
+                )));
+            }
             segments.push(Segment {
-                url: allowed(url, resolve(url, line))?,
+                url: segment_url,
                 sequence,
                 duration: d,
                 start,
@@ -153,6 +175,9 @@ fn attribute(list: &str, name: &str) -> Option<String> {
 /// playlist pointing at `file:`, or at another scheme a platform reader would open, such as a
 /// GStreamer device URI) is refused.
 fn allowed(base: &str, url: String) -> Result<String, MediaError> {
+    if url.len() > MAX_URL {
+        return Err(MediaError::Format(format!("an HLS playlist URL is over {MAX_URL} bytes")));
+    }
     let scheme = |u: &str| match u.split_once(':') {
         Some((s, _)) if has_scheme(u) => s.to_ascii_lowercase(),
         _ => String::new(),
@@ -227,6 +252,26 @@ mod tests {
     use super::*;
 
     const BASE: &str = "https://example.com/live/stream/index.m3u8?token=abc";
+
+    #[test]
+    fn a_playlist_whose_resolved_urls_would_take_gigabytes_is_refused() {
+        // One-letter lines under a long base: small as text, huge once each is resolved.
+        let base = format!("https://example.com/{}/index.m3u8", "d".repeat(4000));
+        let text = format!("#EXTM3U\n{}", "a\n".repeat(40_000));
+        assert!(matches!(parse(&text, &base), Err(MediaError::Format(_))));
+    }
+
+    #[test]
+    fn a_playlist_with_too_many_segments_is_refused() {
+        let text = format!("#EXTM3U\n{}", "a\n".repeat(MAX_SEGMENTS + 1));
+        assert!(matches!(parse(&text, "https://e.co/i.m3u8"), Err(MediaError::Format(_))));
+    }
+
+    #[test]
+    fn an_overlong_url_is_refused() {
+        let text = format!("#EXTM3U\n#EXTINF:2,\n{}.ts\n", "x".repeat(MAX_URL));
+        assert!(matches!(parse(&text, BASE), Err(MediaError::Format(_))));
+    }
 
     fn media(text: &str) -> MediaPlaylist {
         match parse(text, BASE) {
