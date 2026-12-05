@@ -76,6 +76,12 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
   `ProjectionGroup`. Compositor backends outside RemedyUI that match `CompositeOp`
   exhaustively add the two arms, and `Layer` literals add `projection: None`.
 
+### Fixed
+
+- Web: an app started in a page after one that drew with WebGL2 quit draws on the GPU again.
+  The first app's device, kept for the page, could draw only on its own (now gone) canvas,
+  so every later app stayed on the CPU renderer with no graphics problem reported.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added
