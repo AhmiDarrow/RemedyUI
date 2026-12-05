@@ -13,6 +13,11 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 - `media_image::set_max_pixels` sets the largest image or SVG size decoded (default
   `DEFAULT_MAX_PIXELS`, 128 megapixels); `media_image::max_pixels` reads it.
 - `view::MAX_FAILURES`: how many caught failures a window keeps.
+- Updates are protected against downgrades. `cargo remedy package` signs each download for its
+  version, and Windows installers say which version they are. The updater refuses a release
+  older than the running version, and one that was not signed as the version the feed claims,
+  so an old, genuine release can no longer be served as a new one. Installed apps from before
+  this version still accept the new signatures.
 
 ### Changed
 
@@ -23,8 +28,12 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
   on every event no longer grows the list without end.
 - Updates with checksum trust read the checksum file of a GitHub release only: a JSON feed
   with `Trust::Checksums` is refused, since the feed would carry both the address and the hash.
+- The updater needs the version in what the publisher signed: `version:1.2.0` in the minisign
+  trusted comment, or the version in the signed file name (`notes_1.2.0_x64-setup.exe`, as
+  `cargo remedy package` and Tauri name theirs). Releases signed by hand under a name without a
+  version need `-t "version:1.2.0"`, and an installer trusted by its Authenticode publisher
+  needs its product version set.
 - With `AppConfig::vsync(false)`, animations still draw at most once per display refresh.
-
 - `Ui::set_occluded(true)` tells elements watching their visibility at once, not in the next
   frame: an app put away on a phone may draw none.
 - On Android, an app put away whose only foreground work is `DataSync` looks for work once a
