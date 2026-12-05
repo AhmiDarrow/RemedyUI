@@ -1,5 +1,6 @@
-//! GPU frames presented to a real window, through a resize and a forced device loss. One
-//! test per process, because a process may create only one event loop.
+//! GPU frames presented to a real window, through a resize, a forced device loss and a size
+//! past the GPU's largest texture. One test per process, because a process may create only one
+//! event loop.
 //!
 //! Windows, and Linux on X11 (Xvfb is enough: `xvfb-run cargo test --test window`); without a
 //! display the Linux run says so and passes.
@@ -15,7 +16,7 @@ use remedy_ui_core::{Color, CornerRadii, Rect, Size};
 use remedy_ui_engine::compositor::{Compositor, Layer, LayerId, LayerTree};
 use remedy_ui_engine::paint::{Brush, DisplayList};
 use remedy_ui_engine::render_gpu::{
-    GpuCompositor, GpuContext, GpuRenderer, GpuSurface, LadderOptions, Presented,
+    GpuCompositor, GpuContext, GpuError, GpuRenderer, GpuSurface, LadderOptions, Presented,
 };
 use remedy_ui_platform::bridge_winit::run_on;
 
@@ -35,6 +36,7 @@ struct Probe {
     gpu: Option<GpuCompositor>,
     compositor: Option<Compositor>,
     surface: Option<GpuSurface>,
+    size: (u32, u32),
     shown: usize,
     /// When the last frame was shown: the deadline is time without one, so a slow machine
     /// is not taken for a stuck window.
@@ -46,6 +48,10 @@ struct Probe {
     swapchain_lost: bool,
     /// The window's center after a lost swapchain was rebuilt, with nothing changed since.
     after_swapchain: Option<[u8; 4]>,
+    /// Sizes past the GPU's largest texture that were refused: wider, taller, a new surface.
+    refused: Vec<bool>,
+    /// The window draws again once it fits.
+    fits_again: bool,
     deadline_hit: bool,
 }
 
@@ -68,6 +74,7 @@ impl App for Probe {
                 self.window = host.create_window(&opts).ok();
             }
             HostEvent::Resized { window, width, height, scale } => {
+                self.size = (width, height);
                 let Some(gpu) = self.gpu.as_ref() else { return };
                 match self.surface.as_mut() {
                     Some(s) => gpu.resize_surface(s, width, height),
@@ -128,7 +135,25 @@ impl App for Probe {
                             let at = ((f.height / 2 * f.width + f.width / 2) * 4) as usize;
                             self.after_swapchain = f.pixels.get(at..at + 4).and_then(|p| p.try_into().ok());
                         }
-                        host.close_window(window)
+                        let (w, h) = self.size;
+                        let over = gpu.renderer().context().device.limits().max_texture_dimension_2d + 1;
+                        for (ow, oh) in [(over, h), (w, over)] {
+                            gpu.resize_surface(s, ow, oh);
+                            let r = gpu.present_to_surface(&plan, s, Color::WHITE);
+                            self.refused.push(matches!(r, Err(GpuError::BadSize)));
+                        }
+                        gpu.resize_surface(s, w, h);
+                        self.fits_again = (0..20).any(|_| {
+                            matches!(gpu.present_to_surface(&plan, s, Color::WHITE), Ok(Presented::Shown))
+                        });
+                        self.errors.extend(gpu.renderer().context().take_errors());
+                        // A window has one swapchain: the old one goes first.
+                        self.surface = None;
+                        if let Ok(handles) = host.window_handles(window) {
+                            let r = gpu.create_surface(handles, over, h, false);
+                            self.refused.push(matches!(r, Err(GpuError::BadSize)));
+                        }
+                        return host.close_window(window);
                     }
                     _ => {}
                 }
@@ -166,4 +191,6 @@ fn gpu_frames_reach_a_real_window_through_resize_and_device_loss() {
     assert!(probe.shown >= 5, "frames shown: {}", probe.shown);
     // The content survives a lost swapchain: its tiles are on the device, which lived.
     assert_eq!(probe.after_swapchain, Some([40, 120, 70, 255]), "the card, not the white background");
+    assert_eq!(probe.refused, [true; 3], "a size past the GPU's largest texture is refused, not an abort");
+    assert!(probe.fits_again, "and the window draws again at a size that fits");
 }
