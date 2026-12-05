@@ -95,6 +95,9 @@ pub struct FontCollection {
     own_keys: Vec<OwnFallback>,
     /// Faces added when text first needs them ([`FontCollection::add_on_demand`]).
     on_demand: Vec<OnDemand>,
+    /// Whether it falls back to the system's fonts ([`FontCollection::with_system_fonts`]).
+    #[cfg_attr(not(feature = "system-fonts"), allow(dead_code, reason = "only read with system fonts"))]
+    system: bool,
 }
 
 /// A script and language, the bundled families registered for it, and the system's.
@@ -119,6 +122,39 @@ impl std::fmt::Debug for FontCollection {
     }
 }
 
+/// The system's fonts, listed once per process, with the fallbacks every text asks for
+/// already resolved: each collection with system fonts starts as a copy of it, sharing the
+/// list. Listing the fonts and matching a fallback (fontconfig, DirectWrite, Core Text) is
+/// most of what an app's start-up would otherwise spend, again in every window.
+#[cfg(feature = "system-fonts")]
+fn system_template() -> &'static std::sync::Mutex<Collection> {
+    static SYSTEM: std::sync::OnceLock<std::sync::Mutex<Collection>> = std::sync::OnceLock::new();
+    SYSTEM.get_or_init(|| {
+        let mut c = Collection::new(CollectionOptions { shared: false, system_fonts: true });
+        // Every run asks for its script's fallbacks and Han's (parley adds Han for shared
+        // punctuation); Latin and common text are nearly every interface's.
+        for script in [*b"Latn", *b"Hani", *b"Zyyy"] {
+            let _ = c
+                .fallback_families(parley::fontique::FallbackKey::new(
+                    parley::fontique::Script::from_bytes(script),
+                    None,
+                ))
+                .count();
+        }
+        std::sync::Mutex::new(c)
+    })
+}
+
+/// What the system lists as fallbacks for `key`, resolved once per process.
+#[cfg(feature = "system-fonts")]
+fn system_fallbacks(key: parley::fontique::FallbackKey) -> Vec<parley::fontique::FamilyId> {
+    system_template()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .fallback_families(key)
+        .collect()
+}
+
 impl Default for FontCollection {
     fn default() -> Self {
         Self::new()
@@ -129,11 +165,12 @@ impl FontCollection {
     /// A collection with no fonts and no access to system fonts.
     pub fn new() -> Self {
         let collection = Collection::new(CollectionOptions { shared: false, system_fonts: false });
-        FontCollection::over(collection)
+        FontCollection::over(collection, false)
     }
 
-    fn over(collection: Collection) -> Self {
+    fn over(collection: Collection, system: bool) -> Self {
         FontCollection {
+            system,
             fcx: FontContext { collection, source_cache: SourceCache::default() },
             own: HashMap::new(),
             parts: HashMap::new(),
@@ -146,9 +183,13 @@ impl FontCollection {
 
     /// A collection that falls back to the system's fonts after the ones added to it.
     #[cfg(feature = "system-fonts")]
+    ///
+    /// The system's fonts are listed once per process (asking fontconfig, DirectWrite or Core
+    /// Text is most of an app's start-up): every collection after the first shares that list
+    /// and starts at once.
     pub fn with_system_fonts() -> Self {
-        let collection = Collection::new(CollectionOptions { shared: false, system_fonts: true });
-        FontCollection::over(collection)
+        let collection = system_template().lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        FontCollection::over(collection, true)
     }
 
     /// The families tried, in order, for a character that has no glyph in the style's
@@ -306,12 +347,15 @@ impl FontCollection {
             }
             None => {
                 // What the system lists for the script, kept after the bundled faces.
-                let system: Vec<_> = self
-                    .fcx
-                    .collection
-                    .fallback_families(key)
-                    .filter(|f| !self.own_ids.contains(f))
-                    .collect();
+                #[cfg(feature = "system-fonts")]
+                let listed: Vec<_> = if self.system {
+                    system_fallbacks(key)
+                } else {
+                    self.fcx.collection.fallback_families(key).collect()
+                };
+                #[cfg(not(feature = "system-fonts"))]
+                let listed: Vec<_> = self.fcx.collection.fallback_families(key).collect();
+                let system: Vec<_> = listed.into_iter().filter(|f| !self.own_ids.contains(f)).collect();
                 self.own_keys.push((script, language, vec![id], system));
             }
         }

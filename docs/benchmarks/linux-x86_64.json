@@ -1,11 +1,11 @@
 {
   "scenes": [
-    {"name": "startup_process_to_first_frame", "unit": "process", "median_ms": 863.6916, "p95_ms": 981.7082, "best_ms": 852.3988, "samples": 7},
-    {"name": "first_frame_settings", "unit": "app", "median_ms": 842.7816, "p95_ms": 954.7678, "best_ms": 832.8281, "samples": 10},
+    {"name": "startup_process_to_first_frame", "unit": "process", "median_ms": 92.2793, "p95_ms": 101.6657, "best_ms": 86.0304, "samples": 7},
+    {"name": "first_frame_settings", "unit": "app", "median_ms": 20.9503, "p95_ms": 84.1139, "best_ms": 19.8800, "samples": 10},
     {"name": "idle_frame", "unit": "frame", "median_ms": 0.0000, "p95_ms": 0.0000, "best_ms": 0.0000, "samples": 200},
-    {"name": "scroll_virtual_list_100k", "unit": "frame", "median_ms": 1.8609, "p95_ms": 33.8161, "best_ms": 0.0196, "samples": 240},
-    {"name": "flip_card_3d", "unit": "frame", "median_ms": 1.0717, "p95_ms": 1.9387, "best_ms": 0.0628, "samples": 120},
-    {"name": "preserve_3d_cube_spin", "unit": "frame", "median_ms": 4.3851, "p95_ms": 5.9808, "best_ms": 2.4521, "samples": 120},
-    {"name": "cards_3d_100", "unit": "frame", "median_ms": 28.4585, "p95_ms": 31.6342, "best_ms": 26.2859, "samples": 60}
+    {"name": "scroll_virtual_list_100k", "unit": "frame", "median_ms": 1.5437, "p95_ms": 3.5398, "best_ms": 0.0211, "samples": 240},
+    {"name": "flip_card_3d", "unit": "frame", "median_ms": 0.9510, "p95_ms": 1.3518, "best_ms": 0.0653, "samples": 120},
+    {"name": "preserve_3d_cube_spin", "unit": "frame", "median_ms": 3.6139, "p95_ms": 4.4059, "best_ms": 2.4122, "samples": 120},
+    {"name": "cards_3d_100", "unit": "frame", "median_ms": 24.8428, "p95_ms": 26.7447, "best_ms": 22.8151, "samples": 60}
   ]
 }
