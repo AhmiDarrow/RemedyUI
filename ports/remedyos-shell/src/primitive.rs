@@ -56,6 +56,7 @@ impl RuiSceneOp {
                 true
             }
             7 => (1..=128).contains(&self.arg0) && self.text(pool).is_some() && self.text_len <= 4096,
+            9 => (0..=8192).contains(&self.arg0) && (1..=256).contains(&self.arg1),
             _ => false,
         }
     }
@@ -126,6 +127,11 @@ impl RuiSceneOp {
             8 => {
                 scene.set_stroke(kurbo::Stroke::new(f64::from(self.arg0)));
                 scene.stroke_path(&kurbo::Line::new((x, y), (r.x1, r.y1)).to_path(0.1));
+            }
+            9 => {
+                if !r.is_zero_area() {
+                    scene.fill_blurred_rounded_rect(&r, self.arg0 as f32, self.arg1 as f32);
+                }
             }
             _ => {}
         }
@@ -277,9 +283,30 @@ mod tests {
                 assert!((c - (bg * (1. - alpha) + fg * alpha)).abs() <= 6.0, "x={x} color={color:08x}");
             }
         }
-        let bad = RuiSceneOp { kind: 9, ..grad };
+        let bad = RuiSceneOp { kind: 10, ..grad };
         let old = p.clone();
         assert_eq!(f.draw(&[grad, bad], &mut p), 0);
+        assert_eq!(p, old);
+    }
+    #[test]
+    fn shadow_falls_off_outside_and_rejects_bad_blur() {
+        let f = Fixture(rui_shell_create());
+        let mut p = vec![0; 124 * 80];
+        let soft = RuiSceneOp { arg0: 8, arg1: 6, ..shape(9, 30, 20, 60, 40, 0xc0000000) };
+        assert_eq!(f.draw(&[soft], &mut p), 1);
+        let alpha = |x: usize, y: usize| p[y * 124 + x] >> 24;
+        assert!(alpha(60, 40) > 150);
+        assert!(alpha(60, 40) > alpha(60, 62));
+        assert!(alpha(60, 62) > alpha(60, 70));
+        assert!(alpha(60, 70) > 0);
+        assert_eq!(alpha(60, 79) <= 2, true);
+        assert!(p.iter().all(|v| v & 0x00ffffff == 0));
+        assert_eq!(alpha(30, 20) < alpha(40, 30), true);
+        let old = p.clone();
+        let flat = RuiSceneOp { arg1: 0, ..soft };
+        assert_eq!(f.draw(&[flat], &mut p), 0);
+        let wide = RuiSceneOp { arg1: 257, ..soft };
+        assert_eq!(f.draw(&[wide], &mut p), 0);
         assert_eq!(p, old);
     }
 }

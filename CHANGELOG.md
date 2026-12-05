@@ -27,6 +27,7 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 - `remedy_ui_core::Projective` (3×3 homogeneous maps, with inverse and `map_rect` clipped at
   the near plane) and `tree::Tree::{set_unproject, unproject, unproject_point, project_rect}`.
 - Example `gallery_3d`: a card flip, tilt on hover and an overview switcher.
+- The RemedyOS shell port draws soft shadows (`Shadow`, primitive kind 9) for popups and panels.
 
 ### Changed
 
