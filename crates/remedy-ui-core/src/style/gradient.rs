@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use crate::{Color, Point, Size, Vec2};
 
 use crate::style::{ColorRef, ColorRole, Theme};
+use crate::suggest::with_suggestion;
 
 /// A color stop: a color (a value or a theme role), an alpha it is scaled by (CSS
 /// `color-mix(in srgb, var(--gold) 16%, transparent)` is the gold role at alpha 0.16), and
@@ -582,7 +583,13 @@ impl Gradient {
                         "right" => 90.0,
                         "bottom" => 180.0,
                         "left" => 270.0,
-                        other => return Err(err(&format!("unknown direction `{other}`"))),
+                        other => {
+                            return Err(err(&with_suggestion(
+                                format!("unknown direction `{other}`"),
+                                other,
+                                ["top", "right", "bottom", "left"],
+                            )));
+                        }
                     },
                     // A corner, its two sides in either order.
                     ["to", a, b] => {
@@ -612,7 +619,17 @@ impl Gradient {
                         "closest-corner" => extent = Some(Extent::ClosestCorner),
                         "farthest-side" => extent = Some(Extent::FarthestSide),
                         "farthest-corner" => extent = Some(Extent::FarthestCorner),
-                        other => lengths.push(length(other)?),
+                        other => lengths.push(length(other).map_err(|e| {
+                            let extents = [
+                                "circle",
+                                "ellipse",
+                                "closest-side",
+                                "closest-corner",
+                                "farthest-side",
+                                "farthest-corner",
+                            ];
+                            err(&with_suggestion(e.0, other, extents))
+                        })?),
                     }
                 }
                 let circle = circle.unwrap_or(lengths.len() == 1);
@@ -633,7 +650,11 @@ impl Gradient {
                 };
                 Ok(Gradient::Conic { from, at: position(at)?, stops })
             }
-            other => Err(err(&format!("unknown gradient `{other}`"))),
+            other => Err(err(&with_suggestion(
+                format!("unknown gradient `{other}`"),
+                other,
+                ["linear-gradient", "radial-gradient", "conic-gradient"],
+            ))),
         }
     }
 
@@ -882,7 +903,8 @@ fn parse_color_within(s: &str, depth: u32) -> Result<(ColorRef, f32), ParseGradi
     if s.starts_with('#') {
         return Color::from_hex(s).map(|c| (ColorRef::Value(c), 1.0)).map_err(|_| bad());
     }
-    let (name, inner) = s.split_once('(').ok_or_else(bad)?;
+    let named = || err(&with_suggestion(format!("bad color `{s}`"), s, ["transparent", "black", "white"]));
+    let (name, inner) = s.split_once('(').ok_or_else(named)?;
     let inner = inner.strip_suffix(')').ok_or_else(bad)?.trim();
     match name {
         "var" => {
@@ -949,7 +971,9 @@ fn parse_color_within(s: &str, depth: u32) -> Result<(ColorRef, f32), ParseGradi
             let share = color.2.or(other.2.map(|p| 1.0 - p)).unwrap_or(0.5);
             Ok((color.0, color.1 * share.clamp(0.0, 1.0)))
         }
-        _ => Err(bad()),
+        other => {
+            Err(err(&with_suggestion(format!("bad color `{s}`"), other, ["var", "rgb", "rgba", "color-mix"])))
+        }
     }
 }
 
@@ -1336,5 +1360,25 @@ mod tests {
             assert_eq!(s.len(), 2, "{css}: {s:?}");
             assert!(s.iter().all(|(_, c)| (c.r - 0.5).abs() < 1e-3), "{css}: {s:?}");
         }
+    }
+
+    #[test]
+    fn slips_of_the_keyboard_say_what_was_meant() {
+        let message = |css: &str| match Gradient::parse(css) {
+            Err(e) => e.0,
+            Ok(g) => unreachable!("{css} parsed: {g:?}"),
+        };
+        for (css, want) in [
+            ("linear-gradiant(#000, #fff)", "did you mean `linear-gradient`?"),
+            ("linear-gradient(to rigth, #000, #fff)", "did you mean `right`?"),
+            ("radial-gradient(cirlce, #000, #fff)", "did you mean `circle`?"),
+            ("radial-gradient(farthest-coner, #000, #fff)", "did you mean `farthest-corner`?"),
+            ("linear-gradient(#000, trasparent)", "did you mean `transparent`?"),
+            ("linear-gradient(#000, rbg(1, 2, 3))", "did you mean `rgb`?"),
+        ] {
+            let m = message(css);
+            assert!(m.ends_with(want), "{css}: {m}");
+        }
+        assert!(!message("sparkly-gradient(#000, #fff)").contains("did you mean"));
     }
 }
