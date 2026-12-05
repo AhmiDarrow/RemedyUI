@@ -676,7 +676,7 @@ mod tests {
                 3 => t.perspective(Perspective::None),
                 _ => t,
             };
-            if r.next() % 4 == 0 {
+            if r.next().is_multiple_of(4) {
                 t = t.matrix(Matrix3d(core::array::from_fn(|_| r.wild())));
             }
             let size = Size::new(r.wild(), r.wild());
