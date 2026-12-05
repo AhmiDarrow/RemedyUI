@@ -197,7 +197,7 @@ fn turning_moves_the_layer_without_repainting() {
         rastered += w.rastered;
         turned.push(card.transform_3d_now().map_or(0.0, |t| t.rotate_y));
     }
-    assert!(turned.windows(2).any(|p| p[0] != p[1]), "it moved: {turned:?}");
+    assert!(turned.windows(2).any(|p| p.first() != p.last()), "it moved: {turned:?}");
     // Its content is drawn again only where the turn magnifies it past a step of sharpness
     // (and back at rest): never each frame.
     assert!(rastered <= 2, "rastered {rastered} tiles in 30 frames");
