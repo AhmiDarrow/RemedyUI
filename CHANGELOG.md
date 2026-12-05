@@ -8,6 +8,8 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-04
+
 ### Added
 
 - `media_image::set_max_pixels` sets the largest image or SVG size decoded (default

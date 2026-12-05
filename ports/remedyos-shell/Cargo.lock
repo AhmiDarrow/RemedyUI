@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-core"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "accesskit",
  "cpu-time",
@@ -766,18 +766,18 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-engine"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "remedy-vello-cpu",
 ]
 
 [[package]]
 name = "remedy-ui-platform"
-version = "1.6.1"
+version = "1.7.0"
 
 [[package]]
 name = "remedy-ui-text"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "core_maths",
  "hashbrown",
