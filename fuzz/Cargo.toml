@@ -1,0 +1,76 @@
+# Fuzz targets for everything RemedyUI parses from outside (docs/design/08-security-and-privacy.md).
+# A workspace of its own: it needs a nightly toolchain and cargo-fuzz, and is never published.
+#   cargo xtask fuzz [target] [--seconds n]   (or: cargo +nightly fuzz run <target>)
+[package]
+name = "remedy-ui-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+serde_json = "=1.0.154"
+remedy-ui-core = { path = "../crates/remedy-ui-core" }
+remedy-ui-text = { path = "../crates/remedy-ui-text" }
+remedy-ui-engine = { path = "../crates/remedy-ui-engine", features = ["script"] }
+remedy-ui-media = { path = "../crates/remedy-ui-media", features = ["media-image"] }
+remedy-ui-widgets = { path = "../crates/remedy-ui-widgets", features = ["rui", "board", "customize"] }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "rui_markup"
+path = "fuzz_targets/rui_markup.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rich_html"
+path = "fuzz_targets/rich_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image_decode"
+path = "fuzz_targets/image_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gradient"
+path = "fuzz_targets/gradient.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "script_describe"
+path = "fuzz_targets/script_describe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "board_json"
+path = "fuzz_targets/board_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "theme_json"
+path = "fuzz_targets/theme_json.rs"
+test = false
+doc = false
+bench = false
+

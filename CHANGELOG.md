@@ -10,6 +10,10 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- Fuzzing: `fuzz/` holds coverage-guided cargo-fuzz targets for what RemedyUI reads from
+  outside (`.rui` markup, HTML paste, image decoding, CSS gradients, script widget output,
+  shared boards and themes), with committed seeds, and `cargo xtask fuzz` runs them. Two
+  minutes each on Linux (41 million inputs in all) found no crash, hang or runaway memory.
 - Markup: every `.rui` element takes `preserve3d: true` (`El::preserve_3d`), so a screen can
   build a cube or a ring of cards in one 3D space, interpreted or compiled.
   `remedy_ui_markup::rt::Common` gains `preserve3d` (generated code fills the rest with
@@ -78,6 +82,9 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Fixed
 
+- A board layout from a peer is checked for overlapping areas in near-linear time. Before,
+  every pair was compared: 192,000 one-cell areas took 169 s to check (a debug build); now
+  the whole check takes under 0.3 s.
 - Web: an app started in a page after one that drew with WebGL2 quit draws on the GPU again.
   The first app's device, kept for the page, could draw only on its own (now gone) canvas,
   so every later app stayed on the CPU renderer with no graphics problem reported.
