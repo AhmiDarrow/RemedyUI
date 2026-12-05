@@ -3,7 +3,7 @@
 `cargo xtask bench` runs the reference scenes in `crates/remedy-ui/benches/scenes.rs` in a
 release build and compares each scene's median with the baseline saved here for the machine's
 OS and architecture (`<os>-<arch>.json`). A scene slower than its baseline by more than 25%
-(and at least 0.25 ms) fails; `--tolerance <percent>` changes the margin. After a change that
+(and at least 0.25 ms) fails; `--tolerance <percent>` changes the margin. Each scene counts its best median of three runs of the whole set (`--runs <n>`): a busy or shared machine only ever slows a run down. After a change that
 is meant to move a number, run `cargo xtask bench --save` and commit the new baseline with the
 reason in the commit message.
 
