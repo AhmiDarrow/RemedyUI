@@ -666,18 +666,41 @@ struct Spill {
 
 impl Spill {
     fn write(bytes: &MediaBytes) -> Result<Spill, MediaError> {
+        use std::hash::{BuildHasher, RandomState};
+        use std::io::Write;
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        // The name keeps only what a file name may hold, and its extension.
-        let name: String = bytes
+        let failed = |e: std::io::Error| {
+            MediaError::Device(format!("could not put the media in a temporary file: {e}"))
+        };
+        // The name keeps only what a file name may hold, and its end (with the extension).
+        let name: Vec<char> = bytes
             .name
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
             .collect();
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("remedy-media-{}-{n}-{name}", std::process::id()));
-        std::fs::write(&path, &bytes.data)
-            .map_err(|e| MediaError::Device(format!("could not put the media in a temporary file: {e}")))?;
-        Ok(Spill { path })
+        let name: String = name.iter().skip(name.len().saturating_sub(64)).collect();
+        // The shared temporary directory is writable by everyone: the name is unguessable and
+        // the file is made new, so a file or link planted there ahead is never written through.
+        let mut tries = 0;
+        loop {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let salt = RandomState::new().hash_one(n);
+            let path = std::env::temp_dir()
+                .join(format!("remedy-media-{}-{n}-{salt:016x}-{name}", std::process::id()));
+            let mut open = std::fs::OpenOptions::new();
+            open.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+            match open.open(&path) {
+                Ok(mut file) => {
+                    let spill = Spill { path };
+                    file.write_all(&bytes.data).map_err(failed)?;
+                    return Ok(spill);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 8 => tries += 1,
+                Err(e) => return Err(failed(e)),
+            }
+        }
     }
 }
 

@@ -51,8 +51,8 @@ pub use element::{
 pub use events::{Click, MenuKey, MenuKeyHandler, PointerInput, SCROLL_STEP};
 pub use field::{CodeColors, FieldKind, TextField};
 pub use flow::{
-    CaughtError, ErrorHook, FailurePhase, Retry, SUSPENSE_DELAY, SUSPENSE_MIN_SHOWN, Show, SuspenseBoundary,
-    Transition, catch_errors, play_enter, play_exit, show, suspense,
+    CaughtError, ErrorHook, FailurePhase, MAX_FAILURES, Retry, SUSPENSE_DELAY, SUSPENSE_MIN_SHOWN, Show,
+    SuspenseBoundary, Transition, catch_errors, play_enter, play_exit, show, suspense,
 };
 pub use frame::{Frame, FrameStats, Placement, RenderingStats, gradient_brush};
 pub use history::HistoryItem;

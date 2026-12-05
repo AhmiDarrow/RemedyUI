@@ -89,6 +89,13 @@ impl<T: Clone> State<T> {
         self.version += 1;
         if self.readers.iter().any(|r| r.seen.is_some()) {
             self.log.push_back(diff);
+            // A reader that falls far behind (held but rarely read) would keep a copy of every
+            // change: past the list's own size, a full `Replace` is the cheaper catch-up, so
+            // the log is dropped and lagging readers get one.
+            if self.log.len() > self.items.len().max(64) {
+                self.log.clear();
+                self.log_base = self.version;
+            }
         } else {
             // Nobody has read yet: their first read is a full `Replace`, so no log is needed.
             self.log.clear();

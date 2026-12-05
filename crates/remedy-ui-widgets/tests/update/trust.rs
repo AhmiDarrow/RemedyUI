@@ -135,3 +135,15 @@ fn installers_must_be_signed_by_the_named_publisher() {
     assert!(matches!(verify_publisher(&copy, &thumb), Err(UpdateError::Verification(_))), "tampered");
     let _ = std::fs::remove_file(&copy);
 }
+
+#[test]
+fn checksum_trust_is_refused_for_a_json_feed() {
+    // The feed would carry both the address and the hash, so whoever changes the feed could
+    // vouch for any download.
+    let cfg = UpdateConfig::with_trust(
+        "1.0.0",
+        Feed::Json("https://example.com/feed.json".into()),
+        Trust::Checksums { file: "SHA256SUMS.txt".into(), publisher: None },
+    );
+    assert!(matches!(check(&cfg), Err(UpdateError::Feed(e)) if e.contains("GitHub")));
+}

@@ -414,7 +414,8 @@ impl AppConfig {
     }
 
     /// Whether GPU windows wait for the display to show each frame (vertical sync, the
-    /// default: no tearing) or show it as soon as it is drawn (lower latency).
+    /// default: no tearing) or show it as soon as it is drawn (lower latency). Either way,
+    /// animations draw at most once per display refresh.
     pub fn vsync(mut self, on: bool) -> Self {
         self.vsync = on;
         self
@@ -3862,8 +3863,10 @@ impl Runner {
         }
         if again && let Some(w) = self.wins.get_mut(&key) {
             // CPU presents have no swapchain pacing, and an unchanged animation
-            // frame might not present at all. Pace these to the monitor.
-            let paced = matches!(w.present, Some(Present::Cpu(_))) || !changed;
+            // frame might not present at all. Pace these to the monitor. Without vsync a
+            // GPU present does not wait either, so an animation would otherwise draw as fast
+            // as the GPU allows (hundreds of frames a second, for a spinner).
+            let paced = matches!(w.present, Some(Present::Cpu(_))) || !changed || !self.config.vsync;
             let refresh = host.refresh_interval(w.host).unwrap_or(Duration::from_secs(1) / 60);
             let next = now + refresh;
             if paced && host.now() < next {
