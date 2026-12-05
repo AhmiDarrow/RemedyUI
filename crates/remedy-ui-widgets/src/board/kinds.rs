@@ -806,6 +806,7 @@ fn turned(
         }
         _ => el.transform_3d(t),
     };
+    let el = el.preserve_3d(turn.preserve3d);
     if turn.tilt > 0.0 { el.tilt_on_hover(turn.tilt) } else { el }
 }
 

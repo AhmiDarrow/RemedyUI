@@ -80,7 +80,7 @@ glow = { version = "=0.17.0", optional = true }
 js-sys = { version = "=0.3.107", optional = true }
 wasm-bindgen = { version = "=0.2.130", optional = true }
 wasm-bindgen-futures = { version = "=0.4.80", optional = true }
-web-sys = { version = "=0.3.107", features = ["Blob", "BlobPropertyBag", "MessageEvent", "OffscreenCanvas", "Url", "WebGl2RenderingContext", "Window", "Worker"], optional = true }
+web-sys = { version = "=0.3.107", features = ["Blob", "BlobPropertyBag", "Document", "Element", "MessageEvent", "Node", "OffscreenCanvas", "Url", "WebGl2RenderingContext", "Window", "Worker"], optional = true }
 wgpu = { version = "=30.0.2", default-features = false, features = ["webgpu", "webgl", "fragile-send-sync-non-atomic-wasm"], optional = true }
 
 [target.'cfg(windows)'.dependencies]

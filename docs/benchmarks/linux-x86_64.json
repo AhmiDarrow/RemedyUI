@@ -1,0 +1,60 @@
+{
+  "scenes": [
+    {
+      "best_ms": 82.6962,
+      "median_ms": 87.0243,
+      "name": "startup_process_to_first_frame",
+      "p95_ms": 121.929,
+      "samples": 7,
+      "unit": "process"
+    },
+    {
+      "best_ms": 19.9016,
+      "median_ms": 21.4978,
+      "name": "first_frame_settings",
+      "p95_ms": 86.6122,
+      "samples": 10,
+      "unit": "app"
+    },
+    {
+      "best_ms": 0.0,
+      "median_ms": 0.0,
+      "name": "idle_frame",
+      "p95_ms": 0.0,
+      "samples": 200,
+      "unit": "frame"
+    },
+    {
+      "best_ms": 0.0194,
+      "median_ms": 1.4933,
+      "name": "scroll_virtual_list_100k",
+      "p95_ms": 3.3449,
+      "samples": 240,
+      "unit": "frame"
+    },
+    {
+      "best_ms": 0.0615,
+      "median_ms": 0.9913,
+      "name": "flip_card_3d",
+      "p95_ms": 1.4657,
+      "samples": 120,
+      "unit": "frame"
+    },
+    {
+      "best_ms": 2.8008,
+      "median_ms": 4.2279,
+      "name": "preserve_3d_cube_spin",
+      "p95_ms": 5.6543,
+      "samples": 120,
+      "unit": "frame"
+    },
+    {
+      "best_ms": 23.4179,
+      "median_ms": 24.8953,
+      "name": "cards_3d_100",
+      "p95_ms": 27.9108,
+      "samples": 60,
+      "unit": "frame"
+    }
+  ]
+}

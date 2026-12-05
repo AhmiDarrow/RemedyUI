@@ -10,6 +10,20 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- Markup: every `.rui` element takes `preserve3d: true` (`El::preserve_3d`), so a screen can
+  build a cube or a ring of cards in one 3D space, interpreted or compiled.
+  `remedy_ui_markup::rt::Common` gains `preserve3d` (generated code fills the rest with
+  `Default`; hand-written `Common` literals add `preserve3d: false` or `..Default::default()`).
+
+- Shared 3D space helpers in `view::space3d`: `cube` builds a cube from six faces,
+  `cube_face` gives one face's turn (`CubeFace`, non-exhaustive) and `prism_side` places side
+  `i` of an `n`-sided ring; `El::preserves_3d` reads the flag. Scripted widgets: a turned
+  element's `preserve3d = true` key is `El::preserve_3d` (`script::Turn` gains `preserve3d`;
+  the struct is non-exhaustive). Checked in Firefox and Chrome on the CPU and WebGL2.
+- Reference-scene benchmarks: `cargo xtask bench` times start-up, first frame, an idle
+  frame, scrolling a 100,000-row list and three 3D scenes in a release build and fails when a
+  scene is more than 25% slower than the baseline saved in `docs/benchmarks/` for the machine
+  kind (`--save` writes it).
 - Shared 3D space: `El::preserve_3d` (CSS `transform-style: preserve-3d`) lets a turned
   element's turned children turn on top of it in 3D, seen through its camera and drawn
   farthest first, so six faces make a cube and a child can stand out of its parent's plane or
@@ -44,6 +58,15 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Changed
 
+- In a shared 3D space, planes at the same depth (to 1/64 px) are drawn in tree order, the
+  parent first: a child turned back flat over its parent is drawn over it, as on the web.
+  Before, float noise in the composed turns could put it behind.
+
+- Start-up: windows with system fonts share one listing of them and the fallbacks every
+  text asks for, resolved once per UI thread (fontconfig, DirectWrite, Core Text). Before, each
+  window's font collection matched its fallbacks again. Reference scenes on Linux: a process
+  to its first frame 864 → 92 ms, a settings page's first frame in a running app 843 → 21 ms,
+  scrolling a 100,000-row list p95 34 → 3.5 ms. A face one window adds still stays its own.
 - Scripted widgets: element protocol 3 (`script::PROTOCOL`) adds `Node::Turned` and
   `script::Turn`, so any element a script describes may carry the 3D keys above. Hosts that
   match `Node` exhaustively add an arm (scripted widgets are experimental, docs/STABILITY.md).
@@ -52,6 +75,12 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
   `render_cpu::CompositeTarget` a `projection_group` method (with a default) taking a
   `ProjectionGroup`. Compositor backends outside RemedyUI that match `CompositeOp`
   exhaustively add the two arms, and `Layer` literals add `projection: None`.
+
+### Fixed
+
+- Web: an app started in a page after one that drew with WebGL2 quit draws on the GPU again.
+  The first app's device, kept for the page, could draw only on its own (now gone) canvas,
+  so every later app stayed on the CPU renderer with no graphics problem reported.
 
 ## [1.7.0] - 2026-12-04
 

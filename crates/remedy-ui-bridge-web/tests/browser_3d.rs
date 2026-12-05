@@ -1,6 +1,7 @@
 //! Elements turned in 3D in a real browser (run with `tools/web-test.sh`): a card turned
 //! about its vertical axis is drawn where its projection falls, on the GPU (WebGL2 or
-//! WebGPU) and on the CPU, and the box it would cover unturned is left clear at its sides.
+//! WebGPU) and on the CPU, and the box it would cover unturned is left clear at its sides; and
+//! a child sharing its turned parent's 3D space (preserve-3d) turns with it in 3D.
 
 #![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 
@@ -65,26 +66,46 @@ async fn until(limit: u32, ok: impl Fn() -> bool) -> bool {
 }
 
 /// Starts an app whose window shows a 200 × 200 red card at (40, 40), turned 60° about its
-/// vertical axis: its projection spans about the middle half of its box.
+/// vertical axis: its projection spans about the middle half of its box. Beside it at
+/// (300, 40), a second card turned 45° one way shares its 3D space (preserve-3d) with a blue
+/// face that fills it turned 45° the other way: in 3D the turns cancel and the face lies flat
+/// over that card's whole box.
 fn start(config: AppConfig, seen: Rc<RefCell<Option<App>>>, tick: Signal<u32>) {
     let s = seen.clone();
     let run = remedy_ui::run(config, move |app: &App| {
         *s.borrow_mut() = Some(app.clone());
         app.open(WindowSpec::new("3D test"), move |ui, _| {
-            let card = ui
-                .el("card")
-                .style(Style::new().background(red_color()))
+            let card = |start: f32| {
+                ui.el("card")
+                    .style(Style::new().background(red_color()))
+                    .layout(move |l| {
+                        l.position = Position::Absolute;
+                        l.inset = Insets { top: 40.0, start, end: AUTO, bottom: AUTO };
+                    })
+                    .width(200.0)
+                    .height(200.0)
+            };
+            let turned = card(40.0)
+                .transform_3d(Transform3d::new().rotate_y(60.0).perspective(Perspective::Distance(600.0)));
+            let face = ui
+                .el("face")
+                .style(Style::new().background(Color::rgb8(30, 40, 220)))
+                // Over the card's whole box, whatever padding the theme gives it.
                 .layout(|l| {
                     l.position = Position::Absolute;
-                    l.inset = Insets { top: 40.0, start: 40.0, end: AUTO, bottom: AUTO };
+                    l.inset = Insets { top: 0.0, start: 0.0, end: AUTO, bottom: AUTO };
                 })
                 .width(200.0)
                 .height(200.0)
-                .transform_3d(Transform3d::new().rotate_y(60.0).perspective(Perspective::Distance(600.0)));
+                .transform_3d(Transform3d::new().rotate_y(45.0));
+            let space = card(300.0)
+                .preserve_3d(true)
+                .transform_3d(Transform3d::new().rotate_y(-45.0).perspective(Perspective::Distance(600.0)))
+                .child(face);
             // A label that changes on demand: the bridge draws a frame then, and the picture
             // is read in that same frame (a WebGL canvas keeps no frame past it).
             let label = ui.el("label").text(move || format!("Frame {}", tick.get()));
-            ui.root().child(card).child(label);
+            ui.root().child(turned).child(space).child(label);
         });
     });
     assert!(run.is_ok(), "{:?}", run.err());
@@ -105,6 +126,24 @@ async fn pixel(canvas: &web_sys::HtmlCanvasElement, tick: Signal<u32>, css_x: f6
     <[u8; 4]>::try_from(px.as_slice()).unwrap_or_else(|_| unreachable!("one RGBA pixel: {px:?}"))
 }
 
+/// [`pixel`], read again while it comes back empty: a WebGL canvas read just after its frame
+/// was let go is all zeros, which says nothing about what was drawn.
+async fn drawn_pixel(
+    canvas: &web_sys::HtmlCanvasElement,
+    tick: Signal<u32>,
+    css_x: f64,
+    css_y: f64,
+) -> [u8; 4] {
+    let mut p = pixel(canvas, tick, css_x, css_y).await;
+    for _ in 0..30 {
+        if p[3] > 0 {
+            break;
+        }
+        p = pixel(canvas, tick, css_x, css_y).await;
+    }
+    p
+}
+
 fn red(p: [u8; 4]) -> bool {
     p[0] > 150 && p[1] < 90 && p[2] < 100
 }
@@ -123,6 +162,7 @@ async fn check(canvas: &web_sys::HtmlCanvasElement, tick: Signal<u32>, what: &st
     web_sys::console::log_1(&format!("{what}: middle {mid:?}, side {side:?}, background {corner:?}").into());
     assert!(red(mid), "{what}: the turned card is drawn in its middle: {mid:?}");
     assert!(!red(side), "{what}: the turned card no longer covers its box's side: {side:?}");
+    check_shared(canvas, tick, what).await;
 }
 
 fn canvas(selector: &str) -> web_sys::HtmlCanvasElement {
@@ -134,7 +174,7 @@ fn canvas(selector: &str) -> web_sys::HtmlCanvasElement {
 }
 
 #[wasm_bindgen_test]
-async fn a_turned_card_is_drawn_in_perspective_on_the_gpu_and_the_cpu() {
+async fn turned_cards_and_a_shared_3d_space_are_drawn_in_perspective_on_the_gpu_and_the_cpu() {
     // The CPU first: the page's own canvas.
     let tick = Signal::new(0u32);
     let seen = Rc::new(RefCell::new(None));
@@ -162,6 +202,47 @@ async fn a_turned_card_is_drawn_in_perspective_on_the_gpu_and_the_cpu() {
         let _ = JsFuture::from(next_frame()).await;
     }
     check(&gpu, tick, &format!("gpu ({kind})")).await;
+    if let Some(app) = seen.borrow().clone() {
+        app.quit();
+    }
+    assert!(until(60, || !remedy_ui::web::is_running()).await);
+}
+
+fn blue(p: [u8; 4]) -> bool {
+    p[2] > 150 && p[0] < 90 && p[1] < 100
+}
+
+/// The face lies flat over the card's whole box: blue at its middle and both sides.
+async fn check_shared(canvas: &web_sys::HtmlCanvasElement, tick: Signal<u32>, what: &str) {
+    let left = drawn_pixel(canvas, tick, 306.0, 140.0).await;
+    let mid = drawn_pixel(canvas, tick, 400.0, 140.0).await;
+    let right = drawn_pixel(canvas, tick, 494.0, 140.0).await;
+    web_sys::console::log_1(&format!("{what}: left {left:?}, middle {mid:?}, right {right:?}").into());
+    assert!(
+        blue(left) && blue(mid) && blue(right),
+        "{what}: the counter-turned face lies flat: {left:?} {mid:?} {right:?}"
+    );
+}
+
+/// Another app in the same page, after one that drew on the GPU quit (whichever of the two
+/// tests runs second): a WebGL2 device draws only on the canvas it was made on, so the first
+/// app's device must not keep this one on the CPU.
+#[wasm_bindgen_test]
+async fn a_later_app_in_the_page_draws_on_the_gpu_too() {
+    // A plain window: what is checked is the renderer it gets (a first frame of the 3D scene
+    // on a new device takes a software GPU in a debug build long enough to stall the page).
+    let seen: Rc<RefCell<Option<App>>> = Rc::new(RefCell::new(None));
+    let s = seen.clone();
+    let run = remedy_ui::run(AppConfig::new("GPU again").gpu_first(), move |app: &App| {
+        *s.borrow_mut() = Some(app.clone());
+        app.open(WindowSpec::new("GPU again"), |ui, _| {
+            ui.root().child(ui.el("label").text("Again"));
+        });
+    });
+    assert!(run.is_ok(), "{:?}", run.err());
+    let problem = || seen.borrow().as_ref().and_then(App::graphics_problem);
+    until(36_000, || renderer(&seen) == Some(RendererKind::Gpu) || problem().is_some()).await;
+    assert_eq!(renderer(&seen), Some(RendererKind::Gpu), "the GPU: {:?}", problem());
     if let Some(app) = seen.borrow().clone() {
         app.quit();
     }
