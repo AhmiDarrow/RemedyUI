@@ -1459,7 +1459,6 @@ impl Compositor {
         // and the layer's opacity fades it.
         let mut glass = None;
         if let Some(b) = layer.backdrop
-            && w.flat.is_empty()
             && let Some(device) = local_to_device.apply_rect(layer.local_box()).intersect(clip)
             && !device.is_empty()
         {
@@ -1470,7 +1469,12 @@ impl Compositor {
                 blur: b.blur,
                 opacity,
             });
-            w.backdrops.push((device, CompositeOp::backdrop_reach(&local_to_device, b.blur)));
+            // Inside a projected layer it is glass in the layer's picture, reading only what the
+            // picture drew before it (the projection is its backdrop root): what it changes on
+            // the frame is all of where the picture is drawn.
+            let reach =
+                if w.flat.is_empty() { CompositeOp::backdrop_reach(&local_to_device, b.blur) } else { 0.0 };
+            w.backdrops.push((w.on_frame(device), reach));
             glass = Some(device);
         }
         let grouped = opacity < 1.0;
