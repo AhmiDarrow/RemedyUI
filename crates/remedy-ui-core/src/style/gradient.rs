@@ -77,6 +77,33 @@ pub enum Extent {
     FarthestCorner,
 }
 
+/// A box's corner, which a linear gradient can run toward (CSS `to top right`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corner {
+    /// Up and to the left.
+    TopLeft,
+    /// Up and to the right.
+    TopRight,
+    /// Down and to the right.
+    BottomRight,
+    /// Down and to the left.
+    BottomLeft,
+}
+
+impl Corner {
+    /// The direction toward it in a box `size` large, in degrees clockwise from up: the
+    /// angle whose line is square to the diagonal joining the other two corners.
+    pub fn angle(self, size: Size) -> f32 {
+        let a = size.height.max(0.0).atan2(size.width.max(0.0)).to_degrees();
+        match self {
+            Corner::TopRight => a,
+            Corner::BottomRight => 180.0 - a,
+            Corner::BottomLeft => 180.0 + a,
+            Corner::TopLeft => 360.0 - a,
+        }
+    }
+}
+
 /// The size of a radial gradient's offset-1 shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RadialSize {
@@ -109,6 +136,15 @@ pub enum Gradient {
     Linear {
         /// The direction, in degrees clockwise from up.
         angle: f32,
+        /// The stops.
+        stops: Vec<GradientStop>,
+    },
+    /// Toward a corner (CSS `to top right`): the line runs from the opposite corner to it,
+    /// at the angle that puts the two other corners on its middle, so it depends on the box's
+    /// shape.
+    LinearToCorner {
+        /// The corner offset 1 reaches.
+        corner: Corner,
         /// The stops.
         stops: Vec<GradientStop>,
     },
@@ -217,6 +253,7 @@ impl Gradient {
     pub fn stop_list(&self) -> &[GradientStop] {
         match self {
             Gradient::Linear { stops, .. }
+            | Gradient::LinearToCorner { stops, .. }
             | Gradient::Radial { stops, .. }
             | Gradient::Conic { stops, .. } => stops,
         }
@@ -225,6 +262,7 @@ impl Gradient {
     fn stop_list_mut(&mut self) -> &mut [GradientStop] {
         match self {
             Gradient::Linear { stops, .. }
+            | Gradient::LinearToCorner { stops, .. }
             | Gradient::Radial { stops, .. }
             | Gradient::Conic { stops, .. } => stops,
         }
@@ -239,10 +277,9 @@ impl Gradient {
         g
     }
 
-    /// The stops ready to draw: colors under `theme` with their alpha applied, and positions
-    /// fixed up as CSS does (a missing first is 0, a missing last 1, missing ones between
-    /// spread evenly, and none before the one ahead of it).
-    pub fn stops(&self, theme: &Theme) -> Vec<(f32, Color)> {
+    /// Where each stop sits, fixed up as CSS does (see [`stops`](Self::stops)), before
+    /// the cut at the drawn range.
+    fn positions(&self) -> Vec<f32> {
         let list = self.stop_list();
         let mut at: Vec<Option<f32>> = list.iter().map(|s| s.at).collect();
         if let Some(first) = at.first_mut() {
@@ -276,31 +313,59 @@ impl Gradient {
                 }
             }
         }
-        list.iter()
-            .zip(filled)
+        filled.into_iter().map(|a| if a.is_finite() { a } else { 0.0 }).collect()
+    }
+
+    /// The stops ready to draw: colors under `theme` with their alpha applied, and positions
+    /// fixed up as CSS does (a missing first is 0, a missing last 1, missing ones between
+    /// spread evenly, and none before the one ahead of it).
+    pub fn stops(&self, theme: &Theme) -> Vec<(f32, Color)> {
+        let list = self.stop_list();
+        let at = self.positions();
+        let placed: Vec<(f32, Color)> = list
+            .iter()
+            .zip(at)
             .map(|(s, a)| {
                 let c = s.color.resolve(theme);
-                // shortcut: positions outside 0..1 are clamped; CSS extends the line instead. Upgrade if a theme needs it.
-                (a.clamp(0.0, 1.0), c.with_alpha(c.a * s.alpha.clamp(0.0, 1.0)))
+                (a, c.with_alpha(c.a * s.alpha.clamp(0.0, 1.0)))
             })
-            .collect()
+            .collect();
+        // Stops past the ends are cut where the drawn range ends, with the color the line has
+        // there, as CSS draws them (not moved to the ends, which changed every color between):
+        // 0 to 1 for a linear or conic gradient (a box holds no more of its line, a turn no
+        // more of its circle), and out to the last stop for a radial one, which lies past its
+        // offset-1 shape (the shape grows to match: see `radial_reach`).
+        let reach = self.radial_reach();
+        let cut = cut_stops(placed, reach);
+        cut.into_iter().map(|(a, c)| (a / reach, c)).collect()
+    }
+
+    /// How far past its offset-1 shape a radial gradient's last stop lies, as a multiple of
+    /// it (at least 1, at most 1,000); 1 for other kinds.
+    fn radial_reach(&self) -> f32 {
+        match self {
+            Gradient::Radial { .. } => self.positions().last().copied().unwrap_or(1.0).clamp(1.0, 1000.0),
+            _ => 1.0,
+        }
     }
 
     /// Where it lies in a box `size` large, as CSS places it.
     pub fn geometry(&self, size: Size) -> GradientGeometry {
         let (w, h) = (size.width, size.height);
         let center = |at: &[Pos; 2]| Point::new(at[0].px(w), at[1].px(h));
-        match self {
-            Gradient::Linear { angle, .. } => {
-                let (s, c) = angle.to_radians().sin_cos();
-                // Half the gradient line: long enough that its ends' perpendiculars touch the corners.
-                let half = ((w * s).abs() + (h * c).abs()) / 2.0;
-                let (dx, dy) = (s * half, -c * half);
-                GradientGeometry::Linear {
-                    start: Point::new(w / 2.0 - dx, h / 2.0 - dy),
-                    end: Point::new(w / 2.0 + dx, h / 2.0 + dy),
-                }
+        let linear = |angle: f32| {
+            let (s, c) = angle.to_radians().sin_cos();
+            // Half the gradient line: long enough that its ends' perpendiculars touch the corners.
+            let half = ((w * s).abs() + (h * c).abs()) / 2.0;
+            let (dx, dy) = (s * half, -c * half);
+            GradientGeometry::Linear {
+                start: Point::new(w / 2.0 - dx, h / 2.0 - dy),
+                end: Point::new(w / 2.0 + dx, h / 2.0 + dy),
             }
+        };
+        match self {
+            Gradient::Linear { angle, .. } => linear(*angle),
+            Gradient::LinearToCorner { corner, .. } => linear(corner.angle(size)),
             Gradient::Radial { circle, size, at, .. } => {
                 let c = center(at);
                 let (near_x, far_x) = ((c.x).abs().min((w - c.x).abs()), (c.x).abs().max((w - c.x).abs()));
@@ -328,7 +393,9 @@ impl Gradient {
                         Extent::FarthestCorner => Vec2::new(far_x, far_y) * std::f32::consts::SQRT_2,
                     },
                 };
-                GradientGeometry::Radial { center: c, radii }
+                // Stops past offset 1 grow the shape to reach them (`stops` scales them back).
+                let reach = self.radial_reach();
+                GradientGeometry::Radial { center: c, radii: radii * reach }
             }
             Gradient::Conic { from, at, .. } => {
                 GradientGeometry::Conic { center: center(at), start_angle: (from - 90.0).to_radians() }
@@ -341,7 +408,7 @@ impl Gradient {
     /// `white`, a theme role as `var(--accent)` (any role's name; other names are the theme's
     /// custom colors), and `color-mix(in srgb, <color> N%, transparent)`. Lengths are `px`,
     /// `rem`/`em` (16 px) and `%`; angles `deg`, `turn`, `rad` and `grad`, or `to right` and
-    /// the other sides.
+    /// the other sides, or `to top right` and the other corners.
     pub fn parse(css: &str) -> Result<Gradient, ParseGradientError> {
         let css = css.trim();
         let open = css.find('(').ok_or_else(|| err("no arguments"))?;
@@ -369,9 +436,19 @@ impl Gradient {
                         "right" => 90.0,
                         "bottom" => 180.0,
                         "left" => 270.0,
-                        // shortcut: corner directions (`to top right`) depend on the box; not supported until a theme needs them.
                         other => return Err(err(&format!("unknown direction `{other}`"))),
                     },
+                    // A corner, its two sides in either order.
+                    ["to", a, b] => {
+                        let corner = match (*a, *b) {
+                            ("top", "left") | ("left", "top") => Corner::TopLeft,
+                            ("top", "right") | ("right", "top") => Corner::TopRight,
+                            ("bottom", "right") | ("right", "bottom") => Corner::BottomRight,
+                            ("bottom", "left") | ("left", "bottom") => Corner::BottomLeft,
+                            _ => return Err(err(&format!("unknown direction `to {a} {b}`"))),
+                        };
+                        return Ok(Gradient::LinearToCorner { corner, stops });
+                    }
                     [a] => angle(a)?,
                     _ => return Err(err(&format!("unknown direction `{}`", words.join(" ")))),
                 };
@@ -427,6 +504,54 @@ impl Gradient {
     pub fn parse_layers(css: &str) -> Result<Vec<Gradient>, ParseGradientError> {
         split_top(css, ',').into_iter().map(Gradient::parse).collect()
     }
+}
+
+/// `stops` (in order) cut to `0..=hi`: those inside kept as they are, and where the line
+/// crosses an end between two stops, a stop there of the color between them (mixed
+/// premultiplied, as CSS mixes stops). A list wholly inside comes back unchanged.
+fn cut_stops(stops: Vec<(f32, Color)>, hi: f32) -> Vec<(f32, Color)> {
+    if stops.iter().all(|s| (0.0..=hi).contains(&s.0)) {
+        return stops;
+    }
+    let mix = |a: (f32, Color), b: (f32, Color), at: f32| {
+        let t = if b.0 > a.0 { ((at - a.0) / (b.0 - a.0)).clamp(0.0, 1.0) } else { 1.0 };
+        let (ca, cb) = (a.1, b.1);
+        let alpha = ca.a + (cb.a - ca.a) * t;
+        let ch = |x: f32, y: f32| {
+            let v = x * ca.a + (y * cb.a - x * ca.a) * t;
+            if alpha > 0.0 { (v / alpha).clamp(0.0, 1.0) } else { 0.0 }
+        };
+        Color { r: ch(ca.r, cb.r), g: ch(ca.g, cb.g), b: ch(ca.b, cb.b), a: alpha }
+    };
+    // The color at `at`: between the stops either side, or the nearest end stop's beyond them.
+    let at_point = |at: f32| -> Color {
+        let after = stops.iter().position(|s| s.0 >= at);
+        match after {
+            Some(0) | None => {
+                stops.get(after.unwrap_or(stops.len().saturating_sub(1))).map_or(Color::TRANSPARENT, |s| s.1)
+            }
+            Some(i) => match (stops.get(i - 1), stops.get(i)) {
+                (Some(a), Some(b)) => mix(*a, *b, at),
+                _ => Color::TRANSPARENT,
+            },
+        }
+    };
+    let mut out = Vec::with_capacity(stops.len() + 2);
+    if stops.first().is_some_and(|s| s.0 < 0.0) {
+        out.push((0.0, at_point(0.0)));
+    }
+    out.extend(stops.iter().copied().filter(|s| (0.0..=hi).contains(&s.0)));
+    if stops.last().is_some_and(|s| s.0 > hi) {
+        // The color just before the end: the last stop at or below it, mixed toward the next.
+        let i = stops.iter().position(|s| s.0 > hi).unwrap_or(0);
+        let c = match (i.checked_sub(1).and_then(|j| stops.get(j)), stops.get(i)) {
+            (Some(a), Some(b)) => mix(*a, *b, hi),
+            (None, Some(b)) => b.1,
+            _ => Color::TRANSPARENT,
+        };
+        out.push((hi, c));
+    }
+    out
 }
 
 fn err(msg: &str) -> ParseGradientError {
@@ -703,7 +828,7 @@ mod tests {
         }
         for bad in [
             "linear-gradient(#000)",
-            "linear-gradient(to top right, #000, #fff)",
+            "linear-gradient(to top top, #000, #fff)",
             "radial-gradient(circle 10px 20px, #000, #fff)",
             "linear-gradient(#000, nonsense)",
             "spiral-gradient(#000, #fff)",
@@ -773,6 +898,69 @@ mod tests {
             }
             g => unreachable!("{g:?}"),
         }
+    }
+
+    #[test]
+    fn corner_directions_follow_the_box_shape() {
+        let lin = |css: &str, size: Size| match Gradient::parse(css)
+            .unwrap_or_else(|e| unreachable!("{e:?}"))
+            .geometry(size)
+        {
+            GradientGeometry::Linear { start, end } => [start.x, start.y, end.x, end.y].map(|v| v.round()),
+            g => unreachable!("{g:?}"),
+        };
+        // A square: the diagonal, corner to corner.
+        let sq = Size::new(100.0, 100.0);
+        assert_eq!(lin("linear-gradient(to top right, #000, #fff)", sq), [0.0, 100.0, 100.0, 0.0]);
+        assert_eq!(lin("linear-gradient(to left bottom, #000, #fff)", sq), [100.0, 0.0, 0.0, 100.0]);
+        // A wide box: square to the other diagonal, so the top-left and bottom-right corners
+        // lie on its middle (CSS's "magic corners"), and its ends' perpendiculars touch the
+        // bottom-left and top-right corners.
+        let wide = Size::new(200.0, 100.0);
+        let g = Gradient::parse("linear-gradient(to top right, #000, #fff)")
+            .unwrap_or_else(|e| unreachable!("{e:?}"));
+        let GradientGeometry::Linear { start, end } = g.geometry(wide) else { unreachable!() };
+        let d = Vec2::new(end.x - start.x, end.y - start.y);
+        let along = |x: f32, y: f32| ((x - start.x) * d.x + (y - start.y) * d.y) / (d.x * d.x + d.y * d.y);
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(along(0.0, 0.0), 0.5) && near(along(200.0, 100.0), 0.5), "magic corners on the middle");
+        assert!(near(along(0.0, 100.0), 0.0) && near(along(200.0, 0.0), 1.0), "ends at the corners");
+        for corner in ["to top left", "to bottom right", "to bottom left"] {
+            assert!(Gradient::parse(&format!("linear-gradient({corner}, #000, #fff)")).is_ok(), "{corner}");
+        }
+        assert!(Gradient::parse("linear-gradient(to top bottom, #000, #fff)").is_err());
+    }
+
+    #[test]
+    fn stops_past_the_ends_are_cut_with_the_color_there() {
+        let t = theme();
+        let stops = |css: &str| {
+            Gradient::parse(css)
+                .unwrap_or_else(|e| unreachable!("{e:?}"))
+                .stops(&t)
+                .into_iter()
+                .map(|(a, c)| ((a * 100.0).round(), (c.r * 255.0).round()))
+                .collect::<Vec<_>>()
+        };
+        // Black at -100% to white at 200%: the box shows a third of the ramp, from 1/3 to 2/3
+        // gray (85 to 170), not black to white (as clamping both stops to the ends drew it).
+        assert_eq!(stops("linear-gradient(#000 -100%, #fff 200%)"), vec![(0.0, 85.0), (100.0, 170.0)]);
+        // A hard stop inside is kept; only the ends are cut.
+        assert_eq!(
+            stops("linear-gradient(to right, #000 -50%, #000 50%, #fff 50%, #fff 150%)"),
+            vec![(0.0, 0.0), (50.0, 0.0), (50.0, 255.0), (100.0, 255.0)]
+        );
+        // A radial gradient's stops past offset 1 grow its shape instead: offset 1 reaches
+        // twice as far, and the stops are placed on it.
+        let g = Gradient::parse("radial-gradient(circle 50px, #000, #fff 200%)")
+            .unwrap_or_else(|e| unreachable!("{e:?}"));
+        assert_eq!(stops("radial-gradient(circle 50px, #000, #fff 200%)"), vec![(0.0, 0.0), (100.0, 255.0)]);
+        let GradientGeometry::Radial { radii, .. } = g.geometry(Size::new(200.0, 100.0)) else {
+            unreachable!()
+        };
+        assert_eq!(radii.x, 100.0);
+        // Inside the ends, nothing changes.
+        assert_eq!(stops("linear-gradient(#000 10%, #fff 90%)"), vec![(10.0, 0.0), (90.0, 255.0)]);
     }
 
     #[test]
