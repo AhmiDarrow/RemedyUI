@@ -1437,8 +1437,8 @@ impl Ui {
         // its own chunk (layers are assembled from every chunk anyway), so a firefly's tick
         // never re-runs the backdrop painter around it.
         let remeasure = lazy_text_moved(i, &rects, size);
-        let mut repaint = i.tree.take_dirty(Dirty::PAINT);
-        let _ = i.tree.take_dirty(Dirty::CHILD_PAINT);
+        let mut repaint = i.tree.take_dirty_unordered(Dirty::PAINT);
+        let _ = i.tree.take_dirty_unordered(Dirty::CHILD_PAINT);
         let mut painted = false;
         let focused = i.tree.focused();
         let engine = i.engine.clone();
@@ -1555,7 +1555,7 @@ impl Ui {
 
         // Semantics.
         let semantics_span = remedy_ui_core::phase!("semantics").entered();
-        let sem_dirty = !i.tree.take_dirty(Dirty::SEMANTICS).is_empty();
+        let sem_dirty = !i.tree.take_dirty_unordered(Dirty::SEMANTICS).is_empty();
         if sem_dirty || i.structure_changed || moved {
             i.structure_changed = false;
             sync_semantics(i, &rects);
