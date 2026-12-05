@@ -57,11 +57,12 @@ jobs:
       - name: Freestanding text
         run: cargo build --locked -p remedy-ui-text --lib --target x86_64-unknown-none
       - name: Test
-        # GPU tests run one at a time (software rasterizers are not built for many devices at
-        # once); light optimization keeps the wall-clock bounds of the hostile-input tests
+        # Light optimization keeps the wall-clock bounds of the hostile-input tests
         # meaningful on a software device.
-        run: cargo test --workspace --no-fail-fast -- --test-threads 2
+        run: cargo test --workspace --no-fail-fast
         env:
+          # Lavapipe crashes when one process makes GPU devices on several threads at once.
+          RUST_TEST_THREADS: ${{ matrix.os == 'ubuntu-latest' && '1' || '2' }}
           CARGO_PROFILE_TEST_DEBUG: "0"
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_DEV_OPT_LEVEL: "1"

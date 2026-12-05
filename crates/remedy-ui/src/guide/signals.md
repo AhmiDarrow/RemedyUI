@@ -485,11 +485,11 @@ let app = move |app: &App| {
     });
 };
 let mut test = TestApp::new(AppConfig::new("Hasher"), app);
-for _ in 0..10_000 {
-    if digest.get() != "Working…" {
-        break;
-    }
-    std::thread::yield_now();
+// Frames until the result is back: by the clock, not a count of frames, since a fast machine
+// draws many frames while a busy one is still hashing.
+let started = std::time::Instant::now();
+while digest.get() == "Working…" && started.elapsed() < std::time::Duration::from_secs(60) {
+    std::thread::sleep(std::time::Duration::from_millis(1));
     test.frames(1);
 }
 assert_ne!(digest.get(), "Working…", "the result came back to the UI thread");
