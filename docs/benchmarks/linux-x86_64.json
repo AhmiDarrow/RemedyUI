@@ -1,11 +1,60 @@
 {
   "scenes": [
-    {"name": "startup_process_to_first_frame", "unit": "process", "median_ms": 863.6916, "p95_ms": 981.7082, "best_ms": 852.3988, "samples": 7},
-    {"name": "first_frame_settings", "unit": "app", "median_ms": 842.7816, "p95_ms": 954.7678, "best_ms": 832.8281, "samples": 10},
-    {"name": "idle_frame", "unit": "frame", "median_ms": 0.0000, "p95_ms": 0.0000, "best_ms": 0.0000, "samples": 200},
-    {"name": "scroll_virtual_list_100k", "unit": "frame", "median_ms": 1.8609, "p95_ms": 33.8161, "best_ms": 0.0196, "samples": 240},
-    {"name": "flip_card_3d", "unit": "frame", "median_ms": 1.0717, "p95_ms": 1.9387, "best_ms": 0.0628, "samples": 120},
-    {"name": "preserve_3d_cube_spin", "unit": "frame", "median_ms": 4.3851, "p95_ms": 5.9808, "best_ms": 2.4521, "samples": 120},
-    {"name": "cards_3d_100", "unit": "frame", "median_ms": 28.4585, "p95_ms": 31.6342, "best_ms": 26.2859, "samples": 60}
+    {
+      "best_ms": 82.6962,
+      "median_ms": 87.0243,
+      "name": "startup_process_to_first_frame",
+      "p95_ms": 121.929,
+      "samples": 7,
+      "unit": "process"
+    },
+    {
+      "best_ms": 19.9016,
+      "median_ms": 21.4978,
+      "name": "first_frame_settings",
+      "p95_ms": 86.6122,
+      "samples": 10,
+      "unit": "app"
+    },
+    {
+      "best_ms": 0.0,
+      "median_ms": 0.0,
+      "name": "idle_frame",
+      "p95_ms": 0.0,
+      "samples": 200,
+      "unit": "frame"
+    },
+    {
+      "best_ms": 0.0194,
+      "median_ms": 1.4933,
+      "name": "scroll_virtual_list_100k",
+      "p95_ms": 3.3449,
+      "samples": 240,
+      "unit": "frame"
+    },
+    {
+      "best_ms": 0.0615,
+      "median_ms": 0.9913,
+      "name": "flip_card_3d",
+      "p95_ms": 1.4657,
+      "samples": 120,
+      "unit": "frame"
+    },
+    {
+      "best_ms": 2.8008,
+      "median_ms": 4.2279,
+      "name": "preserve_3d_cube_spin",
+      "p95_ms": 5.6543,
+      "samples": 120,
+      "unit": "frame"
+    },
+    {
+      "best_ms": 23.4179,
+      "median_ms": 24.8953,
+      "name": "cards_3d_100",
+      "p95_ms": 27.9108,
+      "samples": 60,
+      "unit": "frame"
+    }
   ]
 }
