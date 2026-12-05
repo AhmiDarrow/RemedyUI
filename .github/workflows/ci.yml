@@ -17,6 +17,10 @@ on:
           - macos-15
           - macos-15-intel
         default: macos-15
+      fuzz_seconds:
+        description: Run only the fuzz targets (fuzz/), each this many seconds, on Linux; empty runs the full check
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -27,7 +31,7 @@ env:
 
 jobs:
   check:
-    if: ${{ !inputs.macos_only }}
+    if: ${{ !inputs.macos_only && inputs.fuzz_seconds == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -77,6 +81,25 @@ jobs:
       - name: Supply chain
         if: matrix.os == 'ubuntu-latest'
         uses: EmbarkStudios/cargo-deny-action@v2
+
+  fuzz:
+    if: ${{ inputs.fuzz_seconds != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: cargo-fuzz
+        run: cargo install cargo-fuzz --locked --version 0.13.2
+      - name: Fuzz
+        env:
+          RUSTFLAGS: ''
+        run: cargo xtask fuzz --seconds "${{ inputs.fuzz_seconds }}"
+      - name: Crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
 
   macos:
     if: ${{ inputs.macos_only }}
