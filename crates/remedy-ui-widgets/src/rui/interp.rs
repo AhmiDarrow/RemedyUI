@@ -445,6 +445,8 @@ fn common(call: &Call) -> Common {
         _ => None,
     };
     let word = |name: &str| call.label(name).map(str::to_owned);
+    #[allow(clippy::cast_possible_truncation)]
+    let num = |name: &str| call.count(name).map(|v| v as f32);
     Common {
         gap: space("gap"),
         padding: space("padding"),
@@ -455,6 +457,14 @@ fn common(call: &Call) -> Common {
         align: word("align").and_then(|a| rt::align(&a)),
         justify: word("justify").and_then(|j| rt::justify(&j)),
         visible: call.flag("visible"),
+        rotate_x: num("rotate_x"),
+        rotate_y: num("rotate_y"),
+        rotate_z: num("rotate_z"),
+        depth: num("depth"),
+        perspective: num("perspective"),
+        backface_hidden: word("backface").is_some_and(|w| rt::backface_hidden(&w)),
+        tilt: num("tilt"),
+        flipped: call.flag("flipped"),
     }
 }
 

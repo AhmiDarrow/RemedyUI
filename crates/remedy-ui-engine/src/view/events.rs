@@ -238,6 +238,24 @@ impl Ui {
                 watch(now);
             }
         }
+        // An element turned in 3D (and all inside it) works in its own flat space: the
+        // pointer reaches it mapped back through the projection the screen shows.
+        let window_event = e;
+        let held = self.0.borrow().captured.filter(|c| tree.contains(*c));
+        let anchor = match e.phase {
+            PointerPhase::Move | PointerPhase::Up | PointerPhase::Cancel if held.is_some() => held,
+            _ => hit,
+        };
+        let flat;
+        let e = match anchor.and_then(|a| tree.unproject_point(a, e.position, true)) {
+            Some(p) if p != e.position => {
+                let mut local = e.clone();
+                local.position = p;
+                flat = local;
+                &flat
+            }
+            _ => e,
+        };
         if e.phase == PointerPhase::Down {
             // A press while Alt is down makes Alt part of it (Alt+click), not a tap.
             self.0.borrow_mut().alt_tap = false;
@@ -372,7 +390,7 @@ impl Ui {
         if matches!(e.phase, PointerPhase::Up | PointerPhase::Cancel) {
             self.0.borrow_mut().captured = None;
         }
-        if e.phase == PointerPhase::Down && !self.0.borrow().consumed && self.middle_scroll(e, hit) {
+        if e.phase == PointerPhase::Down && !self.0.borrow().consumed && self.middle_scroll(window_event, hit) {
             self.0.borrow_mut().consumed = true;
             return true;
         }

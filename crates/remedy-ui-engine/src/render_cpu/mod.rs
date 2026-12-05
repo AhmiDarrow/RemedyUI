@@ -14,12 +14,13 @@
 
 mod composite;
 mod matrix;
-mod mip;
+pub(crate) mod mip;
+pub(crate) mod project;
 mod record;
 mod surface;
 
 pub use composite::CpuCompositor;
-pub use record::{CompositeTarget, LayerFilter, record_ops};
+pub use record::{CompositeTarget, LayerFilter, ProjectionGroup, record_ops};
 pub use surface::{ImageKey, Surface};
 
 use std::collections::HashMap;

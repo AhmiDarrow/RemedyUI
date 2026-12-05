@@ -1,0 +1,281 @@
+//! Elements turned in 3D: drawn projected, hit where the screen shows them, pointer input
+//! in their own flat space, accessibility boxes as shown, and turning without repainting.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use remedy_ui_core::input::{Buttons, PointerEvent, PointerPhase, ScrollPhysics};
+use remedy_ui_core::layout::Length;
+use remedy_ui_core::style::{States, Style, StylePatch, StyleSheet, Theme};
+use remedy_ui_core::{Color, Point, Size};
+use remedy_ui_engine::compositor::Compositor;
+use remedy_ui_engine::paint::{Backface, Perspective, Transform3d};
+use remedy_ui_engine::render_cpu::{CpuCompositor, Frame};
+use remedy_ui_engine::view::motion::{Motion, Spring, Target};
+use remedy_ui_engine::view::{El, Ui};
+use remedy_ui_text::FontCollection;
+
+const W: u32 = 300;
+const H: u32 = 300;
+const SIZE: Size = Size { width: 300.0, height: 300.0 };
+const RED: Color = Color { r: 220.0 / 255.0, g: 30.0 / 255.0, b: 30.0 / 255.0, a: 1.0 };
+
+fn ui() -> Ui {
+    let mut f = FontCollection::new();
+    for face in remedy_ui_fonts::all() {
+        let _ = f.add_static(face.data);
+    }
+    let mut sheet = StyleSheet::new();
+    sheet.rule("window", None, States::NONE, StylePatch::default().background(Color::BLACK));
+    Ui::new(Theme::dark_forest(), sheet, f)
+}
+
+fn sized(el: El, w: f32, h: f32) -> El {
+    el.layout(|l| {
+        l.width = Length::Px(w);
+        l.height = Length::Px(h);
+    })
+}
+
+/// A 100 × 80 red card at (100, 110) in the window, with `inner` filling it; and the card.
+fn scene(ui: &Ui, inner: El) -> El {
+    scene_in(ui, inner, |row| row)
+}
+
+/// [`scene`], with the card's parent made by `row`.
+fn scene_in(ui: &Ui, inner: El, row: impl FnOnce(El) -> El) -> El {
+    let card = sized(ui.el("card"), 100.0, 80.0).style(Style::new().background(RED)).child(inner);
+    let row = row(ui.el("row").row()).child(sized(ui.el("spacer"), 100.0, 1.0)).child(card.clone());
+    ui.root().child(ui.el("column").column().child(sized(ui.el("spacer"), 1.0, 110.0)).child(row));
+    card
+}
+
+/// Draws frames, as a runner would: commits each frame's layers and presents.
+struct Window {
+    comp: Compositor,
+    cpu: CpuCompositor,
+    t: u64,
+    last: Option<Frame>,
+    rastered: usize,
+}
+
+impl Window {
+    fn new() -> Self {
+        Window {
+            comp: Compositor::new(W, H, 1.0, ScrollPhysics::CLAMPED),
+            cpu: CpuCompositor::new(),
+            t: 0,
+            last: None,
+            rastered: 0,
+        }
+    }
+
+    fn frame(&mut self, ui: &Ui) {
+        ui.set_frame_time(Duration::from_millis(self.t));
+        let f = ui.frame(SIZE, 1.0);
+        if let Some(l) = f.layers {
+            self.comp.commit(l);
+        }
+        let plan = self.comp.frame(Duration::from_millis(self.t));
+        self.rastered = plan.raster.len();
+        self.t += 16;
+        match self.cpu.present(&plan, W, H, Color::BLACK) {
+            Ok(frame) => self.last = Some(frame),
+            Err(e) => unreachable!("draws: {e}"),
+        }
+    }
+
+    fn px(&self, x: u32, y: u32) -> [u8; 4] {
+        self.last.as_ref().and_then(|f| f.pixel(x, y)).unwrap_or([0; 4])
+    }
+}
+
+fn is_red(p: [u8; 4]) -> bool {
+    p[0] > 180 && p[1] < 80 && p[2] < 80
+}
+
+#[test]
+fn a_turned_card_is_drawn_projected() {
+    let ui = ui();
+    let card = scene(&ui, ui.el("face"));
+    let mut w = Window::new();
+    w.frame(&ui);
+    assert!(is_red(w.px(190, 150)), "flat, it reaches its right edge");
+    card.set_transform_3d(Transform3d::new().rotate_y(60.0));
+    w.frame(&ui);
+    assert!(is_red(w.px(150, 150)), "its center stays put");
+    assert!(!is_red(w.px(190, 150)), "turned, its right edge comes in");
+    assert!(!is_red(w.px(110, 150)), "and so does its left");
+}
+
+#[test]
+fn hit_testing_follows_the_projection() {
+    let ui = ui();
+    let face = ui.el("face").layout(|l| {
+        l.width = Length::Percent(100.0);
+        l.height = Length::Percent(100.0);
+    });
+    let card = scene(&ui, face.clone());
+    card.set_transform_3d(Transform3d::new().rotate_y(60.0));
+    let mut w = Window::new();
+    w.frame(&ui);
+    let tree = ui.tree();
+    assert_eq!(tree.hit_test(Point::new(150.0, 150.0)), Some(face.id()), "the center is the card's");
+    assert_ne!(tree.hit_test(Point::new(190.0, 150.0)), Some(face.id()), "where it no longer shows is not");
+    // The point under the pointer, in the card's own space: the center is its center, and a
+    // point right of center lies further right on the turned card than on the screen.
+    let c = card.local_point(Point::new(150.0, 150.0)).unwrap_or_else(|| unreachable!("on the card"));
+    assert!((c.x - 50.0).abs() < 0.01 && (c.y - 40.0).abs() < 0.01, "{c:?}");
+    let r = card.local_point(Point::new(165.0, 150.0)).unwrap_or_else(|| unreachable!("on the card"));
+    assert!(r.x > 75.0 && r.x < 100.0, "{r:?}");
+}
+
+#[test]
+fn pointer_input_arrives_in_the_elements_flat_space() {
+    let ui = ui();
+    let got = Rc::new(Cell::new(None));
+    let seen = got.clone();
+    let face = ui
+        .el("face")
+        .layout(|l| {
+            l.width = Length::Percent(100.0);
+            l.height = Length::Percent(100.0);
+        })
+        .on_pointer(move |e| {
+            seen.set(Some(e.position));
+            true
+        });
+    let card = scene(&ui, face.clone());
+    card.set_transform_3d(Transform3d::new().rotate_y(-45.0).rotate_x(20.0));
+    let mut w = Window::new();
+    w.frame(&ui);
+    let at = Point::new(160.0, 140.0);
+    let expect = card.local_point(at).unwrap_or_else(|| unreachable!("on the card"));
+    let e = PointerEvent::new(PointerPhase::Down, at).with_buttons(Buttons::PRIMARY);
+    assert!(ui.pointer(&e));
+    let p = got.get().unwrap_or_else(|| unreachable!("the face heard it"));
+    let b = face.bounds().unwrap_or_default();
+    assert!((p.x - b.min.x - expect.x).abs() < 0.01 && (p.y - b.min.y - expect.y).abs() < 0.01, "{p:?} {expect:?}");
+}
+
+#[test]
+fn a_hidden_back_is_neither_drawn_nor_hit() {
+    let ui = ui();
+    let face = ui.el("face").layout(|l| {
+        l.width = Length::Percent(100.0);
+        l.height = Length::Percent(100.0);
+    });
+    let card = scene(&ui, face.clone());
+    card.set_transform_3d(Transform3d::new().rotate_y(150.0).backface(Backface::Hidden));
+    let mut w = Window::new();
+    w.frame(&ui);
+    assert!(!is_red(w.px(150, 150)));
+    assert_ne!(ui.tree().hit_test(Point::new(150.0, 150.0)), Some(face.id()));
+    // Edge on: a line, nothing to hit.
+    card.set_transform_3d(Transform3d::new().rotate_y(90.0).perspective(Perspective::None));
+    w.frame(&ui);
+    assert_ne!(ui.tree().hit_test(Point::new(150.0, 150.0)), Some(face.id()));
+}
+
+#[test]
+fn turning_moves_the_layer_without_repainting() {
+    let ui = ui();
+    let card = scene(&ui, ui.el("face"));
+    let mut w = Window::new();
+    card.set_transform_3d(Transform3d::new());
+    w.frame(&ui);
+    w.frame(&ui);
+    card.animate(Target::RotateY(180.0), Motion::Spring(Spring::smooth(Duration::from_millis(300))));
+    let mut turned = Vec::new();
+    let mut rastered = 0;
+    for _ in 0..30 {
+        w.frame(&ui);
+        rastered += w.rastered;
+        turned.push(card.transform_3d_now().map_or(0.0, |t| t.rotate_y));
+    }
+    assert!(turned.windows(2).any(|p| p[0] != p[1]), "it moved: {turned:?}");
+    // Its content is drawn again only where the turn magnifies it past a step of sharpness
+    // (and back at rest): never each frame.
+    assert!(rastered <= 2, "rastered {rastered} tiles in 30 frames");
+    let end = turned.last().copied().unwrap_or(0.0);
+    assert!((end - 180.0).abs() < 0.5, "it arrived: {end}");
+}
+
+#[test]
+#[cfg(not(windows))]
+fn accessibility_reports_the_box_as_shown() {
+    use remedy_ui_core::a11y::{Role, Semantics};
+    let ui = ui();
+    let face = ui
+        .el("face")
+        .layout(|l| {
+            l.width = Length::Percent(100.0);
+            l.height = Length::Percent(100.0);
+        })
+        .semantics(Semantics::new(Role::Button).label("Turned"));
+    let card = scene(&ui, face);
+    card.set_transform_3d(Transform3d::new().rotate_y(60.0));
+    ui.connect_accessibility();
+    let mut w = Window::new();
+    w.frame(&ui);
+    let reader = ui.reader_view();
+    let Some(node) = reader.iter().find(|n| n.name.as_deref() == Some("Turned")) else { unreachable!("node") };
+    let b = node.bounds.unwrap_or_default();
+    assert!(b.width() < 70.0 && b.width() > 30.0, "turned 60°, about half as wide: {b:?}");
+    assert!(b.min.x > 100.0 && b.max.x < 200.0, "{b:?}");
+}
+
+#[test]
+fn a_shared_camera_sees_children_from_one_eye() {
+    let draw = |shared: bool| {
+        let ui = ui();
+        let card = scene_in(&ui, ui.el("face"), |row| {
+            if shared { row.shared_perspective(Perspective::Distance(400.0)) } else { row }
+        });
+        card.set_transform_3d(Transform3d::new().rotate_y(40.0));
+        let mut w = Window::new();
+        w.frame(&ui);
+        w.last.map(|f| f.pixels).unwrap_or_default()
+    };
+    assert_ne!(draw(false), draw(true));
+}
+
+#[test]
+fn tilt_on_hover_leans_towards_the_pointer() {
+    let ui = ui();
+    let card = scene(&ui, ui.el("face")).tilt_on_hover(12.0);
+    let mut w = Window::new();
+    w.frame(&ui);
+    let e = PointerEvent::new(PointerPhase::Move, Point::new(185.0, 115.0));
+    let _ = ui.pointer(&e);
+    for _ in 0..40 {
+        w.frame(&ui);
+    }
+    let t = card.transform_3d_now().unwrap_or_default();
+    assert!(t.rotate_y > 5.0, "the right edge dips: {t:?}");
+    assert!(t.rotate_x > 5.0, "the top edge dips: {t:?}");
+}
+
+#[test]
+fn nested_turns_hit_through_both() {
+    let ui = ui();
+    let button = sized(ui.el("button"), 40.0, 30.0);
+    let inner = sized(ui.el("inner"), 60.0, 50.0).child(button.clone());
+    let card = scene(&ui, inner.clone());
+    card.set_transform_3d(Transform3d::new().rotate_x(30.0));
+    inner.set_transform_3d(Transform3d::new().rotate_y(35.0));
+    let mut w = Window::new();
+    w.frame(&ui);
+    // Where the button's center shows on screen: through the inner turn, then the card's.
+    let b = button.bounds().unwrap_or_default();
+    let tree = ui.tree();
+    let center = b.center();
+    let shown = tree
+        .project_rect(button.id(), remedy_ui_core::Rect::from_points(center, center), true)
+        .unwrap_or_else(|| unreachable!("it shows"))
+        .min;
+    assert_eq!(tree.hit_test(shown), Some(button.id()), "{shown:?}");
+    let back = button.local_point(shown).unwrap_or_else(|| unreachable!("on the button"));
+    assert!((back.x - 20.0).abs() < 0.05 && (back.y - 15.0).abs() < 0.05, "{back:?}");
+}

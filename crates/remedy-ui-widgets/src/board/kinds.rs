@@ -742,6 +742,24 @@ fn build_children(
     out
 }
 
+/// `el` turned in 3D as a script described ([`Node::Turned`]).
+fn turned(el: El, turn: &remedy_ui_engine::script::Turn) -> El {
+    use remedy_ui_engine::paint::{Backface, Perspective, Transform3d};
+    let mut t = Transform3d::new()
+        .rotate_x(turn.rotate_x)
+        .rotate_y(turn.rotate_y)
+        .rotate_z(turn.rotate_z)
+        .depth(turn.depth);
+    if turn.perspective > 0.0 {
+        t = t.perspective(Perspective::Distance(turn.perspective));
+    }
+    if turn.backface_hidden {
+        t = t.backface(Backface::Hidden);
+    }
+    let el = el.transform_3d(t);
+    if turn.tilt > 0.0 { el.tilt_on_hover(turn.tilt) } else { el }
+}
+
 fn build_at(
     ui: &Ui,
     node: &Node,
@@ -805,6 +823,7 @@ fn build_at(
             }
             None => w::text(ui, alt.clone()).variant("muted"),
         },
+        Node::Turned { turn, child } => turned(build_at(ui, child, widget, version, hooks, depth), turn),
         Node::Element { kind, props, handlers, children } => {
             let Some(make) = &hooks.element else { return w::column(ui) };
             // Past the deepest level its children stand after it ([`build_children`]).

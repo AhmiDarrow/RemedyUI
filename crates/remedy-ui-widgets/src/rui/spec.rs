@@ -157,12 +157,23 @@ pub const COMMON: &[Param] = &[
     opt("align", Kind::Word),
     opt("justify", Kind::Word),
     opt("visible", Kind::Flag),
+    // 3D: turns in degrees, depth and the camera's distance in pixels.
+    opt("rotate_x", Kind::Count),
+    opt("rotate_y", Kind::Count),
+    opt("rotate_z", Kind::Count),
+    opt("depth", Kind::Count),
+    opt("perspective", Kind::Count),
+    opt("backface", Kind::Word),
+    opt("tilt", Kind::Count),
+    opt("flipped", Kind::Flag),
 ];
 
 /// The words `align` takes.
 pub const ALIGNS: &[&str] = &["start", "center", "end", "stretch", "baseline"];
 /// The words `justify` takes.
 pub const JUSTIFIES: &[&str] = &["start", "center", "end", "space_between", "space_around"];
+/// The words `backface` takes.
+pub const BACKFACES: &[&str] = &["visible", "hidden"];
 
 /// The elements every file can use.
 pub fn built_in() -> Vec<Spec> {
@@ -262,6 +273,7 @@ fn check_node(file: &str, n: &Node, specs: &[Spec], uses: &mut Uses) -> Result<(
         match a.name.as_str() {
             "align" => word(ALIGNS)?,
             "justify" => word(JUSTIFIES)?,
+            "backface" => word(BACKFACES)?,
             _ => {}
         }
         match &a.value {
