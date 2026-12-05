@@ -52,7 +52,34 @@ fn texel(k: u32, x: i32, y: i32) -> vec4<f32> {
     if (x < 0 || y < 0 || u32(x) >= lw || u32(y) >= lh) {
         return vec4<f32>(0.0);
     }
-    return round(textureLoad(src, vec2<i32>(x, y), i32(k)) * 255.0);
+    return round(level(k, vec2<i32>(x, y)) * 255.0);
+}
+
+// Reads level `k` with the level as a constant in each read: some drivers (llvmpipe's GL, at
+// least) read every pixel of a 2 x 2 quad from one pixel's level when the level varies across
+// the quad, as it does where the level of detail crosses a whole number. Pictures are at most
+// 65535 wide, so 16 levels below.
+fn level(k: u32, p: vec2<i32>) -> vec4<f32> {
+    switch k {
+        case 0u: { return textureLoad(src, p, 0); }
+        case 1u: { return textureLoad(src, p, 1); }
+        case 2u: { return textureLoad(src, p, 2); }
+        case 3u: { return textureLoad(src, p, 3); }
+        case 4u: { return textureLoad(src, p, 4); }
+        case 5u: { return textureLoad(src, p, 5); }
+        case 6u: { return textureLoad(src, p, 6); }
+        case 7u: { return textureLoad(src, p, 7); }
+        case 8u: { return textureLoad(src, p, 8); }
+        case 9u: { return textureLoad(src, p, 9); }
+        case 10u: { return textureLoad(src, p, 10); }
+        case 11u: { return textureLoad(src, p, 11); }
+        case 12u: { return textureLoad(src, p, 12); }
+        case 13u: { return textureLoad(src, p, 13); }
+        case 14u: { return textureLoad(src, p, 14); }
+        case 15u: { return textureLoad(src, p, 15); }
+        case 16u: { return textureLoad(src, p, 16); }
+        default: { return vec4<f32>(0.0); }
+    }
 }
 
 fn bilinear(k: u32, u: f32, v: f32) -> vec4<f32> {
