@@ -78,6 +78,14 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Fixed
 
+- Windows: GPU video decoding is offered only where a Direct3D 11 video device can really be
+  made on the renderer's adapter. Before, a renderer on WARP (or any adapter without video
+  support) announced it, and players fell back to the CPU after a failed start.
+- Windows: the media isolation helper works when the app runs elevated. Its restricted token's
+  default DACL now grants the user and the AppContainer, so the helper can open its own token
+  (on an elevated admin it granted only Administrators, deny-only in that token, and SYSTEM).
+- The updater's signature test looks for a signed program on the machine (Git, then Edge) and
+  uses the test binary itself as the unsigned one, so it runs on CI's Windows runners.
 - Web: an app started in a page after one that drew with WebGL2 quit draws on the GPU again.
   The first app's device, kept for the page, could draw only on its own (now gone) canvas,
   so every later app stayed on the CPU renderer with no graphics problem reported.
