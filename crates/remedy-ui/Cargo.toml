@@ -11,6 +11,9 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[package.metadata.docs.rs]
+features = ["full"]
+
 [features]
 default = ["gpu", "system-fonts", "script-fonts", "widgets", "forms", "nav", "language-names"]
 ## Draw with the GPU renderer, falling back to the CPU renderer when no GPU works.
