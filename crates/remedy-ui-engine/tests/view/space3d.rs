@@ -310,6 +310,9 @@ fn preserving_3d_composes_a_childs_turn_with_its_parents() {
     w.frame(&ui);
     // The turns cancel in 3D: the face lies flat, as wide as the card.
     assert!(is_blue(w.px(103, 150)) && is_blue(w.px(196, 150)), "{:?} {:?}", w.px(103, 150), w.px(196, 150));
+    // And over the card's middle, where both lie at one depth: the child is drawn over its
+    // parent there, as on the web (float noise in the composed turns used to put it behind).
+    assert!(is_blue(w.px(150, 150)), "{:?}", w.px(150, 150));
 
     let ui = self::ui();
     let _ = counter_turned(&ui, false);
@@ -489,4 +492,44 @@ fn spinning_a_preserved_3d_cube_repaints_nothing() {
         n.iter().filter(|&&c| c > 300).count(),
         "{n:?}"
     );
+}
+
+#[test]
+fn the_cube_helper_builds_the_same_cube() {
+    use remedy_ui_engine::view::space3d::{self, CubeFace};
+    let ui = ui();
+    let faces = [0, 1, 3, 4, 2, 5].map(|i| {
+        let [r, g, b] = FACES[i];
+        ui.el("face").style(Style::new().background(Color::rgb8(r, g, b)))
+    });
+    let c = space3d::cube(&ui, 80.0, faces);
+    assert!(c.preserves_3d());
+    c.set_transform_3d(
+        Transform3d::new().rotate_x(-25.0).rotate_y(35.0).perspective(Perspective::Distance(400.0)),
+    );
+    ui.root().child(
+        ui.el("column")
+            .column()
+            .child(sized(ui.el("spacer"), 1.0, 110.0))
+            .child(ui.el("row").row().child(sized(ui.el("spacer"), 110.0, 1.0)).child(c)),
+    );
+    let mut w = Window::new();
+    w.frame(&ui);
+    let helper = face_counts(w.last.as_ref().unwrap_or_else(|| unreachable!("drew")));
+    let by_hand = self::ui();
+    let _ = cube(&by_hand, true);
+    let mut w = Window::new();
+    w.frame(&by_hand);
+    let hand = face_counts(w.last.as_ref().unwrap_or_else(|| unreachable!("drew")));
+    assert_eq!(helper, hand, "helper {helper:?}, by hand {hand:?}");
+    // A four-sided prism of the cube's width puts its sides where the cube's are.
+    let size = Size::new(80.0, 80.0);
+    for (i, face) in
+        [CubeFace::Front, CubeFace::Right, CubeFace::Back, CubeFace::Left].into_iter().enumerate()
+    {
+        let a = space3d::prism_side(i, 4, 80.0, 0.0).local(size).apply4([40.0, 40.0, 0.0]);
+        let b = space3d::cube_face(face, 80.0).local(size).apply4([40.0, 40.0, 0.0]);
+        let near = a.iter().zip(b.iter()).all(|(p, q)| (p - q).abs() < 1e-3);
+        assert!(near, "{face:?}: {a:?} vs {b:?}");
+    }
 }

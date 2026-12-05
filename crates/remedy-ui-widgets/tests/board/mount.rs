@@ -208,6 +208,41 @@ fn turn_y(ui: &Ui) -> Option<f32> {
 }
 
 #[test]
+fn a_scripted_preserve3d_lets_the_children_share_the_3d_space_and_can_be_turned_off() {
+    let ui = ui();
+    let tree = Rc::new(RefCell::new(json!({ "kind": "column", "rotate_x": -20, "preserve3d": true,
+        "children": [{ "kind": "text", "text": "Front", "depth": 40 }] })));
+    let fixed = Fixed { tree: tree.clone(), got: Rc::default(), last: None };
+    let widget: SharedWidget = Rc::new(RefCell::new(Box::new(fixed)));
+    let host = Signal::new(json!({ "n": 0 }));
+    let el = mount_script(&ui, widget, Map::new(), host, ScriptHooks::new(|_| {}, |_, _| {}));
+    let _ = ui.root().child(el);
+    frame(&ui);
+    let preserving = |ui: &Ui| {
+        let mut stack: Vec<El> = ui.layers().to_vec();
+        let mut found = Vec::new();
+        while let Some(e) = stack.pop() {
+            if e.transform_3d_now().is_some() {
+                found.push(e.preserves_3d());
+            }
+            stack.extend(e.child_elements());
+        }
+        found
+    };
+    let seen = preserving(&ui);
+    assert!(
+        seen.contains(&true) && seen.len() == 2,
+        "the column preserves 3D, its turned text does not: {seen:?}"
+    );
+    if let Some(t) = tree.borrow_mut().pointer_mut("/preserve3d") {
+        *t = json!(false);
+    }
+    host.set(json!({ "n": 1 }));
+    frame(&ui);
+    assert!(!preserving(&ui).contains(&true), "a later render turns it off");
+}
+
+#[test]
 fn a_scripted_turn_with_a_motion_eases_to_its_new_value_and_one_without_jumps() {
     for (motion, eases) in [(json!("emphasized"), true), (Value::Null, false)] {
         let ui = ui();
