@@ -3,7 +3,7 @@
 `cargo remedy` is RemedyUI's command line. It creates, runs and packages apps. It also offers every developer tool that `remedy-mcp` gives AI agents ([MCP.md](MCP.md)): one logic, `cargo-remedy::devkit`, behind both.
 
 ```sh
-cargo install --path crates/cargo-remedy
+cargo install cargo-remedy
 ```
 
 Every tool command prints readable text. Add `--json` to get the typed result as JSON for scripts. A command exits with failure when what it checks fails: a markup error, an accessibility problem, a failing test, a missed budget, or a refused request.

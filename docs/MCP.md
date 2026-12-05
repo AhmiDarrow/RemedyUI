@@ -6,10 +6,10 @@ The tools' logic lives in `cargo-remedy::devkit`. `cargo remedy` offers the same
 
 ## Install
 
-From a RemedyUI checkout:
+From crates.io:
 
 ```sh
-cargo install --path crates/cargo-remedy --bin remedy-mcp --features mcp-full
+cargo install cargo-remedy --bin remedy-mcp --features mcp-full
 ```
 
 This needs no `remedy-ui` facade, app or checkout. The docs come with it: `cargo xtask docs-index` writes an index of the guides, design docs, every engine crate's rustdoc and the widget catalog into `crates/cargo-remedy/remedy-tools/data`, the index is committed (`cargo xtask check` fails when it is out of date), and the tools embed it, so a build from crates.io has the docs too. To follow a checkout as it changes, add `--docs-root <checkout>`. `new_app` uses the app templates directly (`cargo-remedy::templates`, shared with `cargo remedy new`).
@@ -31,7 +31,7 @@ The server is the `remedy-mcp` binary of `cargo-remedy`, behind its `mcp` featur
 | `mcp-http` | streamable HTTP (`--http`) | hyper |
 
 ```sh
-cargo install --path crates/cargo-remedy --bin remedy-mcp --no-default-features --features mcp,mcp-docs,mcp-markup
+cargo install cargo-remedy --bin remedy-mcp --no-default-features --features mcp,mcp-docs,mcp-markup
 ```
 
 Even a full build can serve fewer tools: `--tools docs,live` offers only those groups (by their names, without `mcp-`). A name that isn't a group, or a group not built in, is refused at start.

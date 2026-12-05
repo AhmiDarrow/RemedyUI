@@ -10,7 +10,9 @@
 
 RemedyUI is the UI engine for every Remedy app, written in Rust. That covers chat, documents, notes, audio and music tools, file and secret managers, calculators, media apps, and the RemedyOS desktop. It is built to the standard of the leading UI engines (Flutter, SwiftUI, Jetpack Compose, WinUI 3, Qt Quick, the web platform). Its aims, in order: stable, secure, fast as the hardware allows, light, intuitive for the people using it, and a pleasure to build with.
 
-**Status:** 1.7.0, on [crates.io](https://crates.io/crates/remedy-ui).
+**Status:** 1.7.0, on [crates.io](https://crates.io/crates/remedy-ui). It follows semantic versioning ([what 1.0 promises](docs/STABILITY.md)) and needs Rust 1.96 or later.
+
+**New in 1.7:** in-app updates that cannot be rolled back to an old release, and firmer limits on untrusted images, SVG and video playlists. See [Security](#security) and the [changelog](CHANGELOG.md).
 
 ## Built for people and for agents
 
@@ -26,10 +28,13 @@ See [Tools for people and AI agents](#tools-for-people-and-ai-agents) and [docs/
 ## Apps built on RemedyUI
 
 - [RemedyAI](https://github.com/AhmiDarrow/RemedyAI): a partner on your computer; its RemedyUI desktop and phone apps are in the repository.
-- [FreeSpeak](https://github.com/AhmiDarrow/FreeSpeak): self-hosted, end-to-end encrypted chat and voice with no accounts; its move to RemedyUI is in progress.
+- [FreeSpeak](https://github.com/AhmiDarrow/FreeSpeak): self-hosted, end-to-end encrypted chat and voice with no accounts, on Windows, Linux and Android.
 - [Hearth](https://github.com/AhmiDarrow/Hearth): local file sharing and PC-to-PC chat.
 - [SecretFolder](https://github.com/AhmiDarrow/SecretFolder): an encrypted folder vault for Windows and Linux that feels like a file explorer.
 - [SecretSticky](https://github.com/AhmiDarrow/SecretSticky): encrypted sticky notes for Windows and Linux.
+- [RemedyPDF](https://github.com/AhmiDarrow/RemedyPDF): a viewer and editor for PDF, EPUB, comics, DOCX and more, on Windows, Linux and Android.
+- [GuitarRemedy](https://github.com/AhmiDarrow/GuitarRemedy): learn guitar with scales, tabs and daily lessons.
+- [VoiceRemedy](https://github.com/AhmiDarrow/VoiceRemedy): an offline singing coach with guided lessons.
 - [Alex's Craft Calc](https://github.com/AhmiDarrow/Alexs-Craft-Calc): a soap and candle calculator with a craft wiki, offline on Windows, Android and the web.
 
 Scripted widgets run on [RemedyLua](https://github.com/AhmiDarrow/RemedyLua), a sandboxed, metered Lua 5.4 superset in safe Rust. Emoji and stickers come from [Remedy Emoji](https://github.com/AhmiDarrow/RemedyEmoji), our own original art, built into RemedyUI as a color font.
@@ -67,24 +72,31 @@ App pictures use sample data.
 - **A compositor thread.** Scrolling, animation and video stay at the display's rate even when app code is busy.
 - **Modular.** Feature packs for data tables, documents, code, terminals, music widgets, media, effects, charts and platform services. An app links only what it uses, and what it links starts only when first used.
 - **Real text.** Full shaping and bidi, variable and color fonts, hinting with grayscale and LCD, rich paragraphs, filled span backgrounds (inline code chips), selection across elements, rich editing, each platform's real IME, spell checking.
-- **Two renderers, one display list.** A wgpu UI renderer with precompiled pipelines, and a fast CPU renderer as the floor. It recovers from a lost GPU and presents only what changed.
+- **Two renderers, one display list.** A wgpu UI renderer with precompiled pipelines, and a fast CPU renderer as the floor. It recovers from a lost GPU, moves a window the GPU cannot hold to the CPU, and presents only what changed.
 - **Prism effects.** Animated, procedural pictures written in `.rfx`, checked against a cost model, and drawn by a fixed GPU kernel or a CPU interpreter. Safe to load from themes and scripts.
 - **Code fluid.** Users can restyle, rebind and rearrange the apps they use: themes, shortcuts and toolbars, and `.rui` layouts where an app allows it. One theme set is shared by every Remedy app.
 - **Every platform as a bridge.** Windows, macOS, Linux (Wayland and X11), Android and browser pages, over one shared core.
 - **Accessible, and operable by agents with consent.** One semantics tree serves screen readers, tests and AI agents.
-- **Safe.** No unsafe code outside the `os`/`ffi` modules of the bridges, the GPU renderer and the few packs that call the platform themselves (updates, desktop services, spelling, media playback), checked in CI. Untrusted content is parsed by fuzzed, memory-safe code off the UI thread, optionally in a sandboxed helper. Secret inputs never leak, and there is no telemetry.
+- **Safe.** No unsafe code outside the `os`/`ffi` modules of the bridges, the GPU renderer and the few packs that call the platform themselves (updates, desktop services, spelling, media playback). Untrusted content is parsed by fuzzed, memory-safe code off the UI thread, within limits, optionally in a sandboxed helper. Updates are signed and never go backwards. Secret inputs never leak, and there is no telemetry. See [Security](#security).
 
 ## Quick start
 
 Install `cargo remedy`, make an app and run it:
 
 ```text
-cargo install --git https://github.com/AhmiDarrow/RemedyUI --tag v1.7.0 cargo-remedy
+cargo install cargo-remedy       # 1.7.0
 cargo remedy new my-app          # templates: basic, tray, multi-window, document, android
 cd my-app
 cargo remedy run                 # F12 in a window opens the inspector
 cargo test                       # the app on the in-memory host, and its golden previews
 cargo remedy package             # Windows installer and zip; --target linux, android, macos or web
+```
+
+Or add the engine to a project you have. Features choose the packs an app links:
+
+```toml
+[dependencies]
+remedy-ui = { version = "1.7", features = ["data", "image", "update"] }
 ```
 
 An app is a function that opens windows. Components run once and bind elements to signals:
@@ -109,6 +121,19 @@ fn main() {
 }
 ```
 
+## Security
+
+RemedyUI apps open files, feeds and pages from strangers, and update themselves. The engine is built so that neither can be turned against the person using them.
+
+- **Updates are signed.** An app names its own minisign key or, on Windows, its publisher certificate. A download without that signature is never run.
+- **Updates never go backwards.** `cargo remedy package` signs each download for its version. The updater refuses a release older than the running app, and one that was not signed as the version the feed claims, so a hijacked feed cannot bring back an old release with known holes. Apps installed before 1.7 accept the new signatures as they are. Releases signed by hand need their version in the file name or in the signature's trusted comment; the packaging guide shows how.
+- **An interrupted update leaves a working app.** An app that replaces its own program writes the new one beside it whole, then swaps the two.
+- **Hostile media is refused early.** Images and SVG have a pixel limit checked before any memory is taken (`media_image::set_max_pixels`), compressed SVG has a size limit, and HLS playlists have limits on segments and addresses.
+- **Private to the person.** Temporary media files and the single-instance channel belong to the user alone, screen readers and agents never get what a secret input holds, and an app can keep a window out of screenshots and recordings.
+- **Scripts and effects are contained.** Widgets and `.rfx` effects from other people run with limits on time, memory and what they can reach.
+
+The design is in [docs/design/08-security-and-privacy.md](docs/design/08-security-and-privacy.md). An app can also choose to trust a checksum file alone. That is not a signature, so it does not protect against a hijacked release.
+
 ## The guide
 
 The guides, porting guides and recipes are part of the API docs, in `remedy_ui::guide`. Every Rust sample in them is a doctest, so `cargo test` keeps them true. Open them with:
@@ -123,7 +148,7 @@ cargo doc -p remedy-ui --all-features --open
 
 ## What is built
 
-Apps use the facade, `remedy-ui` (`run`, `App`, `Window`, and the packs behind features). Each line below is a crate, or a part of one (`crate::module`, a module behind a feature of that crate), with real code and tests; neither joins the workspace without both.
+Apps use the facade, `remedy-ui` (`run`, `App`, `Window`, and the packs behind features). Each line below is a crate, or a part of one (`crate::module`, a module behind a feature of that crate).
 
 **Foundations**
 - `remedy-ui-core`: geometry, scale and snapping, colors, generational arena, and the phase spans every layer emits, with their clock
@@ -172,7 +197,7 @@ Apps use the facade, `remedy-ui` (`run`, `App`, `Window`, and the packs behind f
 - `remedy-ui-widgets-term`: the terminal element: VT and xterm emulation with true color, the kitty keyboard protocol, sixel pictures, reflow, scrollback sized from the machine, selection, links, input methods and screen readers; the PTY stays in the app
 - `remedy-ui-widgets::viz`: the speaking ring, level meters, sparklines and bars
 
-Handwritten widgets run on [RemedyLua](https://crates.io/crates/remedy-lua) (`remedy-lua` 0.1.2, [repository](https://github.com/AhmiDarrow/RemedyLua)), a Lua 5.4 superset in safe Rust: fuel, memory and depth limits, an optional typed dialect (`.rlua`) and a capability-based host API. `remedy-ui-engine::script_lua` is that engine. This workspace ships the RemedyLua and WebAssembly engines above.
+Handwritten widgets run on [RemedyLua](https://crates.io/crates/remedy-lua) ([repository](https://github.com/AhmiDarrow/RemedyLua)), a Lua 5.4 superset in safe Rust: fuel, memory and depth limits, an optional typed dialect (`.rlua`) and a capability-based host API. `remedy-ui-engine::script_lua` is that engine. This workspace ships the RemedyLua and WebAssembly engines above.
 
 **Documents**
 - `remedy-ui-widgets::doc_rich`: Markdown, a rich text editor with links and mentions that saves Markdown, and a find bar
@@ -180,11 +205,11 @@ Handwritten widgets run on [RemedyLua](https://crates.io/crates/remedy-lua) (`re
 - `remedy-ui-widgets::doc_code`: syntax highlighting, diffs, code views and a code editor with several cursors
 
 **Media, effects and embedding**
-- `remedy-ui-media::media_image`: images decoded off the UI thread at the size shown, color managed; with the `svg` feature, SVG at exactly the size shown, and tinted icons
+- `remedy-ui-media::media_image`: images decoded off the UI thread at the size shown, color managed, within a pixel limit the app can set; with the `svg` feature, SVG at exactly the size shown, and tinted icons
 - `remedy-ui-media::media_anim`: GIF, APNG and animated WebP
 - `remedy-ui-media::media_isolated`: images and animations decoded in a sandboxed helper process
 - `remedy-ui-media::media_video`: video surfaces fed from any thread, converted on the GPU
-- `remedy-ui-media-playback`: sound and video through the platform's decoders, kept in step with the sound clock, the `player` widget, and WebVTT, SRT and ASS captions. HLS (`.m3u8` of MPEG-TS, H.264 with AAC or MP3) plays on Windows, Linux, Android and in a browser page; the macOS decoders are cross-compiled only and have not run on a Mac yet
+- `remedy-ui-media-playback`: sound and video through the platform's decoders, kept in step with the sound clock, the `player` widget, and WebVTT, SRT and ASS captions. HLS (`.m3u8` of MPEG-TS, H.264 with AAC or MP3) plays on Windows, macOS, Linux, Android and in a browser page
 - `remedy-ui-engine::effects`: Prism, the `.rfx` effects language, its validator and cost model, a fixed kernel library, and the CPU renderer that is the reference for the GPU kernels
 - `remedy-ui-engine::media_effects`: an `.rfx` effect as an element, drawn by the GPU kernel or the CPU renderer, under the window's ambient policy
 - `remedy-ui-platform::embed_gpu`: the app's own wgpu rendering as an element
@@ -195,20 +220,18 @@ Handwritten widgets run on [RemedyLua](https://crates.io/crates/remedy-lua) (`re
 - `remedy-ui-widgets::customize`: what people change about an app (their theme, shortcuts, toolbars and menus, text and screen layouts) as readable files with undo, resets and safe loading, and the editors for them
 - `remedy-ui-widgets::automation`: agents reading and operating a window under the person's consent, with every change undoable
 - `remedy-ui-widgets::devtools`: the inspector (F12) with the accessibility check, the signal graph, the performance overlay, Perfetto traces, remote devtools, and previews that double as golden-image tests
-- `cargo-remedy`: `cargo remedy new` (basic, tray, multi-window, document and android templates), `run` (devtools, `--watch`), `package` (Windows installer and zip with signing and update signatures, Linux `.tar.gz` with the program alone for in-app updates, optional `[linux] glibc` builds through cargo zigbuild, Android APK, macOS `.app`) and `migrate` (applies the renames between releases)
+- `cargo-remedy`: `cargo remedy new` (basic, tray, multi-window, document and android templates), `run` (devtools, `--watch`), `package` (Windows installer and zip with signing, update signatures that carry the version, Linux `.tar.gz` with the program alone for in-app updates, optional `[linux] glibc` builds through cargo zigbuild, Android APK, macOS `.app`) and `migrate` (applies the renames between releases)
 - `cargo-remedy::templates`: the files of those templates, shared by `cargo remedy new` and the developer tools
 - `cargo-remedy::devkit`: the logic behind the developer tools (docs, widgets, `.rui`, `.rfx`, previews, audits, tests, budgets, and a running app)
 - `remedy-mcp`: the same tools over the Model Context Protocol
 
 **Services**
 - `remedy-ui-platform::services_net`: an HTTP client natively and in a browser page (JSON, headers, uploads, keepalive, and `Request` methods including `patch`)
-- `remedy-ui-widgets::update`: signed updates from GitHub releases or a feed, including Tauri's multi-platform `latest.json`
+- `remedy-ui-widgets::update`: signed updates from GitHub releases or a feed, including Tauri's multi-platform `latest.json`, with protection against downgrades
 - `remedy-ui-platform::services_i18n`: Fluent messages, source-keyed JSON catalogs, locale data and exact decimals
 - `remedy-ui-widgets::spell`: spell checking with the platform's checker or Hunspell dictionaries
 - `remedy-ui-platform::services_webstorage`: imports what a web version saved: a web view's localStorage (WebView2, Android WebView), read-only and lossless
 - `remedy-ui-platform::services_desktop`: starting with the session, showing files in the file manager, the user's known folders
-
-Checks: `cargo xtask check` (layer graph, unsafe boundary and `cargo vet`) and `cargo deny check`, alongside fmt, clippy, tests and docs.
 
 ## Tools for people and AI agents
 
@@ -224,8 +247,8 @@ Checks: `cargo xtask check` (layer graph, unsafe boundary and `cargo vet`) and `
 `remedy-mcp` offers the same tools to AI agents over the Model Context Protocol. Both run on one logic, `cargo-remedy::devkit`, and each tool group is a feature.
 
 ```sh
-cargo install --path crates/cargo-remedy
-cargo install --path crates/cargo-remedy --bin remedy-mcp --features mcp-full
+cargo install cargo-remedy
+cargo install cargo-remedy --bin remedy-mcp --features mcp-full
 claude mcp add remedy -- remedy-mcp --workspace /path/to/your/apps
 ```
 
@@ -240,7 +263,6 @@ The server runs locally, over stdio (or streamable HTTP on loopback, with a toke
 | [docs/effects/rfx.md](docs/effects/rfx.md) | The Prism `.rfx` language, its limits and the kernel library |
 | [docs/dependencies.md](docs/dependencies.md) | The third-party crates, pinned versions, and the rules for adding one |
 | [docs/STABILITY.md](docs/STABILITY.md) | What 1.0 promises: semver, deprecation, editions, MSRV, which crates are stable |
-| [docs/RELEASING.md](docs/RELEASING.md) | The release checks: tests and lints, `cargo xtask semver` and `msrv`, packaging |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
 | [docs/CLI.md](docs/CLI.md) | `cargo remedy`: every command, from `new` to previews, audits and operating running apps |
 | [docs/MCP.md](docs/MCP.md) | `remedy-mcp`: setup in Claude Code and other MCP clients, every tool, and the security model |
