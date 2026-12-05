@@ -1411,7 +1411,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "remedy-ui-bridge-web"
-version = "1.7.0"
+version = "2.0.0"
 dependencies = [
  "js-sys",
  "remedy-ui-core",
@@ -1422,7 +1422,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-core"
-version = "1.7.0"
+version = "2.0.0"
 dependencies = [
  "accesskit",
  "cpu-time",
@@ -1435,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-engine"
-version = "1.7.0"
+version = "2.0.0"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -1465,7 +1465,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-media"
-version = "1.7.0"
+version = "2.0.0"
 dependencies = [
  "image",
  "js-sys",
@@ -1480,7 +1480,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-media-playback"
-version = "1.7.0"
+version = "2.0.0"
 dependencies = [
  "js-sys",
  "libloading",
@@ -1504,7 +1504,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-platform"
-version = "1.7.0"
+version = "2.0.0"
 dependencies = [
  "fluent-bundle",
  "fluent-langneg",
@@ -1529,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-text"
-version = "1.7.0"
+version = "2.0.0"
 dependencies = [
  "core_maths",
  "hashbrown",
@@ -1550,7 +1550,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-widgets"
-version = "1.7.0"
+version = "2.0.0"
 dependencies = [
  "libm",
  "remedy-ui-core",
