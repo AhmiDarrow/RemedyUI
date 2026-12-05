@@ -121,6 +121,13 @@ impl GpuContext {
     /// reports [`GpuError::Pending`] (while it is being made) or why it could not be made.
     pub fn shared(ladder: &LadderOptions) -> Result<GpuContext, GpuError> {
         let slot = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        let mut slot = slot;
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        if slot.as_ref().is_some_and(web::orphaned) {
+            // Its canvas left the page (the app that made it quit): a later app makes its own.
+            *slot = None;
+        }
         if let Some(ctx) = slot.as_ref().filter(|c| !c.is_lost()) {
             return Ok(ctx.clone());
         }
@@ -195,6 +202,19 @@ mod web {
         static STATE: RefCell<State> = const { RefCell::new(State::Idle) };
     }
 
+    /// True when `ctx` is a WebGL2 device whose canvas is no longer in the page: a WebGL
+    /// context draws only on the canvas it was made on, so once the app that made it quit, a
+    /// device kept for the process would leave every later app in the page on the CPU.
+    pub(super) fn orphaned(ctx: &GpuContext) -> bool {
+        use wasm_bindgen::JsCast;
+        let Some(id) = ctx.bound_canvas else { return false };
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return false };
+        doc.query_selector(&format!("canvas[data-raw-handle=\"{id}\"]"))
+            .ok()
+            .flatten()
+            .is_none_or(|e| !e.unchecked_ref::<web_sys::Node>().is_connected())
+    }
+
     pub(super) fn state() -> Result<GpuContext, GpuError> {
         STATE.with_borrow(|s| match s {
             State::Idle => Err(GpuError::NoAdapter),
@@ -208,8 +228,11 @@ mod web {
         window: Arc<dyn remedy_ui_core::host::WindowHandles>,
         ready: Ready,
     ) {
-        let live =
-            SHARED.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|c| !c.is_lost());
+        let live = SHARED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|c| !c.is_lost() && !orphaned(c));
         if live {
             ready(Ok(()));
             return;
