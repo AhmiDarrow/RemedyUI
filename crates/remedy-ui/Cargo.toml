@@ -231,6 +231,9 @@ required-features = ["effects"]
 name = "glass_and_shadows"
 required-features = ["effects"]
 
+[[example]]
+name = "gallery_3d"
+
 [[test]]
 name = "effects_markup"
 required-features = ["effects", "markup"]
