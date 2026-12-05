@@ -450,7 +450,7 @@ fn check_metadata(pkgs: &[Package], problems: &mut Vec<String>) {
     }
 }
 
-const USAGE: &str = "usage: cargo xtask check | docs-index | semver --baseline <git revision or tag> [cargo-semver-checks options] | msrv | bench [--save] [--tolerance <percent>] [--runs <n>]";
+const USAGE: &str = "usage: cargo xtask check | docs-index | semver --baseline <git revision or tag> [cargo-semver-checks options] | msrv | bench [--save] [--tolerance <percent>] [--runs <n>] | fuzz [<target>...] [--seconds <n>]";
 
 fn cargo_cmd() -> Command {
     Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -726,6 +726,69 @@ fn bench(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// The fuzz targets in `fuzz/fuzz_targets`, by name.
+fn fuzz_targets() -> Result<Vec<String>, String> {
+    let dir = repo_root().join("fuzz/fuzz_targets");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok()?.path().file_stem()?.to_str().map(str::to_owned))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// Runs fuzz targets (all, or those named) for `--seconds` each (default 60) with cargo-fuzz
+/// on a nightly toolchain: seeds from `fuzz/seeds/<target>`, what it finds kept in
+/// `fuzz/corpus/<target>` (not committed) and crashes in `fuzz/artifacts/<target>`.
+fn fuzz(args: &[String]) -> Result<(), String> {
+    let seconds = match args.iter().position(|a| a == "--seconds") {
+        Some(i) => args.get(i + 1).and_then(|t| t.parse::<u64>().ok()).filter(|n| *n > 0).ok_or(USAGE)?,
+        None => 60,
+    };
+    let all = fuzz_targets()?;
+    let named: Vec<String> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            !a.starts_with("--") && (*i == 0 || args.get(i - 1).is_none_or(|p| p != "--seconds"))
+        })
+        .map(|(_, a)| a.clone())
+        .collect();
+    if let Some(unknown) = named.iter().find(|n| !all.contains(n)) {
+        return Err(format!("no fuzz target {unknown}: the targets are {}", all.join(", ")));
+    }
+    let targets = if named.is_empty() { all } else { named };
+    let fuzz_dir = repo_root().join("fuzz");
+    let mut failed = Vec::new();
+    for t in &targets {
+        let corpus = fuzz_dir.join("corpus").join(t);
+        std::fs::create_dir_all(&corpus).map_err(|e| format!("{}: {e}", corpus.display()))?;
+        println!("fuzzing {t} for {seconds} s");
+        let status = Command::new("cargo")
+            .args(["+nightly", "fuzz", "run", "-O", t])
+            .arg(&corpus)
+            .arg(fuzz_dir.join("seeds").join(t))
+            .arg("--")
+            .arg(format!("-max_total_time={seconds}"))
+            .args(["-rss_limit_mb=2048", "-timeout=10"])
+            .current_dir(&fuzz_dir)
+            .status()
+            .map_err(|e| format!("could not run cargo +nightly fuzz (rustup toolchain install nightly; cargo install cargo-fuzz): {e}"))?;
+        if !status.success() {
+            failed.push(t.clone());
+        }
+    }
+    if failed.is_empty() {
+        println!(
+            "ok: {} fuzz target(s) ran {seconds} s each with no crash, hang or runaway memory",
+            targets.len()
+        );
+        Ok(())
+    } else {
+        Err(format!("fuzzing found a problem in {} (the input is in fuzz/artifacts)", failed.join(", ")))
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let task = args.first().cloned().unwrap_or_default();
@@ -734,6 +797,7 @@ fn main() -> ExitCode {
         "msrv" => Some(msrv()),
         "docs-index" => Some(docs_index()),
         "bench" => Some(bench(args.get(1..).unwrap_or_default())),
+        "fuzz" => Some(fuzz(args.get(1..).unwrap_or_default())),
         "check" => None,
         _ => {
             eprintln!("{USAGE}");
