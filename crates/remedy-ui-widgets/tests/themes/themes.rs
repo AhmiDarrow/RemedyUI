@@ -115,3 +115,16 @@ fn remedyos_wire_uses_desktop_overrides_and_keeps_missing_tokens() {
     assert_eq!(t.colors.bg, base.colors.bg);
     assert!(from_remedyos_wire("REMEDY|surface|text=000000", &base).is_none());
 }
+
+#[test]
+fn a_card_has_no_built_in_padding_and_keeps_its_stroke() {
+    let t = Theme::dark_forest();
+    let s = resolve(&t, "card", "", States::NONE);
+    assert_eq!(s.padding, remedy_ui_core::Insets::ZERO, "no built-in padding");
+    assert_eq!(s.border_width, t.stroke, "the 1 px edge stays");
+    let inner = s.inner_insets();
+    assert_eq!(inner, remedy_ui_core::Insets::all(t.stroke), "content is inset only by the stroke");
+    // The accent variant does not put the old padding back.
+    let accent = resolve(&t, "card", "accent", States::NONE);
+    assert_eq!(accent.padding, remedy_ui_core::Insets::ZERO);
+}
