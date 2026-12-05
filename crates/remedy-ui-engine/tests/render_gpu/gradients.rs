@@ -97,3 +97,43 @@ fn portals_layered_page_background_matches_the_cpu() {
     assert!(glow[0] > bg[0] + 10 && glow[1] > bg[1] + 6, "gold at the top left: {glow:?}");
     assert!(px(&gpu_frame, 640, 700).iter().zip(bg).all(|(a, b)| a.abs_diff(b) <= 1), "the background below");
 }
+
+#[test]
+fn css_corner_directions_and_stops_past_the_ends_draw_as_browsers_do() {
+    let mut g = gpu();
+    let theme = remedy_ui_core::style::Theme::dark_forest();
+    let size = Size::new(200.0, 100.0);
+    let brush = |css: &str| {
+        let gradient = Gradient::parse(css).unwrap_or_else(|e| unreachable!("{css}: {e:?}"));
+        remedy_ui_engine::view::gradient_brush(&gradient, size, &theme)
+    };
+    let mut list = DisplayList::new();
+    // `to top right` on a wide box: black at the bottom-left corner, white at the top-right,
+    // and the other two corners on the middle grey (CSS's "magic corners").
+    list.fill_rect(Rect::new(0.0, 0.0, 200.0, 100.0), brush("linear-gradient(to top right, #000, #fff)"));
+    // Black at -100% to white at 200%: the box shows the middle third of the ramp.
+    list.push(remedy_ui_engine::paint::Item::PushTransform(remedy_ui_engine::paint::Affine::translate(
+        Vec2::new(0.0, 100.0),
+    )));
+    list.fill_rect(
+        Rect::new(0.0, 0.0, 200.0, 100.0),
+        brush("linear-gradient(to right, #000 -100%, #fff 200%)"),
+    );
+    list.push(remedy_ui_engine::paint::Item::PopTransform);
+    let (cpu, gpu_frame) = both(&mut g, &list, 200, 200, 1.0);
+    let d = max_diff(&cpu, &gpu_frame);
+    assert!(d <= 3, "differ by {d} on {}", g.context().describe());
+    for f in [&cpu, &gpu_frame] {
+        let at = |x: u32, y: u32| px(f, x, y)[0];
+        let (tl, br, bl, tr) = (at(0, 0), at(199, 99), at(0, 99), at(199, 0));
+        eprintln!("corners: top-left {tl}, bottom-right {br}, bottom-left {bl}, top-right {tr}");
+        assert!(bl < 8 && tr > 247, "ends at the corners: {bl} {tr}");
+        assert!(tl.abs_diff(br) <= 3 && (118..138).contains(&tl), "magic corners mid grey: {tl} {br}");
+        let (left, right) = (at(0, 150), at(199, 150));
+        eprintln!("past the ends: left {left}, right {right}");
+        assert!(
+            left.abs_diff(85) <= 3 && right.abs_diff(170) <= 3,
+            "the ramp's middle third: {left} {right}"
+        );
+    }
+}
