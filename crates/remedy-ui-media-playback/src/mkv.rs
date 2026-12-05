@@ -233,7 +233,7 @@ fn string(d: &[u8]) -> String {
     String::from_utf8_lossy(d).trim_end_matches('\0').trim().to_owned()
 }
 
-fn read<R: Read + Seek>(r: BufReader<R>, len: u64) -> Result<Vec<SubtitleTrack>, Error> {
+pub(crate) fn read<R: Read + Seek>(r: BufReader<R>, len: u64) -> Result<Vec<SubtitleTrack>, Error> {
     let mut src = Src { r, pos: 0, len };
     let limits = crate::media_limits();
     if len < 4 {
