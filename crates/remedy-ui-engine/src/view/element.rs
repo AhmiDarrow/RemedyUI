@@ -605,6 +605,8 @@ pub(crate) struct ElData {
     pub(crate) transform3d: Option<Box<crate::paint::Transform3d>>,
     /// The camera its children's 3D transforms share ([`El::shared_perspective`]).
     pub(crate) shared_camera: Option<(crate::paint::Perspective, crate::paint::Origin3d)>,
+    /// Its turned children share its 3D space ([`El::preserve_3d`]).
+    pub(crate) preserve3d: bool,
     /// Hit testing maps points through its 3D transform (set on the tree).
     pub(crate) unprojected: bool,
     /// Compositor loops on its layer ([`El::ambient_loop`]).
@@ -2150,6 +2152,7 @@ impl ElData {
             isolate: None,
             transform3d: None,
             shared_camera: None,
+            preserve3d: false,
             unprojected: false,
             loops: Vec::new(),
             ambient_layer: false,
