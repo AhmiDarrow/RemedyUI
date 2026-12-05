@@ -22,6 +22,7 @@ pub mod health;
 mod images;
 mod limits;
 mod matrix;
+mod project;
 mod renderer;
 mod surface;
 mod video;

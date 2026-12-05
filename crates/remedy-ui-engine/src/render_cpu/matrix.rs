@@ -28,11 +28,20 @@ pub(crate) struct Budget {
     /// against [`PaintLimits::backdrop_depth`] and [`PaintLimits::backdrop_replays`].
     pub(crate) glass_depth: usize,
     pub(crate) glass_drawn: usize,
+    /// How many projected layers are drawn around the walk (each inside the one before).
+    pub(crate) projections: u32,
 }
 
 impl Default for Budget {
     fn default() -> Self {
-        Budget { limits: crate::paint::paint_limits(), depth: 0, drawn: 0, glass_depth: 0, glass_drawn: 0 }
+        Budget {
+            limits: crate::paint::paint_limits(),
+            depth: 0,
+            drawn: 0,
+            glass_depth: 0,
+            glass_drawn: 0,
+            projections: 0,
+        }
     }
 }
 

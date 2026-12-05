@@ -58,6 +58,34 @@ pub trait CompositeTarget {
     ) -> bool
     where
         Self: Sized;
+    /// Draws a projected layer: the picture `draw` records (into a transparent target of
+    /// `group.size`), mapped by `group.matrix` onto `group.rect` of this target. A target may
+    /// keep the picture and skip `draw` while `group.ops` are unchanged. Nothing is drawn by
+    /// a target that cannot.
+    fn projection_group(&mut self, group: &ProjectionGroup<'_>, draw: &mut dyn FnMut(&mut Self))
+    where
+        Self: Sized,
+    {
+        let _ = (group, draw);
+    }
+}
+
+/// The most projected layers drawn inside one another (each is a picture of its own).
+const MAX_PROJECTION_DEPTH: u32 = 4;
+
+/// A projected layer, as [`CompositeTarget::projection_group`] draws it.
+pub struct ProjectionGroup<'a> {
+    /// The layer: what a kept picture is found by.
+    pub layer: LayerId,
+    /// The picture's pixels to the target's.
+    pub matrix: remedy_ui_core::Projective,
+    /// The picture's size in pixels.
+    pub size: (u32, u32),
+    /// Where in the target it draws: `[x, y, w, h]` pixels.
+    pub rect: [u16; 4],
+    /// The ops drawing the picture: an unchanged list (whose tiles were not redrawn) draws the
+    /// same picture.
+    pub ops: &'a [CompositeOp],
 }
 
 /// Records the ops of `all` from index `first` that touch `area` (device pixels) into
@@ -85,11 +113,17 @@ fn filter_end(all: &[CompositeOp], at: usize) -> usize {
     let mut depth = 0usize;
     for (k, op) in all.iter().enumerate().skip(at + 1) {
         match op {
-            CompositeOp::PushClip { .. } | CompositeOp::PushOpacity(_) | CompositeOp::PushFilter { .. } => {
+            CompositeOp::PushClip { .. }
+            | CompositeOp::PushOpacity(_)
+            | CompositeOp::PushFilter { .. }
+            | CompositeOp::PushProjection { .. } => {
                 depth += 1;
             }
             CompositeOp::PopFilter if depth == 0 => return k,
-            CompositeOp::PopClip | CompositeOp::PopOpacity | CompositeOp::PopFilter => {
+            CompositeOp::PopClip
+            | CompositeOp::PopOpacity
+            | CompositeOp::PopFilter
+            | CompositeOp::PopProjection => {
                 depth = depth.saturating_sub(1);
             }
             CompositeOp::Tile { .. }
@@ -193,8 +227,12 @@ fn walk<T: CompositeTarget>(
             match op {
                 CompositeOp::PushClip { .. }
                 | CompositeOp::PushOpacity(_)
-                | CompositeOp::PushFilter { .. } => skip += 1,
-                CompositeOp::PopClip | CompositeOp::PopOpacity | CompositeOp::PopFilter => skip -= 1,
+                | CompositeOp::PushFilter { .. }
+                | CompositeOp::PushProjection { .. } => skip += 1,
+                CompositeOp::PopClip
+                | CompositeOp::PopOpacity
+                | CompositeOp::PopFilter
+                | CompositeOp::PopProjection => skip -= 1,
                 CompositeOp::Tile { .. }
                 | CompositeOp::Backdrop { .. }
                 | CompositeOp::Fill { .. }
@@ -309,6 +347,59 @@ fn walk<T: CompositeTarget>(
                     areas.pop();
                 }
             }
+            CompositeOp::PushProjection { region, .. } if misses(*region, &areas) => {
+                skip = 1;
+            }
+            CompositeOp::PushProjection { layer, matrix, width, height, region } => {
+                let end = CompositeOp::projection_end(all, first + k);
+                resume = end + 1 - first;
+                if matrices.projections >= MAX_PROJECTION_DEPTH {
+                    continue;
+                }
+                let shown =
+                    region.intersect(areas.last().map_or(area, |a| a.0)).and_then(|r| r.intersect(area));
+                let to_target = |r: Rect| {
+                    let k = shift.transform_rect_bbox(krect(r));
+                    Rect::new(k.x0 as f32, k.y0 as f32, k.x1 as f32, k.y1 as f32)
+                };
+                let Some(rect) = shown.and_then(|r| picture_rect(to_target(r), target.size())) else {
+                    continue;
+                };
+                let [a, b, c, d, e, f] = shift.as_coeffs();
+                let shift = remedy_ui_core::Projective::from_affine([
+                    a as f32, b as f32, c as f32, d as f32, e as f32, f as f32,
+                ]);
+                let inner = all.get(first + k + 1..end).unwrap_or(&[]);
+                let group = ProjectionGroup {
+                    layer: *layer,
+                    matrix: matrix.then(&shift),
+                    size: (*width, *height),
+                    rect,
+                    ops: inner,
+                };
+                let picture = Rect::new(0.0, 0.0, *width as f32, *height as f32);
+                let left = areas.last().map_or(budget, |a| a.1);
+                let group_ops = all.get(..end).unwrap_or(all);
+                matrices.projections += 1;
+                // The picture is a target of its own: its layers start from none.
+                target.projection_group(&group, &mut |sub| {
+                    walk(
+                        sub,
+                        group_ops,
+                        first + k + 1,
+                        picture,
+                        left,
+                        true,
+                        kurbo::Affine::IDENTITY,
+                        Color::TRANSPARENT,
+                        0,
+                        matrices,
+                    );
+                });
+                matrices.projections -= 1;
+            }
+            // Unpaired (its push was culled or drawn whole): nothing to close.
+            CompositeOp::PopProjection => {}
             CompositeOp::Backdrop { transform, rect, radii, blur, opacity } => {
                 // Glass opens up to three layers and a clip, and replays what is under it
                 // inside them: past the depth bound, or past the glass budget (each pane draws

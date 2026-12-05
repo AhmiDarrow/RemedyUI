@@ -25,7 +25,19 @@ pub use worker::WorkerWebGl;
 
 /// A window's rastered tiles. Each window keeps its own: layer ids are per window.
 #[derive(Default)]
-pub(crate) struct TileSet(pub(crate) HashMap<(LayerId, TileKey), Tile>);
+pub(crate) struct TileSet(
+    pub(crate) HashMap<(LayerId, TileKey), Tile>,
+    /// Projected layers' pictures.
+    pub(crate) crate::render_gpu::project::Kept,
+);
+
+impl TileSet {
+    /// Forgets every tile and picture (a new device).
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+        self.1.clear();
+    }
+}
 
 pub(crate) struct Tile {
     texture: wgpu::Texture,
@@ -158,7 +170,7 @@ fn clear_color(plan: &FramePlan, background: Color) -> Color {
 /// `w` × `h` whose origin is `area`'s corner. A backdrop that reaches the frame's start
 /// uses the original window background regardless of how the target was initialized.
 fn compose(
-    tiles: &TileSet,
+    tiles: &mut TileSet,
     plan: &FramePlan,
     area: Rect,
     (w, h): (u16, u16),
@@ -169,7 +181,8 @@ fn compose(
     let mut rec = Recorder {
         scene: Scene::new(w, h),
         bindings: vello_gpu::TextureBindings::new(),
-        tiles,
+        tiles: &tiles.0,
+        projections: &mut tiles.1,
         pictures,
         next_picture: u64::MAX - 1,
     };
@@ -185,7 +198,8 @@ fn compose(
 struct Recorder<'a> {
     scene: Scene,
     bindings: vello_gpu::TextureBindings,
-    tiles: &'a TileSet,
+    tiles: &'a HashMap<(LayerId, TileKey), Tile>,
+    projections: &'a mut crate::render_gpu::project::Kept,
     pictures: Pictures<'a>,
     /// The id the next colour-matrix picture is bound under, counting down from the top
     /// (tiles count up from 1).
@@ -199,6 +213,7 @@ struct Pictures<'a> {
     vello: &'a mut vello_gpu::Renderer,
     resources: &'a mut vello_gpu::Resources,
     matrix: &'a crate::render_gpu::matrix::MatrixPass,
+    project: &'a crate::render_gpu::project::ProjectPass,
     format: wgpu::TextureFormat,
 }
 
@@ -251,7 +266,7 @@ impl CompositeTarget for Recorder<'_> {
         exact: bool,
         part: &kurbo::Rect,
     ) {
-        let Some(tile) = self.tiles.0.get(&tile) else { return };
+        let Some(tile) = self.tiles.get(&tile) else { return };
         self.bindings.insert(tile.id, tile.view.clone());
         self.scene.set_paint(vello_gpu::Image {
             image: ImageSource::external_texture(tile.id, TextureRegion::Full, true),
@@ -291,6 +306,38 @@ impl CompositeTarget for Recorder<'_> {
             crate::render_gpu::matrix::place(&mut self.scene, id, rect);
         }
         true
+    }
+    fn projection_group(
+        &mut self,
+        group: &crate::render_cpu::ProjectionGroup<'_>,
+        draw: &mut dyn FnMut(&mut Self),
+    ) {
+        let (Ok(pw), Ok(ph)) = (u16::try_from(group.size.0), u16::try_from(group.size.1)) else { return };
+        let project = self.pictures.project;
+        let ctx = self.pictures.ctx;
+        // The picture is drawn (when not kept) into a scene of its own, then rendered.
+        let mut kept = std::mem::take(self.projections);
+        let warped = crate::render_gpu::project::draw(project, ctx, &mut kept, group, &mut || {
+            let outer = std::mem::replace(&mut self.scene, Scene::new(pw, ph));
+            draw(self);
+            let picture = std::mem::replace(&mut self.scene, outer);
+            let p = &mut self.pictures;
+            crate::render_gpu::project::render_picture(
+                p.ctx,
+                p.vello,
+                p.resources,
+                &picture,
+                p.format,
+                &self.bindings,
+            )
+        });
+        *self.projections = kept;
+        if let Some(texture) = warped {
+            let id = TextureId(self.next_picture);
+            self.next_picture -= 1;
+            self.bindings.insert(id, texture.create_view(&wgpu::TextureViewDescriptor::default()));
+            crate::render_gpu::matrix::place(&mut self.scene, id, group.rect);
+        }
     }
 }
 
@@ -430,7 +477,7 @@ impl GpuCompositor {
             self.cpu_tiles = dx12_cpu_tiles(&self.renderer);
         }
         self.watchdog = crate::render_gpu::health::PresentWatchdog::new(self.renderer.context());
-        self.tiles.0.clear();
+        self.tiles.clear();
         self.atlas = None;
         self.retained = None;
         self.generation += 1;
@@ -492,6 +539,7 @@ impl GpuCompositor {
         self.last_raster_time = None;
         let started = (!plan.raster.is_empty()).then(remedy_ui_core::time::Instant::now);
         remedy_ui_core::phase!("gpu_tile_raster").in_scope(|| self.raster(tiles, plan))?;
+        tiles.1.begin(plan);
         self.last_raster_time = Some(started.map_or(std::time::Duration::ZERO, |time| time.elapsed()));
         let _composite = remedy_ui_core::phase!("gpu_composite_submit").entered();
         let reuse = frame
@@ -540,7 +588,14 @@ impl GpuCompositor {
             };
             // A scene of the rectangle's own size, placed at its corner: the GPU draws only it.
             options.offset = (i32::from(x0), i32::from(y0));
-            let pictures = Pictures { ctx: &ctx, vello, resources, matrix: &self.renderer.matrix, format };
+            let pictures = Pictures {
+                ctx: &ctx,
+                vello,
+                resources,
+                matrix: &self.renderer.matrix,
+                project: &self.renderer.project,
+                format,
+            };
             let (scene, bindings) = compose(tiles, plan, area, (rw, rh), background, clear, pictures);
             crate::render_gpu::renderer::submit_scene_with(
                 &ctx,
@@ -568,7 +623,7 @@ impl GpuCompositor {
                 u64::from(s.width) * u64::from(s.height) * 4
             })
             .sum();
-        self.gauges.0.set(bytes);
+        self.gauges.0.set(bytes + tiles.1.bytes());
         self.gauges.1.set(self.renderer.image_bytes());
     }
 
@@ -588,6 +643,7 @@ impl GpuCompositor {
             return Err(GpuError::Lost);
         }
         self.raster(tiles, plan)?;
+        tiles.1.begin(plan);
         let (w, h) = size16(width, height)?;
         let r = &mut self.renderer;
         let pictures = Pictures {
@@ -595,6 +651,7 @@ impl GpuCompositor {
             vello: &mut r.vello,
             resources: &mut r.resources,
             matrix: &r.matrix,
+            project: &r.project,
             format: crate::render_gpu::FORMAT,
         };
         let area = Rect::new(0.0, 0.0, f32::from(w), f32::from(h));

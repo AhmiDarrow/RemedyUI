@@ -33,7 +33,7 @@ pub use ambient::{AmbientLoop, LoopMotion, Wave};
 pub use compositor::{CompositeOp, Compositor, FramePlan, TileRequest, logical_size};
 pub use damage::Damage;
 pub use layer::{
-    Backdrop, Layer, LayerId, LayerTree, ScrollFollow, ScrollSnap, Scrollbars, SnapPoint, Sticky,
+    Backdrop, Layer, LayerId, LayerTree, Projection, ScrollFollow, ScrollSnap, Scrollbars, SnapPoint, Sticky,
 };
 pub use mailbox::Mailbox;
 pub use thread::{CompositorThread, FrameReport, Presenter};
