@@ -69,6 +69,8 @@ pub struct Common {
     pub tilt: Option<f32>,
     /// Turned over (a half turn about the vertical axis, animated) while this is true.
     pub flipped: Option<Signal<bool>>,
+    /// Its turned children share its 3D space (`El::preserve_3d`): six turned faces make a cube.
+    pub preserve3d: bool,
 }
 
 impl Common {
@@ -174,6 +176,9 @@ pub fn finish(ui: &Ui, el: El, c: &Common, children: Vec<El>) -> El {
     }
     if let Some(t) = c.transform_3d() {
         el = el.transform_3d(t);
+    }
+    if c.preserve3d {
+        el = el.preserve_3d(true);
     }
     if let Some(flipped) = c.flipped {
         let e = el.clone();
