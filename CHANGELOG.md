@@ -8,7 +8,22 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Added
+
+- `media_image::set_max_pixels` sets the largest image or SVG size decoded (default
+  `DEFAULT_MAX_PIXELS`, 128 megapixels); `media_image::max_pixels` reads it.
+- `view::MAX_FAILURES`: how many caught failures a window keeps.
+
 ### Changed
+
+- An image whose header declares more pixels than `media_image::max_pixels`, or an SVG drawn
+  larger than it, is `DecodeError::TooLarge` before anything is allocated, so a small hostile
+  file can no longer ask for gigabytes.
+- A window keeps its latest `MAX_FAILURES` caught failures, so a handler or painter that fails
+  on every event no longer grows the list without end.
+- Updates with checksum trust read the checksum file of a GitHub release only: a JSON feed
+  with `Trust::Checksums` is refused, since the feed would carry both the address and the hash.
+- With `AppConfig::vsync(false)`, animations still draw at most once per display refresh.
 
 - `Ui::set_occluded(true)` tells elements watching their visibility at once, not in the next
   frame: an app put away on a phone may draw none.
@@ -22,6 +37,26 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 - Menus, popovers and tooltips open at their anchor and clear of the system bars on phones.
 - A timeline's items keep what they made (an image's state) for as long as they show, so they
   no longer panic with "the signal was disposed".
+- HLS playlists are refused when they list more than 500,000 segments, a URL over 8 KiB, or
+  segment URLs taking more than 64 MiB together, so a remote playlist cannot exhaust memory.
+- Compressed SVG (`.svgz`) inflates to at most 32 MiB.
+- Media handed to the platform player through a temporary file is written to a new file with
+  an unguessable name, readable only by the user, never through a file or link already there.
+- The developer tools' workspace check refuses a path through a link whose target is missing,
+  which could otherwise write outside the workspace.
+- `ReplaceExecutable` updates write the new program beside the old one first and swap them
+  by renaming, so an interrupted update never leaves a truncated executable.
+- A window larger than the GPU's largest texture falls back to the CPU renderer instead of
+  aborting.
+- Plain text fields no longer keep a record of every edit for as long as they live.
+- A `SignalVec` reader that falls far behind catches up with one `Replace`, and the vector no
+  longer keeps every change for it in the meantime.
+- Inserting new children one at a time (filling a long list) no longer rebuilds the parent's
+  whole layout list for each one, and each frame no longer sorts the whole tree to order
+  repaint and accessibility work it does not need in order.
+- Where there is no `XDG_RUNTIME_DIR`, the single-instance socket lives in a directory only
+  the user can open, so another account on the machine cannot pose as the running instance
+  and read a launch's arguments. A launch's message is capped at 4 MiB.
 
 ## [1.6.1] - 2026-12-03
 

@@ -437,6 +437,13 @@ fn json_release_on(v: &serde_json::Value, os: &str, arch: &str) -> Result<Releas
 /// Looks for a release newer than the running version. `Ok(None)`: up to date.
 pub fn check(cfg: &UpdateConfig) -> Result<Option<Release>, UpdateError> {
     let current = version(&cfg.current)?;
+    // A JSON feed's hash comes over the same channel as the address it vouches for; see the
+    // module's notes. Checksum trust reads the checksum file of a GitHub release only.
+    if matches!((&cfg.feed, &cfg.trust), (Feed::Json(_), Trust::Checksums { .. })) {
+        return Err(UpdateError::Feed(
+            "checksum trust needs a GitHub release feed; sign a JSON feed's downloads with minisign".into(),
+        ));
+    }
     let release = match &cfg.feed {
         Feed::Json(url) => {
             let v: serde_json::Value =
@@ -666,16 +673,32 @@ pub fn apply(file: &Path, how: &Apply) -> Result<(), UpdateError> {
             let exe = std::env::current_exe().map_err(io)?;
             // A running executable can be renamed (not overwritten) on every platform.
             let old = exe.with_extension("old");
-            let _ = std::fs::remove_file(&old);
-            std::fs::rename(&exe, &old).map_err(io)?;
-            if let Err(e) = std::fs::copy(file, &exe) {
-                let _ = std::fs::rename(&old, &exe);
+            // The new copy is written whole beside the executable first, so a crash or a full
+            // disk part way through never leaves a truncated program at the real path: the
+            // swap is two renames on one volume.
+            let new = exe.with_extension("new");
+            let _ = std::fs::remove_file(&new);
+            let written = std::fs::copy(file, &new).and_then(|_| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+                }
+                std::fs::File::open(&new)?.sync_all()
+            });
+            if let Err(e) = written {
+                let _ = std::fs::remove_file(&new);
                 return Err(io(e));
             }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755));
+            let _ = std::fs::remove_file(&old);
+            if let Err(e) = std::fs::rename(&exe, &old) {
+                let _ = std::fs::remove_file(&new);
+                return Err(io(e));
+            }
+            if let Err(e) = std::fs::rename(&new, &exe) {
+                let _ = std::fs::rename(&old, &exe);
+                let _ = std::fs::remove_file(&new);
+                return Err(io(e));
             }
             restart_after_exit(&exe).map_err(io)?;
         }

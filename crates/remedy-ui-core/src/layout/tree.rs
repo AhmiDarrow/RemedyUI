@@ -206,6 +206,21 @@ impl LayoutTree {
         self.taffy.add_child(parent.0, child.0).map_err(err)
     }
 
+    /// Inserts a child at `index` among the parent's children (`index` at most their count).
+    pub fn insert_child(
+        &mut self,
+        parent: LayoutNode,
+        index: usize,
+        child: LayoutNode,
+    ) -> Result<(), LayoutError> {
+        self.taffy.insert_child_at_index(parent.0, index, child.0).map_err(err)
+    }
+
+    /// How many children the node has.
+    pub fn child_count(&self, node: LayoutNode) -> usize {
+        taffy::TraversePartialTree::child_count(&self.taffy, node.0)
+    }
+
     /// Replaces all children.
     pub fn set_children(&mut self, parent: LayoutNode, children: &[LayoutNode]) -> Result<(), LayoutError> {
         let ids: Vec<NodeId> = children.iter().map(|c| c.0).collect();
