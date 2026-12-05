@@ -8,6 +8,24 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-05
+
+A major release: elements in 3D needed changes to engine-level and markup types that
+`cargo xtask semver` counts as breaking against 1.7.0, and cards lose their built-in padding.
+What an app may need to do:
+
+- Cards (`w::card`, `ui.el("card")`, `.rui` `card { }`) have no default padding: add
+  `.padding(Space::S4)` (`Insets::all(16.0)`; `padding: s4` in markup) to keep the old look.
+- Hand-written `remedy_ui_markup::rt::Common` literals add `..Default::default()` (generated
+  markup code already does).
+- Compositor backends outside RemedyUI that match `compositor::CompositeOp` exhaustively add
+  `PushProjection` and `PopProjection`, and `compositor::Layer` literals add
+  `projection: None`.
+- Hosts of scripted widgets that match `script::Node` exhaustively add `Node::Turned`
+  (scripted widgets are experimental).
+
+Nothing was removed or renamed, so no `cargo remedy migrate` step is needed.
+
 ### Added
 
 - "Did you mean" on every name a person types: `.rui` markup (element, argument, word
