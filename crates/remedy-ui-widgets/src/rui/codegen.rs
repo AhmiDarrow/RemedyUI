@@ -218,7 +218,10 @@ impl Gen<'_> {
                 ("align", Value::Token(w) | Value::Str(w)) => format!("{RT}::align({})", lit(w)),
                 ("justify", Value::Token(w) | Value::Str(w)) => format!("{RT}::justify({})", lit(w)),
                 ("visible", Value::Signal(s)) => format!("Some(b.{})", field(s)),
-                ("rotate_x" | "rotate_y" | "rotate_z" | "depth" | "perspective" | "tilt", Value::Number(v)) => {
+                (
+                    "rotate_x" | "rotate_y" | "rotate_z" | "depth" | "perspective" | "tilt",
+                    Value::Number(v),
+                ) => {
                     format!("Some({})", f32_lit(*v))
                 }
                 ("backface", Value::Token(w) | Value::Str(w)) => {

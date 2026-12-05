@@ -143,7 +143,11 @@ impl Target {
     fn is_3d(&self) -> bool {
         matches!(
             self,
-            Target::Transform3d(_) | Target::RotateX(_) | Target::RotateY(_) | Target::RotateZ(_) | Target::Depth(_)
+            Target::Transform3d(_)
+                | Target::RotateX(_)
+                | Target::RotateY(_)
+                | Target::RotateZ(_)
+                | Target::Depth(_)
         )
     }
 

@@ -652,7 +652,9 @@ impl Walk<'_> {
 /// a tilt magnifies it (`ratio`): one, √2 or 2, so a picture is drawn again only as the
 /// magnification crosses a step, and one at rest is pixel for pixel.
 fn projection_sharpening(ratio: f32) -> f32 {
-    if !ratio.is_finite() || ratio <= 1.0 + 1.0 / 64.0 {
+    // Slight magnification reads bilinearly as well as it would from a sharper picture, and
+    // costs a quarter of the pixels; past it, the picture is drawn sharper in steps.
+    if !ratio.is_finite() || ratio <= 1.125 {
         1.0
     } else if ratio <= std::f32::consts::SQRT_2 {
         std::f32::consts::SQRT_2
@@ -1354,23 +1356,32 @@ impl Compositor {
                     Point::new(source.min.x, source.max.y),
                     source.center(),
                 ];
-                let most = corners.iter().filter_map(|c| to_device.magnification_at(*c)).fold(0.0f32, f32::max);
+                let most =
+                    corners.iter().filter_map(|c| to_device.magnification_at(*c)).fold(0.0f32, f32::max);
                 let base = parent_static_scale.max(f32::MIN_POSITIVE);
                 let side = source.width().max(source.height()).max(1.0);
                 let k = (base * projection_sharpening(most / base))
                     .min(PROJECTION_MAX_SIDE / side)
                     .max(1.0 / 64.0);
                 let k = quantize_scale(k);
-                let (pw, ph) =
-                    ((source.width() * k).ceil().max(1.0) as u32, (source.height() * k).ceil().max(1.0) as u32);
+                let (pw, ph) = (
+                    (source.width() * k).ceil().max(1.0) as u32,
+                    (source.height() * k).ceil().max(1.0) as u32,
+                );
                 // Local (after `before`) to the picture's pixels, and back.
-                let to_picture = Affine::translate(Vec2::new(-source.min.x, -source.min.y)).then(Affine::scale(k, k));
+                let to_picture =
+                    Affine::translate(Vec2::new(-source.min.x, -source.min.y)).then(Affine::scale(k, k));
                 let from_picture = remedy_ui_core::Projective::scale(1.0 / k, 1.0 / k)
                     .then(&remedy_ui_core::Projective::translate(source.min.x, source.min.y));
                 let matrix = from_picture.then(&to_device);
                 let screen = parent_clip.intersect(w.viewport);
                 let region = screen.zip(to_device.map_rect(source)).and_then(|(s, d)| {
-                    let d = Rect::new(d.min.x.floor() - 1.0, d.min.y.floor() - 1.0, d.max.x.ceil() + 1.0, d.max.y.ceil() + 1.0);
+                    let d = Rect::new(
+                        d.min.x.floor() - 1.0,
+                        d.min.y.floor() - 1.0,
+                        d.max.x.ceil() + 1.0,
+                        d.max.y.ceil() + 1.0,
+                    );
                     d.intersect(s)
                 });
                 let Some(region) = region.filter(|r| !r.is_empty()) else { return None };
@@ -1391,7 +1402,13 @@ impl Compositor {
                         b.intersect(picture)
                     })
                     .unwrap_or(picture);
-                w.plan.ops.push(CompositeOp::PushProjection { layer: layer.id, matrix, width: pw, height: ph, region });
+                w.plan.ops.push(CompositeOp::PushProjection {
+                    layer: layer.id,
+                    matrix,
+                    width: pw,
+                    height: ph,
+                    region,
+                });
                 static_scale = k * layer.transform.scale_factor();
                 (before.then(to_picture), Some((region, picture, shows, matrix)))
             }
@@ -1561,7 +1578,8 @@ impl Compositor {
 
     /// Closes what [`enter`](Self::enter) opened for `layer`, once its children are walked.
     fn leave(&mut self, layer: &Layer, entered: Entered, w: &mut Walk<'_>) {
-        let Entered { was_scrolling, filter_at, reach, grouped, local_to_device, within, projected } = entered;
+        let Entered { was_scrolling, filter_at, reach, grouped, local_to_device, within, projected } =
+            entered;
         w.scrolling = was_scrolling;
         self.scrollbars(layer, local_to_device, within.clip, w);
         if !layer.filters.is_empty() {

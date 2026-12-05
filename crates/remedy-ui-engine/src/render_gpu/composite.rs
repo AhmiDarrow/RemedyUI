@@ -322,7 +322,14 @@ impl CompositeTarget for Recorder<'_> {
             draw(self);
             let picture = std::mem::replace(&mut self.scene, outer);
             let p = &mut self.pictures;
-            crate::render_gpu::project::render_picture(p.ctx, p.vello, p.resources, &picture, p.format, &self.bindings)
+            crate::render_gpu::project::render_picture(
+                p.ctx,
+                p.vello,
+                p.resources,
+                &picture,
+                p.format,
+                &self.bindings,
+            )
         });
         *self.projections = kept;
         if let Some(texture) = warped {

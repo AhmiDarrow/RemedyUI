@@ -156,7 +156,10 @@ fn pointer_input_arrives_in_the_elements_flat_space() {
     assert!(ui.pointer(&e));
     let p = got.get().unwrap_or_else(|| unreachable!("the face heard it"));
     let b = face.bounds().unwrap_or_default();
-    assert!((p.x - b.min.x - expect.x).abs() < 0.01 && (p.y - b.min.y - expect.y).abs() < 0.01, "{p:?} {expect:?}");
+    assert!(
+        (p.x - b.min.x - expect.x).abs() < 0.01 && (p.y - b.min.y - expect.y).abs() < 0.01,
+        "{p:?} {expect:?}"
+    );
 }
 
 #[test]
@@ -220,7 +223,9 @@ fn accessibility_reports_the_box_as_shown() {
     let mut w = Window::new();
     w.frame(&ui);
     let reader = ui.reader_view();
-    let Some(node) = reader.iter().find(|n| n.name.as_deref() == Some("Turned")) else { unreachable!("node") };
+    let Some(node) = reader.iter().find(|n| n.name.as_deref() == Some("Turned")) else {
+        unreachable!("node")
+    };
     let b = node.bounds.unwrap_or_default();
     assert!(b.width() < 70.0 && b.width() > 30.0, "turned 60°, about half as wide: {b:?}");
     assert!(b.min.x > 100.0 && b.max.x < 200.0, "{b:?}");

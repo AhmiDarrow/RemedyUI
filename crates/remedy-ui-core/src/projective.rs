@@ -364,7 +364,9 @@ mod tests {
             let _ = (m.map_quad(rect), m.map_rect(rect), m.magnification_at(p), m.to_affine(), m.is_finite());
             let _ = m.then(&m);
             if let Some(b) = m.map_rect(rect) {
-                assert!(b.min.x.is_finite() && b.min.y.is_finite() && b.max.x.is_finite() && b.max.y.is_finite());
+                assert!(
+                    b.min.x.is_finite() && b.min.y.is_finite() && b.max.x.is_finite() && b.max.y.is_finite()
+                );
             }
             if let Some(q) = m.apply(p) {
                 assert!(q.x.is_finite() && q.y.is_finite());
@@ -378,7 +380,17 @@ mod tests {
         let d = r.range(200.0, 2000.0);
         let (sa, ca, sb, cb) = (a.sin(), a.cos(), b.sin(), b.cos());
         // Turned about y by a, then about x by b, seen from d (rows: x, y, w).
-        Projective([ca, sa * sb, r.range(-50.0, 50.0), 0.0, cb, r.range(-50.0, 50.0), -sa / d, ca * sb / d, 1.0])
+        Projective([
+            ca,
+            sa * sb,
+            r.range(-50.0, 50.0),
+            0.0,
+            cb,
+            r.range(-50.0, 50.0),
+            -sa / d,
+            ca * sb / d,
+            1.0,
+        ])
     }
 
     #[test]
@@ -387,7 +399,12 @@ mod tests {
         for _ in 0..5_000 {
             let m = view(&mut r);
             let Some(inv) = m.inverse() else { continue };
-            let rect = Rect::new(r.range(-300.0, 0.0), r.range(-300.0, 0.0), r.range(1.0, 300.0), r.range(1.0, 300.0));
+            let rect = Rect::new(
+                r.range(-300.0, 0.0),
+                r.range(-300.0, 0.0),
+                r.range(1.0, 300.0),
+                r.range(1.0, 300.0),
+            );
             let bbox = m.map_rect(rect);
             for _ in 0..8 {
                 let p = Point::new(r.range(rect.min.x, rect.max.x), r.range(rect.min.y, rect.max.y));
@@ -398,7 +415,10 @@ mod tests {
                 let Some(b) = bbox else { unreachable!("a point shows, so the box does") };
                 let slack = 1e-3 * (1.0 + q.x.abs().max(q.y.abs()));
                 assert!(
-                    q.x >= b.min.x - slack && q.x <= b.max.x + slack && q.y >= b.min.y - slack && q.y <= b.max.y + slack,
+                    q.x >= b.min.x - slack
+                        && q.x <= b.max.x + slack
+                        && q.y >= b.min.y - slack
+                        && q.y <= b.max.y + slack,
                     "{q:?} outside {b:?}"
                 );
             }

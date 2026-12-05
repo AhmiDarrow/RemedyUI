@@ -88,6 +88,11 @@ fn trilinear(u: f32, v: f32, lod: f32) -> vec4<f32> {
     return a + (b - a) * f;
 }
 
+// A footprint up to this much longer than wide is read with one tap fewer (render_cpu::project::TAP_SLACK).
+const TAP_SLACK: f32 = 0.25;
+// render_cpu::project::BILINEAR_REACH.
+const BILINEAR_REACH: f32 = 1.12890625;
+
 @fragment
 fn warp(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let x = w.origin.x + p.x;
@@ -96,30 +101,34 @@ fn warp(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     if (!(q > 0.0 && q < w.far_q)) {
         return vec4<f32>(0.0);
     }
-    let u = (w.r0.x * x + w.r0.y * y + w.r0.z) / q;
-    let v = (w.r1.x * x + w.r1.y * y + w.r1.z) / q;
-    let ux = (w.r0.x - u * w.r2.x) / q;
-    let uy = (w.r0.y - u * w.r2.y) / q;
-    let vx = (w.r1.x - v * w.r2.x) / q;
-    let vy = (w.r1.y - v * w.r2.y) / q;
-    let la = sqrt(ux * ux + vx * vx);
-    let lb = sqrt(uy * uy + vy * vy);
-    let major = max(la, lb);
-    let minor = min(la, lb);
+    let r = 1.0 / q;
+    let u = (w.r0.x * x + w.r0.y * y + w.r0.z) * r;
+    let v = (w.r1.x * x + w.r1.y * y + w.r1.z) * r;
+    let ux = (w.r0.x - u * w.r2.x) * r;
+    let uy = (w.r0.y - u * w.r2.y) * r;
+    let vx = (w.r1.x - v * w.r2.x) * r;
+    let vy = (w.r1.y - v * w.r2.y) * r;
+    let la2 = ux * ux + vx * vx;
+    let lb2 = uy * uy + vy * vy;
     var c: vec4<f32>;
-    if (major <= 1.0) {
+    if (la2 <= BILINEAR_REACH && lb2 <= BILINEAR_REACH) {
         c = bilinear(0u, u, v);
     } else {
-        let taps = clamp(ceil(major / max(minor, 1.0)), 1.0, w.max_taps);
+        let la = sqrt(la2);
+        let lb = sqrt(lb2);
+        let major = max(la, lb);
+        let minor = min(la, lb);
+        let taps = clamp(ceil(major / max(minor, 1.0) - TAP_SLACK), 1.0, w.max_taps);
         let lod = log2(max(max(major / taps, minor), 1.0));
         let axis = select(vec2<f32>(uy, vy), vec2<f32>(ux, vx), la >= lb);
         let n = u32(taps);
+        let per = 1.0 / taps;
         var sum = vec4<f32>(0.0);
         for (var i = 0u; i < n; i = i + 1u) {
-            let t = (f32(i) + 0.5) / taps - 0.5;
+            let t = (f32(i) + 0.5) * per - 0.5;
             sum = sum + trilinear(u + t * axis.x, v + t * axis.y, lod);
         }
-        c = sum / taps;
+        c = sum * per;
     }
     return floor(clamp(c, vec4<f32>(0.0), vec4<f32>(255.0)) + 0.5) / 255.0;
 }
@@ -500,8 +509,12 @@ pub(crate) fn draw(
     if w == 0 || h == 0 || pw == 0 || ph == 0 {
         return None;
     }
-    let target =
-        remedy_ui_core::Rect::new(f32::from(x), f32::from(y), f32::from(x) + f32::from(w), f32::from(y) + f32::from(h));
+    let target = remedy_ui_core::Rect::new(
+        f32::from(x),
+        f32::from(y),
+        f32::from(x) + f32::from(w),
+        f32::from(y) + f32::from(h),
+    );
     let need = crate::render_cpu::project::levels_needed(&group.matrix, target, pw, ph) as u32;
     if kept.fresh(group) {
         kept.reused += 1;
