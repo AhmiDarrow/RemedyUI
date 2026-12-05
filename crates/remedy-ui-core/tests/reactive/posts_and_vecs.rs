@@ -171,6 +171,26 @@ fn out_of_range_is_an_error_not_a_panic() -> Result<(), ReactiveError> {
 }
 
 #[test]
+fn a_reader_far_behind_catches_up_with_one_replace() -> Result<(), ReactiveError> {
+    let v = SignalVec::new(Vec::new());
+    let r = v.reader()?;
+    r.take_diffs()?;
+    // Pushed and popped: the list stays small while the operations pile up.
+    for i in 0..10_000 {
+        v.push(i)?;
+        if i % 2 == 0 {
+            let _ = v.pop()?;
+        }
+    }
+    let d = r.take_diffs()?;
+    assert_eq!(d.len(), 1, "one Replace, not the whole history");
+    assert!(matches!(d.first(), Some(VecDiff::Replace(items)) if items.len() == 5_000));
+    v.push(1)?;
+    assert_eq!(r.take_diffs()?, [VecDiff::Push(1)], "and then only what is new");
+    Ok(())
+}
+
+#[test]
 fn dropped_readers_stop_holding_operations() -> Result<(), ReactiveError> {
     let v = SignalVec::new(Vec::new());
     let r = v.reader()?;

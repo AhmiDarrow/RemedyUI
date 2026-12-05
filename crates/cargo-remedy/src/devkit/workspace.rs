@@ -69,6 +69,14 @@ impl Workspace {
         let mut existing = joined.clone();
         let mut rest = Vec::new();
         while !existing.exists() {
+            // A link whose target is missing: what is written to it lands at the target, which
+            // cannot be resolved to check, so it may be anywhere.
+            if existing.symlink_metadata().is_ok() {
+                return Err(ToolError::new(format!(
+                    "{path}: {} is a link to something that does not exist",
+                    existing.display()
+                )));
+            }
             let Some(name) = existing.file_name().map(|n| n.to_os_string()) else { break };
             rest.push(name);
             if !existing.pop() {
@@ -121,6 +129,15 @@ mod tests {
         assert!(ws.resolve(&base.display().to_string()).is_err());
         assert!(Workspace::anywhere().resolve(&base.display().to_string()).is_ok());
         assert!(Workspace::new(Vec::new()).is_err());
+        // A dangling link inside the workspace would write wherever it points.
+        #[cfg(unix)]
+        {
+            let link = base.join("inner").join("out.png");
+            let _ = std::fs::remove_file(&link);
+            assert!(std::os::unix::fs::symlink(base.join("outside.png"), &link).is_ok());
+            assert!(ws.resolve("out.png").is_err(), "a dangling link is refused");
+            assert!(ws.resolve("out.png/deeper").is_err());
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 }

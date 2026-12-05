@@ -2250,7 +2250,25 @@ impl El {
                 let _ = i.tree.detach(child.id);
             }
             let n = i.tree.children(self.id).len();
-            let _ = i.tree.insert(self.id, index.min(n), child.id);
+            let inserted = i.tree.insert(self.id, index.min(n), child.id).is_ok();
+            // A new child under a parent whose layout children are its children one for one
+            // (none is an inline link) goes straight to its place: rebuilding the whole list
+            // would make filling a long list one row at a time quadratic.
+            let nodes = (i.els.get(&self.id).map(|d| d.node), i.els.get(&child.id).map(|d| d.node));
+            let placed = i.els.get(&child.id).is_some_and(|d| d.inline_link.is_some());
+            if inserted
+                && old_parent.is_none()
+                && !placed
+                && let (Some(p), Some(c)) = nodes
+                && i.layout.child_count(p) == n
+            {
+                let _ = i.layout.insert_child(p, index.min(n), c);
+                i.structure_changed = true;
+                drop(i);
+                self.ui.mark(self.id, Dirty::LAYOUT | Dirty::PAINT | Dirty::SEMANTICS);
+                self.ui.restyle_moved(child.id);
+                return;
+            }
             // Layout children follow the tree's order.
             for p in [Some(self.id), old_parent].into_iter().flatten() {
                 let kids: Vec<LayoutNode> = i

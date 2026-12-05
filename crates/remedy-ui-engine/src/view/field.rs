@@ -939,6 +939,12 @@ impl Field {
     }
 
     fn changed(&mut self) {
+        // A plain editor's change log has no reader here (rich and code fields take theirs
+        // for their layers); left alone it would grow by an entry with every edit for as long
+        // as the field lives.
+        if let Editor::Plain(e) = &mut self.editor {
+            let _ = e.take_changes();
+        }
         self.goal_x = None;
         self.invalidate();
         self.version += 1;

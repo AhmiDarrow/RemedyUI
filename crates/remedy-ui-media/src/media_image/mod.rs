@@ -45,8 +45,8 @@ use remedy_ui_engine::paint::{Brush, Image, Item, Path, Sampling, Stroke};
 use remedy_ui_engine::view::{El, Ui, show};
 
 pub use decode::{
-    DecodeError, Decoded, Format, Router, Srgb, add_format, decode, dimensions, finish_rgba, fitted,
-    fitted_scalable, is_scalable, router, set_router,
+    DEFAULT_MAX_PIXELS, DecodeError, Decoded, Format, Router, Srgb, add_format, decode, dimensions,
+    finish_rgba, fitted, fitted_scalable, is_scalable, max_pixels, router, set_max_pixels, set_router,
 };
 pub use remote::{
     DEFAULT_DISK_LIMIT, DEFAULT_MEMORY_LIMIT, Fetch, FetchDone, FetchReply, FetchRequest, fetching,

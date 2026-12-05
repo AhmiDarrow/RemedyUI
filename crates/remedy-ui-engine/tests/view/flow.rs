@@ -12,7 +12,9 @@ use remedy_ui_core::reactive::{Executor, Job, Resource, Signal, run_posted, use_
 use remedy_ui_core::style::{ColorRole, Dp, Radius, Space, States, Style, StylePatch, StyleSheet, Theme};
 use remedy_ui_core::{Color, Insets, Size, Vec2};
 use remedy_ui_engine::view::motion::{Easing, Motion, Target};
-use remedy_ui_engine::view::{El, FailurePhase, Request, Transition, Ui, catch_errors, show, suspense};
+use remedy_ui_engine::view::{
+    El, FailurePhase, MAX_FAILURES, Request, Transition, Ui, catch_errors, show, suspense,
+};
 use remedy_ui_text::FontCollection;
 
 /// Unwraps what a test needs, failing it with `why`.
@@ -344,6 +346,20 @@ fn without_a_boundary_a_failing_handler_is_logged_and_the_window_goes_on() {
     assert_eq!(clicks.get(), 1);
     assert_eq!(ui.failures().len(), 1);
     assert_eq!(names(&ui), ["Broken", "Fine"]);
+}
+
+#[test]
+fn a_handler_failing_again_and_again_keeps_only_the_latest_failures() {
+    let ui = ui();
+    let broken = ui.el("button").text("Broken").on_click(|| fail("oops"));
+    let _ = ui.root().child(broken.clone());
+    frame(&ui);
+    for _ in 0..MAX_FAILURES * 3 {
+        assert!(ui.accessibility_action(broken.node_id(), Action::Click));
+    }
+    assert_eq!(ui.failures().len(), MAX_FAILURES);
+    ui.clear_failures();
+    assert!(ui.failures().is_empty());
 }
 
 // ---------- suspense ----------

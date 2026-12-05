@@ -115,7 +115,30 @@ mod fonts {
     }
 }
 
+/// The most bytes a compressed SVG (`.svgz`) is inflated to. usvg inflates with no limit, and
+/// gzip packs about a thousand to one, so a 1 MB file could otherwise take a gigabyte.
+#[cfg(feature = "media-image-svgz")]
+const MAX_INFLATED: u64 = 32 << 20;
+
 fn parse(bytes: &[u8], color: Option<Color>) -> Result<usvg::Tree, DecodeError> {
+    #[cfg(feature = "media-image-svgz")]
+    let inflated;
+    #[cfg(feature = "media-image-svgz")]
+    let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
+        use std::io::Read;
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(bytes)
+            .take(MAX_INFLATED + 1)
+            .read_to_end(&mut out)
+            .map_err(|e| DecodeError::Malformed(e.to_string()))?;
+        if out.len() as u64 > MAX_INFLATED {
+            return Err(DecodeError::Malformed(format!("the SVG inflates to over {MAX_INFLATED} bytes")));
+        }
+        inflated = out;
+        inflated.as_slice()
+    } else {
+        bytes
+    };
     usvg::Tree::from_data(bytes, &options(color)).map_err(|e| match e {
         usvg::Error::NotAnUtf8Str | usvg::Error::MalformedGZip => DecodeError::Malformed(e.to_string()),
         other => DecodeError::Malformed(other.to_string()),
@@ -137,6 +160,7 @@ pub fn render(bytes: &[u8], px: Option<(u32, u32)>, color: Option<Color>) -> Res
     let (w, h) =
         px.unwrap_or(((natural.width().ceil() as u32).max(1), (natural.height().ceil() as u32).max(1)));
     let (w, h) = (w.max(1), h.max(1));
+    crate::media_image::decode::check_pixels(w, h)?;
     // The pixels, sized by need: an impossible size is an error, not an abort.
     let need = usize::try_from(u64::from(w).saturating_mul(u64::from(h)).saturating_mul(4))
         .map_err(|_| DecodeError::TooLarge { width: w, height: h })?;

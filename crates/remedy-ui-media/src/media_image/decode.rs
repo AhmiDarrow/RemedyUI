@@ -192,12 +192,38 @@ pub fn dimensions_from<R: std::io::BufRead + std::io::Seek>(r: R) -> Result<(u32
     Ok(if turned { (h, w) } else { (w, h) })
 }
 
+/// The most pixels an image may have before it is decoded, by default: 128 megapixels, more
+/// than a 100-megapixel photo. A file can declare any size in a few bytes of header, so this
+/// keeps a small hostile image from asking for gigabytes. [`set_max_pixels`] changes it.
+pub const DEFAULT_MAX_PIXELS: u64 = 128_000_000;
+
+static MAX_PIXELS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(DEFAULT_MAX_PIXELS);
+
+/// Sets the most pixels (width × height) an image or SVG may be decoded or drawn at, for the
+/// whole process (default [`DEFAULT_MAX_PIXELS`]). A larger one is [`DecodeError::TooLarge`].
+pub fn set_max_pixels(pixels: u64) {
+    MAX_PIXELS.store(pixels.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The most pixels an image may be decoded at now ([`set_max_pixels`]).
+pub fn max_pixels() -> u64 {
+    MAX_PIXELS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `Err(TooLarge)` when `w` × `h` is over [`max_pixels`].
+pub(crate) fn check_pixels(w: u32, h: u32) -> Result<(), DecodeError> {
+    if u64::from(w).saturating_mul(u64::from(h)) > max_pixels() {
+        return Err(DecodeError::TooLarge { width: w, height: h });
+    }
+    Ok(())
+}
+
 /// Decodes `bytes`. With `show_at`, the result is scaled down to that many pixels (when the
 /// source is larger; pass [`fitted`]'s answer), which keeps thumbnails of large photos small.
 ///
 /// The image is converted to sRGB when it carries a color profile, turned upright by its EXIF
-/// orientation, and premultiplied. Memory is sized from the image: there is no fixed limit,
-/// and an image whose pixels cannot be allocated is [`DecodeError::TooLarge`], never an abort.
+/// orientation, and premultiplied. An image over [`max_pixels`], or whose pixels cannot be
+/// allocated, is [`DecodeError::TooLarge`], never an abort.
 pub fn decode(bytes: &[u8], show_at: Option<(u32, u32)>) -> Result<Decoded, DecodeError> {
     if let Some(f) = format_of(bytes) {
         return f.decode(bytes, show_at);
@@ -211,6 +237,9 @@ pub fn decode(bytes: &[u8], show_at: Option<(u32, u32)>) -> Result<Decoded, Deco
     reader.no_limits();
     let mut dec = reader.into_decoder().map_err(malformed)?;
     let (w, h) = dec.dimensions();
+    // Before anything is allocated: the header's word for the size is untrusted, and a probe
+    // reservation alone succeeds for any size on a system that overcommits memory.
+    check_pixels(w, h)?;
     let icc = dec.icc_profile().ok().flatten();
     let orientation = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     // The decoded pixels, plus their RGBA copy: reserve both before the decoder allocates,

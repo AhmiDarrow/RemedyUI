@@ -27,7 +27,7 @@ media-image-png = ["image/png"]
 media-image-svg = ["dep:resvg"]
 media-image-svg-raster-images = ["media-image-svg", "resvg?/raster-images"]
 media-image-svg-text = ["media-image-svg", "resvg?/system-fonts", "resvg?/text"]
-media-image-svgz = ["media-image-svg", "resvg?/svgz"]
+media-image-svgz = ["dep:flate2", "media-image-svg", "resvg?/svgz"]
 media-image-tiff = ["image/tiff"]
 media-image-webp = ["image/webp"]
 media-isolated = ["dep:image", "dep:jni", "dep:libc", "dep:ndk-context", "dep:remedy-ui-engine", "dep:windows-sys", "media-image", "remedy-ui-engine/paint"]
@@ -36,6 +36,7 @@ media-isolated-anim = ["media-anim", "media-isolated"]
 media-video = ["dep:remedy-ui-core", "dep:remedy-ui-engine", "remedy-ui-engine/paint", "remedy-ui-engine/view"]
 
 [dependencies]
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"], optional = true }
 gif = { version = "=0.14.2", default-features = false, features = ["std"], optional = true }
 image = { version = "=0.25.10", default-features = false, optional = true }
 image-webp = { version = "=0.2.4", optional = true }
@@ -94,6 +95,11 @@ required-features = ["media-image"]
 name = "svg"
 path = "tests/media_image/svg.rs"
 required-features = ["media-image-svg", "media-image"]
+
+[[test]]
+name = "limits"
+path = "tests/media_image/limits.rs"
+required-features = ["media-image-svgz", "media-image"]
 
 [[test]]
 name = "text"
