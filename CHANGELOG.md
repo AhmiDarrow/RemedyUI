@@ -86,6 +86,10 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Fixed
 
+- The keyboard focus ring and the drop-target outline are drawn on the device-pixel grid, as
+  the box's own border is: around its snapped box, with the gap and the line whole device
+  pixels. Before, an element at a fractional position (or any position at 125%, 150%, 175%)
+  had a ring blurred over two device pixels on each edge; now none, at 100% to 225%.
 - Gradient stops past the ends (`#000 -100%, #fff 200%`) draw as browsers draw them: cut
   where the box ends, with the color the line has there (a linear gradient shows grey 85 to
   170 here, on the CPU and GPU alike), and a radial gradient's stops past its shape grow it to
