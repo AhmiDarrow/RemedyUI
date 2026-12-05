@@ -305,7 +305,9 @@ fn nested_filters_share_one_bound_on_both_renderers() {
         else {
             unreachable!("({x}, {y}): both render")
         };
-        assert!(started.elapsed() < Duration::from_secs(20), "({x}, {y}): bounded work");
+        // Unbounded work would take hours; a software GPU (WARP, lavapipe) in a test build takes
+        // tens of seconds for the honest amount, as the other bounds here allow.
+        assert!(started.elapsed() < Duration::from_secs(60), "({x}, {y}): bounded work");
         let bound = remedy_ui_engine::paint::MAX_FILTER_OFFSET;
         let at_bound =
             Vec2::new(bound.copysign(x) * f32::from(x != 0.0), bound.copysign(y) * f32::from(y != 0.0));
@@ -354,7 +356,9 @@ fn nested_layer_filters_share_one_bound_on_both_compositors() {
         let (Some(a), Some(b)) = (present(tree(&deep), None), present(tree(&deep), Some(&mut g))) else {
             unreachable!("({x}, {y}): both composite")
         };
-        assert!(started.elapsed() < Duration::from_secs(20), "({x}, {y}): bounded work");
+        // Unbounded work would take hours; a software GPU (WARP, lavapipe) in a test build takes
+        // tens of seconds for the honest amount, as the other bounds here allow.
+        assert!(started.elapsed() < Duration::from_secs(60), "({x}, {y}): bounded work");
         let at_bound =
             Vec2::new(bound.copysign(x) * f32::from(x != 0.0), bound.copysign(y) * f32::from(y != 0.0));
         let mut want = vec![shadow(at_bound, remedy_ui_engine::paint::MAX_FILTER_STD_DEV * 2.0)];
