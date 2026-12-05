@@ -848,7 +848,7 @@ fn elements_turn_in_3d_from_lua_and_follow_a_signal() {
     let src = r#"
         local turn = ui.signal(0)
         ui.mount(ui.column{ rotate_y = turn, perspective = 800, backface = "hidden", tilt = 6,
-                            ui.text("Front"), ui.button("Flip", function() turn:set(180) end) })
+                            motion = "emphasized", ui.text("Front"), ui.button("Flip", function() turn:set(180) end) })
         return { name = "Card" }"#;
     let mut w = load(src).must("loads");
     let n = render(&mut w).must("renders");
@@ -859,4 +859,6 @@ fn elements_turn_in_3d_from_lua_and_follow_a_signal() {
     let n = render(&mut w).must("renders again");
     let Node::Turned { turn, .. } = &n else { unreachable!("{n:?}") };
     assert_eq!(turn.rotate_y, 180.0);
+    // It asked to ease there: the host animates the turn between renders.
+    assert_eq!(turn.motion, Some(remedy_ui_engine::script::TurnMotion::Emphasized));
 }

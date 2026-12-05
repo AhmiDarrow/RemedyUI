@@ -652,16 +652,38 @@ pub struct Turn {
     pub backface_hidden: bool,
     /// Leans towards the pointer over it by up to this many degrees, `tilt`; 0 for none.
     pub tilt: f32,
+    /// How it moves when a later render turns it differently, `motion`: `None` (the key
+    /// absent, or `"none"`) jumps; a pace eases there on the host, at the display's rate and
+    /// with no script running between frames.
+    pub motion: Option<TurnMotion>,
+}
+
+/// How a [`Turn`] that changes between renders moves to its new value (`motion` in a
+/// description): the host's paces, instant under reduced motion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TurnMotion {
+    /// `"quick"`: small changes, a hover's lean.
+    Quick,
+    /// `"standard"`: most moves.
+    Standard,
+    /// `"emphasized"`: a card flip, a page turn.
+    Emphasized,
 }
 
 /// The keys a [`Turn`] is read from.
-const TURN_KEYS: [&str; 7] = ["rotate_x", "rotate_y", "rotate_z", "depth", "perspective", "backface", "tilt"];
+const TURN_KEYS: [&str; 8] =
+    ["rotate_x", "rotate_y", "rotate_z", "depth", "perspective", "backface", "tilt", "motion"];
+
+/// The keys that turn an element: `motion` alone (how a turn moves) turns nothing.
+const TURNING_KEYS: [&str; 7] =
+    ["rotate_x", "rotate_y", "rotate_z", "depth", "perspective", "backface", "tilt"];
 
 impl Turn {
     /// The turn `t` asks for, if it has any [`Turn`] key; out-of-range and non-finite values
     /// are clamped (NaN reads as 0), so no description can break the host.
     fn read(t: &Map<String, Value>) -> Result<Option<Self>, ScriptError> {
-        if !TURN_KEYS.iter().any(|k| t.get(*k).is_some_and(|v| !v.is_null())) {
+        if !TURNING_KEYS.iter().any(|k| t.get(*k).is_some_and(|v| !v.is_null())) {
             return Ok(None);
         }
         let n = |k: &str, lo: f64, hi: f64| -> f32 {
@@ -678,6 +700,21 @@ impl Turn {
                 )));
             }
         };
+        let motion = match t.get("motion") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => match s.as_str() {
+                "none" => None,
+                "quick" => Some(TurnMotion::Quick),
+                "standard" => Some(TurnMotion::Standard),
+                "emphasized" => Some(TurnMotion::Emphasized),
+                other => {
+                    return Err(ScriptError::Shape(format!(
+                        "motion is \"none\", \"quick\", \"standard\" or \"emphasized\", not \"{other}\""
+                    )));
+                }
+            },
+            Some(other) => return Err(ScriptError::Shape(format!("motion is a word, not {other}"))),
+        };
         Ok(Some(Self {
             rotate_x: n("rotate_x", -3600.0, 3600.0),
             rotate_y: n("rotate_y", -3600.0, 3600.0),
@@ -686,6 +723,7 @@ impl Turn {
             perspective: n("perspective", 0.0, 100_000.0),
             backface_hidden,
             tilt: n("tilt", 0.0, 45.0),
+            motion,
         }))
     }
 }
@@ -1106,6 +1144,19 @@ mod tests {
             describe_with(&json!({ "kind": "scene", "rotate_z": 5 }), &Limits::default(), &|k| k == "scene");
         let Ok(Node::Turned { child, .. }) = el.map(|d| d.node) else { unreachable!() };
         assert!(matches!(*child, Node::Element { ref props, .. } if props.is_empty()), "{child:?}");
+        // How a turn moves: a pace, or none; `motion` alone turns nothing, and an unknown word is refused.
+        let eased = describe(
+            &json!({ "kind": "divider", "rotate_y": 90, "motion": "emphasized" }),
+            &Limits::default(),
+        );
+        assert!(
+            matches!(eased.map(|d| d.node), Ok(Node::Turned { turn, .. }) if turn.motion == Some(TurnMotion::Emphasized))
+        );
+        let still = describe(&json!({ "kind": "divider", "motion": "quick" }), &Limits::default());
+        assert_eq!(still.map(|d| d.node), Ok(Node::Divider));
+        let bad =
+            describe(&json!({ "kind": "divider", "rotate_y": 1, "motion": "warp" }), &Limits::default());
+        assert!(matches!(bad, Err(ScriptError::Shape(_))), "{bad:?}");
     }
 
     #[test]
