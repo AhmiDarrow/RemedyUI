@@ -615,3 +615,27 @@ fn color_emoji_keeps_its_yellow_when_the_run_is_black() {
         "the hand stays warm over black text color (warm {warm}, dark {dark}, ink {ink})"
     );
 }
+
+#[test]
+fn a_blur_under_a_huge_zoom_is_drawn_in_bounded_time_and_memory() {
+    // Found by the display-list fuzz target: a blur's bound is in its own units when zoomed
+    // in, so under a zoom of thousands its buffer grew to the 65,535-pixel limit on each side
+    // (2.5 GB) for a 48 × 48 frame. Zoomed in, it is now held to eight times the bound in
+    // device pixels.
+    for filter in [
+        Filter::Blur { radius: 64.0 },
+        Filter::DropShadow { offset: Vec2::new(1.0, 1.0), blur: 128.0, color: Color::BLACK },
+    ] {
+        let mut list = DisplayList::new();
+        list.push(Item::PushTransform(Affine::scale(4000.0, 4000.0)));
+        list.push(Item::PushFilter(filter));
+        list.fill_rect(Rect::new(0.0, 0.0, 0.01, 0.01), Brush::Solid(Color::BLACK));
+        list.push(Item::PopFilter);
+        list.push(Item::PopTransform);
+        let start = std::time::Instant::now();
+        let f = render(&list, 48, 48, 1.0);
+        let took = start.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "{filter:?} took {took:?}");
+        assert_eq!(f.width, 48);
+    }
+}
