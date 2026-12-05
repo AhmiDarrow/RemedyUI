@@ -151,3 +151,35 @@ fn bundled_symbols_come_first_with_system_fonts() {
         assert!(font.is_some_and(|f| f.bytes() == symbols_face()), "{s} is not drawn from Remedy Symbols");
     }
 }
+
+/// Collections with system fonts share one listing of them, but not what each adds: a face
+/// added to one window's collection is not in the next one's, and the next one starts at once
+/// (the system's fonts and their common fallbacks were resolved for the first).
+#[cfg(feature = "system-fonts")]
+#[test]
+fn system_font_collections_share_the_listing_but_not_their_own_faces() {
+    let mut first = FontCollection::with_system_fonts();
+    for face in remedy_ui_fonts::all() {
+        assert!(first.add_static(face.data).is_ok());
+    }
+    assert!(first.families().iter().any(|f| f == "Remedy Symbols"));
+    let p = layout(first, &RichText::plain(SAMPLE), &TextStyle::default());
+    assert_eq!(missing(&p, SAMPLE), Vec::<String>::new());
+
+    let started = std::time::Instant::now();
+    let mut second = FontCollection::with_system_fonts();
+    let made = started.elapsed();
+    assert!(
+        !second.families().iter().any(|f| f == "Remedy Symbols"),
+        "a face one window added stays in its collection"
+    );
+    assert!(
+        made < std::time::Duration::from_millis(250),
+        "the second collection copies the first listing: {made:?}"
+    );
+    for face in remedy_ui_fonts::all() {
+        assert!(second.add_static(face.data).is_ok());
+    }
+    let p = layout(second, &RichText::plain(SAMPLE), &TextStyle::default());
+    assert_eq!(missing(&p, SAMPLE), Vec::<String>::new());
+}
