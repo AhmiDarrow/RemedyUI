@@ -144,7 +144,7 @@ impl Board {
             return Err(BoardError::Invalid(format!("{} columns", self.columns)));
         }
         let mut ids = std::collections::HashSet::new();
-        for (i, a) in self.areas.iter().enumerate() {
+        for a in &self.areas {
             let right = u64::from(a.col) + u64::from(a.cols);
             let bottom = u64::from(a.row) + u64::from(a.rows);
             if a.cols == 0 || a.rows == 0 || right > u64::from(self.columns) || bottom > LAST_ROW {
@@ -158,9 +158,20 @@ impl Board {
                     return Err(BoardError::Invalid(format!("the id {} is used twice", w.id)));
                 }
             }
-            if let Some(o) = self.areas.iter().skip(i + 1).find(|o| o.overlaps(a)) {
-                return Err(BoardError::Overlap(o.id.clone()));
+        }
+        // Overlaps, by a sweep down the rows: areas that do not overlap leave at most one per
+        // column open on any row, so a board from a peer with a million areas is checked in
+        // linear time rather than comparing every pair.
+        let mut order: Vec<(usize, &Area)> = self.areas.iter().enumerate().collect();
+        order.sort_by_key(|(_, a)| a.row);
+        let mut open: Vec<(usize, &Area)> = Vec::new();
+        for (i, a) in order {
+            open.retain(|(_, o)| u64::from(o.row) + u64::from(o.rows) > u64::from(a.row));
+            if let Some(&(j, o)) = open.iter().find(|(_, o)| o.overlaps(a)) {
+                // The later of the two in the file, as a person reading it top down meets it.
+                return Err(BoardError::Overlap(if j > i { o.id.clone() } else { a.id.clone() }));
             }
+            open.push((i, a));
         }
         Ok(())
     }
@@ -375,6 +386,39 @@ mod tests {
         assert!(matches!(b.move_widget(&w2, "nowhere", 0), Err(BoardError::Missing(_))));
         let b = b.remove_area("area2").unwrap_or_else(|e| unreachable!("{e}"));
         assert!(b.widget(&w1).is_none(), "an area's widgets go with it");
+    }
+
+    #[test]
+    fn a_huge_board_from_a_peer_is_checked_in_linear_time() {
+        // 48 columns × 4,000 rows of one-cell areas: 192,000 areas, 18 billion pairs.
+        let areas: Vec<Area> = (0..4_000_u32)
+            .flat_map(|row| {
+                (0..48_u32).map(move |col| Area {
+                    id: format!("a{row}_{col}"),
+                    title: String::new(),
+                    col,
+                    cols: 1,
+                    row,
+                    rows: 1,
+                    widgets: Vec::new(),
+                })
+            })
+            .collect();
+        let mut b = Board { version: FORMAT, columns: 48, areas };
+        let started = std::time::Instant::now();
+        assert_eq!(b.check(), Ok(()));
+        // And one more, last in the file, over a cell near the top.
+        b.areas.push(Area {
+            id: "late".into(),
+            title: String::new(),
+            col: 47,
+            cols: 1,
+            row: 3,
+            rows: 2,
+            widgets: Vec::new(),
+        });
+        assert_eq!(b.check(), Err(BoardError::Overlap("late".into())));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
     #[test]
