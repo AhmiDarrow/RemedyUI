@@ -39,6 +39,9 @@ jobs:
         with:
           components: rustfmt, clippy
           targets: x86_64-unknown-none
+      - name: Software GPU (lavapipe) for the GPU renderer's tests
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libegl-mesa0
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
@@ -54,9 +57,15 @@ jobs:
       - name: Freestanding text
         run: cargo build --locked -p remedy-ui-text --lib --target x86_64-unknown-none
       - name: Test
-        run: cargo test --workspace
+        # GPU tests run one at a time (software rasterizers are not built for many devices at
+        # once); light optimization keeps the wall-clock bounds of the hostile-input tests
+        # meaningful on a software device.
+        run: cargo test --workspace --no-fail-fast -- --test-threads 2
         env:
           CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+          CARGO_INCREMENTAL: "0"
           CARGO_BUILD_JOBS: "2"
       - name: Docs
         run: cargo doc --workspace --no-deps
