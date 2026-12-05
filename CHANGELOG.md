@@ -10,6 +10,10 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- Scripted widgets: a turned element's `motion` key (`"quick"`, `"standard"`, `"emphasized"`
+  or `"none"`, `script::TurnMotion`) eases a turn that changes between renders to its new
+  value on the host, with no script running between frames. `script::Turn` gains `motion`
+  (the struct is non-exhaustive).
 - Elements in 3D ([docs/design/17-3d.md](docs/design/17-3d.md)): `El::transform_3d` turns any
   element in space and shows it in perspective (`paint::Transform3d`: `rotate_x`/`y`/`z` in
   degrees, scale, translation, depth, transform and perspective origins, `Perspective::Distance`,
