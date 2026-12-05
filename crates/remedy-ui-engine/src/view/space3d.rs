@@ -22,11 +22,13 @@
 //! # }
 //! ```
 
-use remedy_ui_core::tree::Dirty;
-use remedy_ui_core::{Point, Projective, Rect, Size};
+use std::collections::HashMap;
+
+use remedy_ui_core::tree::{Dirty, ElementId, Tree};
+use remedy_ui_core::{Point, Projective, Rect, Size, Vec2};
 
 use crate::compositor::Projection;
-use crate::paint::{Backface, Origin3d, Perspective, SharedCamera, Transform3d};
+use crate::paint::{Backface, Matrix3d, Origin3d, Perspective, SharedCamera, Transform3d};
 use crate::view::element::{El, ElData};
 use crate::view::motion::{Motion, Target};
 
@@ -39,6 +41,139 @@ pub(crate) fn projection(d: &ElData, rect: Rect, parent: Option<(&ElData, Size)>
     });
     let m = t.to_projective_shared(rect.size(), rect.min.to_vec2(), shared.as_ref());
     Some(Projection::new(m).backface_hidden(t.backface == Backface::Hidden))
+}
+
+/// True when `d` opens a 3D space its turned children share ([`El::preserve_3d`]): it is
+/// turned, preserves 3D, and has nothing that makes it one flat picture, as on the web (an
+/// opacity below 1, glass, a filter, scrolling).
+pub(crate) fn opens_space(d: &ElData) -> bool {
+    let s = &d.resolved;
+    d.preserve3d
+        && d.transform3d.is_some()
+        && !d.scroll
+        && s.opacity >= 1.0
+        && s.backdrop_blur <= 0.0
+        && !s.drop_shadow.is_visible()
+        && s.blur <= 0.0
+        && s.color_matrix.is_identity()
+}
+
+/// A turned element in a 3D space an ancestor opened ([`opens_space`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct InSpace {
+    /// Its projection, from its own box (0, 0 to its size) to where its flat box would be.
+    pub(crate) projection: Projection,
+    /// Its flat box's corner, from the space's root element's.
+    pub(crate) offset: Vec2,
+    /// The element whose space it is in (the outermost that opens one).
+    pub(crate) root: ElementId,
+    /// How far towards the viewer its center is in that space, before the camera.
+    pub(crate) depth: f32,
+}
+
+/// Where `id` is in a 3D space its parent (and maybe theirs) opened: its transform composed in
+/// 3D with each ancestor's, up to the outermost one that opens a space, then seen through that
+/// one's camera. `None` when its parent opens no space or it is not turned. `rects` holds each
+/// element's box in its parent.
+pub(crate) fn in_space(
+    els: &HashMap<ElementId, ElData>,
+    tree: &Tree,
+    rects: &HashMap<ElementId, Rect>,
+    id: ElementId,
+) -> Option<InSpace> {
+    let d = els.get(&id)?;
+    let t = d.transform3d.as_deref()?;
+    let mut chain = vec![id];
+    let mut at = tree.parent(id);
+    while let Some(p) = at {
+        if !els.get(&p).is_some_and(opens_space) {
+            break;
+        }
+        chain.push(p);
+        at = tree.parent(p);
+    }
+    if chain.len() < 2 {
+        return None;
+    }
+    let root = *chain.last()?;
+    let rd = els.get(&root)?;
+    let rt = rd.transform3d.as_deref()?;
+    let rr = *rects.get(&root)?;
+    let shared = tree.parent(root).and_then(|p| {
+        let pd = els.get(&p)?;
+        let size = rects.get(&p).map_or(Size::ZERO, |r| r.size());
+        pd.shared_camera.map(|(perspective, origin)| SharedCamera::new(perspective, origin, size))
+    });
+    // The root's camera, as its own projection has it.
+    let camera = match (rt.perspective, shared) {
+        (Perspective::Auto, Some(cam)) => {
+            let at = rr.min.to_vec2();
+            Matrix3d::translate(at.x, at.y, 0.0)
+                .then(&Transform3d::camera(cam.perspective, cam.origin, cam.size))
+                .then(&Matrix3d::translate(-at.x, -at.y, 0.0))
+        }
+        _ => Transform3d::camera(rt.perspective, rt.perspective_origin, rr.size()),
+    };
+    // From each element's box to the root's space, before the camera.
+    let mut into_root = rt.local(rr.size());
+    let mut offset = Vec2::ZERO;
+    for el in chain.iter().rev().skip(1) {
+        let et = els.get(el)?.transform3d.as_deref()?;
+        let er = *rects.get(el)?;
+        offset = offset + er.min.to_vec2();
+        // In a space, `Auto` is the space's camera; a camera of its own set explicitly is part
+        // of its transform (as CSS's `perspective()` function).
+        let own = match et.perspective {
+            Perspective::Auto => Matrix3d::IDENTITY,
+            p => Transform3d::camera(p, et.perspective_origin, er.size()),
+        };
+        into_root = et
+            .local(er.size())
+            .then(&own)
+            .then(&Matrix3d::translate(er.min.x, er.min.y, 0.0))
+            .then(&into_root);
+    }
+    let size = rects.get(&id)?.size();
+    let m = into_root.then(&camera).then(&Matrix3d::translate(-offset.x, -offset.y, 0.0));
+    if !m.is_finite() {
+        return None;
+    }
+    Some(InSpace {
+        projection: Projection::new(m.to_projective()).backface_hidden(t.backface == Backface::Hidden),
+        offset,
+        root,
+        depth: center_depth(&into_root, size),
+    })
+}
+
+/// How far towards the viewer the center of a box of `size` goes through `m`.
+pub(crate) fn center_depth(m: &Matrix3d, size: Size) -> f32 {
+    let [_, _, z, w] = m.apply4([size.width / 2.0, size.height / 2.0, 0.0]);
+    let depth = if w.abs() > f32::EPSILON { z / w } else { z };
+    if depth.is_finite() { depth } else { 0.0 }
+}
+
+/// The depth of the center of the root of a 3D space ([`opens_space`]) in its own space.
+pub(crate) fn root_depth(d: &ElData, size: Size) -> f32 {
+    d.transform3d.as_deref().map_or(0.0, |t| center_depth(&t.local(size), size))
+}
+
+/// The forward map of projection `p` in window coordinates, for an element whose flat box
+/// starts at `abs`.
+pub(crate) fn forward(p: &Projection, abs: Point) -> Projective {
+    Projective::translate(-abs.x, -abs.y).then(&p.matrix).then(&Projective::translate(abs.x, abs.y))
+}
+
+/// The hit-testing map of an element in a shared 3D space: from its parent's flat window space
+/// (where the pointer is once the parent's map has taken it there) to its own, given the
+/// parent's forward map (`parent`) and its own projection at `abs`. Nothing is placed while it
+/// shows nothing.
+pub(crate) fn unproject_in(parent: &Projective, p: &Projection, abs: Point) -> Projective {
+    const NOTHING: Projective = Projective([0.0; 9]);
+    if !p.shows() {
+        return NOTHING;
+    }
+    forward(p, abs).inverse().map_or(NOTHING, |inv| parent.then(&inv))
 }
 
 /// The map that takes window points to the element's own (flat) window space for hit
@@ -121,6 +256,24 @@ impl El {
     /// Where over the element the eye of its shared camera is ([`El::shared_perspective`]).
     pub fn shared_perspective_origin(self, origin: Origin3d) -> Self {
         self.set_shared_camera(|c| c.1 = origin);
+        self
+    }
+
+    /// Lets its turned children share its 3D space (CSS `transform-style: preserve-3d`): each
+    /// is turned in 3D on top of this element's turn and seen through this element's camera,
+    /// instead of being drawn flat into it, and they are drawn farthest first (planes are not
+    /// split where they cross). Only an element that is itself turned opens a space, and an
+    /// opacity below 1, glass, a filter or scrolling make it flat again, as on the web.
+    pub fn preserve_3d(self, preserve: bool) -> Self {
+        let mut i = self.ui.0.borrow_mut();
+        if let Some(d) = i.els.get_mut(&self.id)
+            && d.preserve3d != preserve
+        {
+            d.preserve3d = preserve;
+            i.layers_changed = true;
+        }
+        drop(i);
+        self.ui.request(crate::view::Request::Frame);
         self
     }
 
