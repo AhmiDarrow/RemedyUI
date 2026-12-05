@@ -48,6 +48,8 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
   by renaming, so an interrupted update never leaves a truncated executable.
 - A window larger than the GPU's largest texture falls back to the CPU renderer instead of
   aborting.
+- On Windows, an idle app that quits from a timer closes at once instead of staying open until
+  the next input or window message.
 - Plain text fields no longer keep a record of every edit for as long as they live.
 - A `SignalVec` reader that falls far behind catches up with one `Replace`, and the vector no
   longer keeps every change for it in the meantime.
