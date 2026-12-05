@@ -53,6 +53,56 @@ pub struct Common {
     pub justify: Option<Justify>,
     /// Shown only while this is true.
     pub visible: Option<Signal<bool>>,
+    /// Turned about the horizontal axis, in degrees (the top tips away).
+    pub rotate_x: Option<f32>,
+    /// Turned about the vertical axis, in degrees (the right edge turns away).
+    pub rotate_y: Option<f32>,
+    /// Turned in the screen's plane, in degrees.
+    pub rotate_z: Option<f32>,
+    /// Moved towards the viewer, in pixels.
+    pub depth: Option<f32>,
+    /// How far away the eye is, in pixels.
+    pub perspective: Option<f32>,
+    /// Its back is hidden when it turns away.
+    pub backface_hidden: bool,
+    /// Tilts towards the pointer over it, up to this many degrees.
+    pub tilt: Option<f32>,
+    /// Turned over (a half turn about the vertical axis, animated) while this is true.
+    pub flipped: Option<Signal<bool>>,
+}
+
+impl Common {
+    /// The 3D transform these ask for, if any.
+    pub fn transform_3d(&self) -> Option<remedy_ui_engine::paint::Transform3d> {
+        use remedy_ui_engine::paint::{Backface, Perspective, Transform3d};
+        let any = self.rotate_x.is_some()
+            || self.rotate_y.is_some()
+            || self.rotate_z.is_some()
+            || self.depth.is_some()
+            || self.perspective.is_some()
+            || self.backface_hidden
+            || self.flipped.is_some();
+        if !any {
+            return None;
+        }
+        let mut t = Transform3d::new()
+            .rotate_x(self.rotate_x.unwrap_or(0.0))
+            .rotate_y(self.rotate_y.unwrap_or(0.0))
+            .rotate_z(self.rotate_z.unwrap_or(0.0))
+            .depth(self.depth.unwrap_or(0.0));
+        if let Some(d) = self.perspective {
+            t = t.perspective(Perspective::Distance(d));
+        }
+        if self.backface_hidden {
+            t = t.backface(Backface::Hidden);
+        }
+        Some(t)
+    }
+}
+
+/// `backface: hidden` as hidden.
+pub fn backface_hidden(word: &str) -> bool {
+    word == "hidden"
 }
 
 /// A variant's name, held for the life of the program (each name once, however many files
@@ -121,6 +171,21 @@ pub fn finish(ui: &Ui, el: El, c: &Common, children: Vec<El>) -> El {
         el = el.bind(move || {
             let _ = e.clone().hidden(!shown.get());
         });
+    }
+    if let Some(t) = c.transform_3d() {
+        el = el.transform_3d(t);
+    }
+    if let Some(flipped) = c.flipped {
+        let e = el.clone();
+        let base = c.rotate_y.unwrap_or(0.0);
+        el = el.bind(move || {
+            let turn = if flipped.get() { base + 180.0 } else { base };
+            let motion = e.ui().motion(remedy_ui_engine::view::motion::Pace::Emphasized);
+            e.animate(remedy_ui_engine::view::motion::Target::RotateY(turn), motion);
+        });
+    }
+    if let Some(max) = c.tilt {
+        el = el.tilt_on_hover(max);
     }
     for child in children {
         el = el.child(child);

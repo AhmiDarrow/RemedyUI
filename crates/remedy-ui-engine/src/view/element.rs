@@ -600,6 +600,13 @@ pub(crate) struct ElData {
     /// Painted into a compositor layer of its own ([`El::isolate_paint`]), with this
     /// transform the compositor applies.
     pub(crate) isolate: Option<crate::paint::Affine>,
+    /// Its 3D transform ([`El::transform_3d`]): drawn in a compositor layer of its own,
+    /// projected.
+    pub(crate) transform3d: Option<Box<crate::paint::Transform3d>>,
+    /// The camera its children's 3D transforms share ([`El::shared_perspective`]).
+    pub(crate) shared_camera: Option<(crate::paint::Perspective, crate::paint::Origin3d)>,
+    /// Hit testing maps points through its 3D transform (set on the tree).
+    pub(crate) unprojected: bool,
     /// Compositor loops on its layer ([`El::ambient_loop`]).
     pub(crate) loops: Vec<crate::compositor::AmbientLoop>,
     /// Its painter animates with [`PaintCx::ambient`]: it gets a layer of its own.
@@ -2141,6 +2148,9 @@ impl ElData {
             snap_margin: remedy_ui_core::Insets::default(),
             snap_stop: false,
             isolate: None,
+            transform3d: None,
+            shared_camera: None,
+            unprojected: false,
             loops: Vec::new(),
             ambient_layer: false,
             see_through: false,

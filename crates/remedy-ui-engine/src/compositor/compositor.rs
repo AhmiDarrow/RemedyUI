@@ -105,6 +105,28 @@ pub enum CompositeOp {
         /// Its corners.
         radii: CornerRadii,
     },
+    /// Starts a layer drawn through a perspective or 3D transform
+    /// ([`Projection`](crate::compositor::Projection)): what follows, up to the matching
+    /// [`PopProjection`](CompositeOp::PopProjection), is drawn flat into a transparent
+    /// picture of its own, `width` × `height` pixels, and that picture is mapped onto the
+    /// frame through `matrix` with perspective-correct, anisotropic filtering. The ops inside
+    /// are in the picture's pixels (its top-left corner is 0, 0), not the frame's, and are
+    /// all drawn whatever part of the frame is drawn, so a renderer can keep the picture
+    /// while the ops inside do not change and only map it again.
+    PushProjection {
+        /// The projected layer.
+        layer: LayerId,
+        /// The picture's pixels to device pixels.
+        matrix: remedy_ui_core::Projective,
+        /// The picture's width in pixels.
+        width: u32,
+        /// The picture's height in pixels.
+        height: u32,
+        /// Where the mapped picture can draw, in device pixels (within the clips around it).
+        region: Rect,
+    },
+    /// Ends the latest projected layer: its picture is mapped onto the frame.
+    PopProjection,
 }
 
 impl CompositeOp {
@@ -116,8 +138,13 @@ impl CompositeOp {
         for (i, op) in ops.iter().take(at).enumerate() {
             match op {
                 CompositeOp::PushClip { .. } => open.push((false, i)),
-                CompositeOp::PushOpacity(_) | CompositeOp::PushFilter { .. } => open.push((true, i)),
-                CompositeOp::PopClip | CompositeOp::PopOpacity | CompositeOp::PopFilter => {
+                CompositeOp::PushOpacity(_)
+                | CompositeOp::PushFilter { .. }
+                | CompositeOp::PushProjection { .. } => open.push((true, i)),
+                CompositeOp::PopClip
+                | CompositeOp::PopOpacity
+                | CompositeOp::PopFilter
+                | CompositeOp::PopProjection => {
                     open.pop();
                 }
                 CompositeOp::Tile { .. }
@@ -127,6 +154,21 @@ impl CompositeOp {
             }
         }
         open.iter().rev().find(|(group, _)| *group).map_or(0, |(_, i)| i + 1)
+    }
+
+    /// The index in `ops` of the [`PopProjection`](CompositeOp::PopProjection) closing the
+    /// projected layer opened at `at`, or `ops.len()` when none does.
+    pub fn projection_end(ops: &[CompositeOp], at: usize) -> usize {
+        let mut depth = 0usize;
+        for (k, op) in ops.iter().enumerate().skip(at + 1) {
+            match op {
+                CompositeOp::PushProjection { .. } => depth += 1,
+                CompositeOp::PopProjection if depth == 0 => return k,
+                CompositeOp::PopProjection => depth -= 1,
+                _ => {}
+            }
+        }
+        ops.len()
     }
 
     /// How far a filter pushed under `transform` carries drawing past where it is drawn, in
@@ -186,10 +228,22 @@ impl FramePlan {
         if self.damage.is_empty() {
             return Vec::new();
         }
+        // Inside a projected layer, ops are in its picture's pixels, and the picture is drawn
+        // whole whatever part of the frame is: they read nothing of the frame.
+        let mut flat = 0usize;
         let glass: Vec<Rect> = self
             .ops
             .iter()
             .filter_map(|op| match op {
+                CompositeOp::PushProjection { .. } => {
+                    flat += 1;
+                    None
+                }
+                CompositeOp::PopProjection => {
+                    flat = flat.saturating_sub(1);
+                    None
+                }
+                _ if flat > 0 => None,
                 CompositeOp::Backdrop { transform, rect, blur, .. } => {
                     let g = transform.apply_rect(*rect);
                     let r = CompositeOp::backdrop_reach(transform, *blur);
@@ -473,6 +527,8 @@ impl Scroller {
 #[derive(Clone, Debug, PartialEq)]
 struct Drawn {
     transform: [f32; 6],
+    /// The picture-to-device map of a projected layer.
+    projection: Option<[f32; 9]>,
     opacity: f32,
     clip: Option<Rect>,
     version: u64,
@@ -538,6 +594,8 @@ struct Entered {
     grouped: bool,
     /// Its local space to device pixels (its scroll bars are drawn there).
     local_to_device: Affine,
+    /// A projected layer: the walk's viewport before it, restored after its children.
+    projected: Option<Rect>,
 }
 
 struct Walk<'a> {
@@ -576,7 +634,35 @@ struct Walk<'a> {
     /// Layers whose content changed only in part since they were last drawn: the device
     /// area of the change (`None`: nowhere on screen).
     changed: HashMap<LayerId, Option<Rect>>,
+    /// The projected layers being walked: where each draws on the frame (device pixels).
+    /// Inside one, layers draw in its picture's pixels, and what they draw or change is on
+    /// the frame wherever it draws.
+    flat: Vec<Rect>,
 }
+
+impl Walk<'_> {
+    /// `r`, in the space layers are drawn in now, as an area of the frame: itself, or inside
+    /// a projected layer, all of where that draws.
+    fn on_frame(&self, r: Rect) -> Rect {
+        self.flat.last().copied().unwrap_or(r)
+    }
+}
+
+/// How much sharper than its static scale a projected layer's picture is drawn, for the most
+/// a tilt magnifies it (`ratio`): one, √2 or 2, so a picture is drawn again only as the
+/// magnification crosses a step, and one at rest is pixel for pixel.
+fn projection_sharpening(ratio: f32) -> f32 {
+    if !ratio.is_finite() || ratio <= 1.0 + 1.0 / 64.0 {
+        1.0
+    } else if ratio <= std::f32::consts::SQRT_2 {
+        std::f32::consts::SQRT_2
+    } else {
+        2.0
+    }
+}
+
+/// The largest side of a projected layer's picture, in pixels (what every GPU samples).
+pub(crate) const PROJECTION_MAX_SIDE: f32 = 4096.0;
 
 fn snap(a: Affine) -> Affine {
     let [x0, x1, x2, x3, x4, x5] = a.0;
@@ -1061,6 +1147,7 @@ impl Compositor {
             regions: Vec::new(),
             bars: HashMap::new(),
             changed: HashMap::new(),
+            flat: Vec::new(),
         };
         let base = Affine::scale(self.scale, self.scale);
         let roots = self.tree.roots.clone();
@@ -1212,27 +1299,129 @@ impl Compositor {
         let stuck = layer.sticky.map_or(Vec2::ZERO, |st| {
             st.offset(st.scroller.and_then(|id| self.scroll_offset(id)).unwrap_or(Vec2::ZERO))
         });
-        let local_to_device = layer
-            .transform
-            .then(l_affine)
-            .then(scale_about_center)
+        let place = scale_about_center
             .then(Affine::translate(Vec2::new(
                 layer.bounds.min.x + o_offset.x + stuck.x,
                 layer.bounds.min.y + o_offset.y + stuck.y,
             )))
             .then(parent);
+        let before = layer.transform.then(l_affine);
         let scroll = self.scroll_offset(layer.id).unwrap_or(Vec2::ZERO);
+        // A projection: an affine one (no depth to it) is folded into the layer's transform;
+        // a layer turned away with its back hidden is not drawn, nor is anything in it.
+        let mut projected = None;
+        let mut before = before;
+        if let Some(p) = layer.projection {
+            if !p.shows() {
+                return None;
+            }
+            match p.matrix.to_affine() {
+                Some(a) => before = before.then(Affine(a)),
+                None => projected = Some(p.matrix),
+            }
+        }
+        let mut static_scale = parent_static_scale * layer.transform.scale_factor();
+        let (local_to_device, entered_flat) = match projected {
+            None => (before.then(place), None),
+            Some(m) => {
+                // The layer as seen: its local space (after `before`) through the projection,
+                // then placed. It is drawn flat into a picture covering its box and what it
+                // draws past it, at the resolution the tilt magnifies it to.
+                let to_device = m.then(&remedy_ui_core::Projective::from_affine(place.0));
+                let local = layer.local_box();
+                let drawn = match (layer.clip, layer.content_extent()) {
+                    (None, Some(e)) => {
+                        let e = e.translate(Vec2::new(-scroll.x, -scroll.y));
+                        // Far-flung content is cut a box's size beyond the box.
+                        let reach = Rect::new(
+                            local.min.x - local.width(),
+                            local.min.y - local.height(),
+                            local.max.x + local.width(),
+                            local.max.y + local.height(),
+                        );
+                        local.union(e.intersect(reach).unwrap_or(local))
+                    }
+                    _ => local,
+                };
+                let source = before.apply_rect(drawn);
+                if source.is_empty() || !source.width().is_finite() || !source.height().is_finite() {
+                    return None;
+                }
+                let corners = [
+                    source.min,
+                    Point::new(source.max.x, source.min.y),
+                    source.max,
+                    Point::new(source.min.x, source.max.y),
+                    source.center(),
+                ];
+                let most = corners.iter().filter_map(|c| to_device.magnification_at(*c)).fold(0.0f32, f32::max);
+                let base = parent_static_scale.max(f32::MIN_POSITIVE);
+                let side = source.width().max(source.height()).max(1.0);
+                let k = (base * projection_sharpening(most / base))
+                    .min(PROJECTION_MAX_SIDE / side)
+                    .max(1.0 / 64.0);
+                let k = quantize_scale(k);
+                let (pw, ph) =
+                    ((source.width() * k).ceil().max(1.0) as u32, (source.height() * k).ceil().max(1.0) as u32);
+                // Local (after `before`) to the picture's pixels, and back.
+                let to_picture = Affine::translate(Vec2::new(-source.min.x, -source.min.y)).then(Affine::scale(k, k));
+                let from_picture = remedy_ui_core::Projective::scale(1.0 / k, 1.0 / k)
+                    .then(&remedy_ui_core::Projective::translate(source.min.x, source.min.y));
+                let matrix = from_picture.then(&to_device);
+                let screen = parent_clip.intersect(w.viewport);
+                let region = screen.zip(to_device.map_rect(source)).and_then(|(s, d)| {
+                    let d = Rect::new(d.min.x.floor() - 1.0, d.min.y.floor() - 1.0, d.max.x.ceil() + 1.0, d.max.y.ceil() + 1.0);
+                    d.intersect(s)
+                });
+                let Some(region) = region.filter(|r| !r.is_empty()) else { return None };
+                let picture = Rect::new(0.0, 0.0, pw as f32, ph as f32);
+                // What of the picture shows: the frame's visible part mapped back, when the whole
+                // of it is in front of the eye; else all of it.
+                let shows = matrix
+                    .inverse()
+                    .and_then(|inv| {
+                        let [a, b, c, d] = inv.map_quad(region)?;
+                        let b = [b, c, d].into_iter().fold(Rect::from_points(a, a), |r, p| {
+                            Rect::from_points(
+                                Point::new(r.min.x.min(p.x), r.min.y.min(p.y)),
+                                Point::new(r.max.x.max(p.x), r.max.y.max(p.y)),
+                            )
+                        });
+                        let b = Rect::new(b.min.x - 2.0, b.min.y - 2.0, b.max.x + 2.0, b.max.y + 2.0);
+                        b.intersect(picture)
+                    })
+                    .unwrap_or(picture);
+                w.plan.ops.push(CompositeOp::PushProjection { layer: layer.id, matrix, width: pw, height: ph, region });
+                static_scale = k * layer.transform.scale_factor();
+                (before.then(to_picture), Some((region, picture, shows, matrix)))
+            }
+        };
         let content_to_device = Affine::translate(Vec2::new(-scroll.x, -scroll.y)).then(local_to_device);
         // A drifting loop moves by fractions of a pixel: snapping it would step.
         let content_to_device =
             if layer.ambient.is_empty() { snap(content_to_device) } else { content_to_device };
-        let static_scale = parent_static_scale * layer.transform.scale_factor();
         let raster_scale = quantize_scale(static_scale);
+        // Inside a projected layer, its picture is the frame and what of it shows the viewport.
+        let (parent_clip, outer_viewport) = match entered_flat {
+            Some((region, picture, shows, _)) => {
+                w.flat.push(region);
+                (picture, Some(std::mem::replace(&mut w.viewport, shows)))
+            }
+            None => (parent_clip, None),
+        };
 
         let clip = match layer.clip {
             Some(_) => match local_to_device.apply_rect(layer.local_box()).intersect(parent_clip) {
                 Some(r) if !r.is_empty() => r,
-                _ => return None,
+                _ => {
+                    // Nothing of it shows: undo what a projection opened.
+                    if let Some(v) = outer_viewport {
+                        w.viewport = v;
+                        w.flat.pop();
+                        w.plan.ops.push(CompositeOp::PopProjection);
+                    }
+                    return None;
+                }
             },
             None => parent_clip,
         };
@@ -1240,7 +1429,7 @@ impl Compositor {
         w.order += 1;
 
         if layer.scroll.is_some() {
-            w.hits.push((layer.id, clip, static_scale.max(f32::MIN_POSITIVE)));
+            w.hits.push((layer.id, w.on_frame(clip), static_scale.max(f32::MIN_POSITIVE)));
         }
         if let Some(radii) = layer.clip {
             w.plan.ops.push(CompositeOp::PushClip {
@@ -1253,6 +1442,7 @@ impl Compositor {
         // and the layer's opacity fades it.
         let mut glass = None;
         if let Some(b) = layer.backdrop
+            && w.flat.is_empty()
             && let Some(device) = local_to_device.apply_rect(layer.local_box()).intersect(clip)
             && !device.is_empty()
         {
@@ -1333,12 +1523,17 @@ impl Compositor {
             let g = w.grow;
             let device = content_to_device.apply_rect(c).intersect(clip).filter(|r| !r.is_empty());
             let device = device.map(|b| Rect::new(b.min.x - g, b.min.y - g, b.max.x + g, b.max.y + g));
+            let device = device.map(|d| w.on_frame(d));
             w.changed.insert(layer.id, device);
         }
+        // Inside a projected layer (itself included), what it draws is on the frame
+        // wherever the projection draws.
+        bounds = bounds.map(|b| w.on_frame(b));
         w.drawn.insert(
             layer.id,
             Drawn {
                 transform: content_to_device.0,
+                projection: entered_flat.map(|(_, _, _, m)| m.0),
                 opacity: total_opacity,
                 clip: layer.clip.map(|_| clip),
                 version: layer.content_version,
@@ -1360,12 +1555,13 @@ impl Compositor {
             reach,
             grouped,
             local_to_device,
+            projected: outer_viewport,
         })
     }
 
     /// Closes what [`enter`](Self::enter) opened for `layer`, once its children are walked.
     fn leave(&mut self, layer: &Layer, entered: Entered, w: &mut Walk<'_>) {
-        let Entered { was_scrolling, filter_at, reach, grouped, local_to_device, within } = entered;
+        let Entered { was_scrolling, filter_at, reach, grouped, local_to_device, within, projected } = entered;
         w.scrolling = was_scrolling;
         self.scrollbars(layer, local_to_device, within.clip, w);
         if !layer.filters.is_empty() {
@@ -1383,7 +1579,7 @@ impl Compositor {
                 w.plan.ops.push(CompositeOp::PopFilter);
             }
             if !region.is_empty() {
-                w.backdrops.push((region, 0.0));
+                w.backdrops.push((w.on_frame(region), 0.0));
                 if let Some(top) = w.regions.last_mut() {
                     *top = Some(top.map_or(region, |t| t.union(region)));
                 }
@@ -1394,6 +1590,11 @@ impl Compositor {
         }
         if layer.clip.is_some() {
             w.plan.ops.push(CompositeOp::PopClip);
+        }
+        if let Some(viewport) = projected {
+            w.viewport = viewport;
+            w.flat.pop();
+            w.plan.ops.push(CompositeOp::PopProjection);
         }
     }
 
@@ -1457,7 +1658,7 @@ impl Compositor {
             }
         }
         if let Some(d) = device.and_then(|d| d.intersect(clip)) {
-            w.bars.insert(layer.id, (d, look));
+            w.bars.insert(layer.id, (w.on_frame(d), look));
         }
     }
 
@@ -1542,6 +1743,7 @@ impl Compositor {
                         w.spent = w.spent.saturating_add(cost);
                         if is_visible {
                             let device = to_device.apply_rect(rect).intersect(clip);
+                            let device = device.map(|d| w.on_frame(d));
                             device.into_iter().for_each(|d| w.replaced.add(d));
                         }
                     }
