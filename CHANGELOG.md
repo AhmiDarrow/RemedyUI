@@ -105,6 +105,10 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
   `PaintLimits::filter_std_dev` in device pixels. Before, its bound was in its own units at
   any zoom, so under a zoom of thousands a 48 × 48 frame's blur buffer grew to the 65,535-pixel
   limit (2.5 GB) or the frame failed to draw. Found by the new display-list fuzz target.
+- The keyboard focus ring and the drop-target outline are drawn on the device-pixel grid, as
+  the box's own border is: around its snapped box, with the gap and the line whole device
+  pixels. Before, an element at a fractional position (or any position at 125%, 150%, 175%)
+  had a ring blurred over two device pixels on each edge; now none, at 100% to 225%.
 - Gradient stops past the ends (`#000 -100%, #fff 200%`) draw as browsers draw them: cut
   where the box ends, with the color the line has there (a linear gradient shows grey 85 to
   170 here, on the CPU and GPU alike), and a radial gradient's stops past its shape grow it to
