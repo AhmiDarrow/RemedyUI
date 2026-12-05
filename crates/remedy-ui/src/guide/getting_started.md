@@ -5,10 +5,10 @@ builds a small app by hand so you see every piece.
 
 ## Install `cargo remedy`
 
-`cargo remedy` creates, runs and packages RemedyUI apps. Install it from the repository:
+`cargo remedy` creates, runs and packages RemedyUI apps. Install it from crates.io:
 
 ```text
-cargo install --git https://github.com/AhmiDarrow/RemedyUI cargo-remedy
+cargo install cargo-remedy
 ```
 
 ## Make an app
