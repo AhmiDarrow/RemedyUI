@@ -13,12 +13,14 @@ use alloc::{vec, vec::Vec};
 #[cfg(target_os = "none")]
 use core_maths::CoreFloat;
 #[cfg(target_os = "none")]
-use hashbrown::{HashMap, hash_map::Entry};
+use hashbrown::{HashMap, HashSet, hash_map::Entry};
 #[cfg(not(target_os = "none"))]
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use skrifa::instance::{LocationRef, Size};
-use skrifa::outline::{DrawSettings, HintingInstance, HintingOptions, OutlinePen, SmoothMode, Target};
+use skrifa::outline::{
+    DrawSettings, Engine, GlyphStyles, HintingInstance, HintingOptions, OutlinePen, SmoothMode, Target,
+};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 #[cfg(not(target_os = "none"))]
@@ -153,7 +155,20 @@ struct InstanceKey {
 #[derive(Default)]
 pub struct GlyphRasterizer {
     instances: HashMap<InstanceKey, HintingInstance>,
+    /// Faces (font id, face index) whose hinting could not be set up or cost too much: their
+    /// glyphs are drawn unhinted from then on, at every size.
+    unhinted: HashSet<(u64, u32)>,
+    /// Each face's autohinter glyph styles, worked out once for all its sizes (it shapes the
+    /// face's script samples through its substitutions, most of what setting up a size costs).
+    styles: HashMap<(u64, u32), GlyphStyles>,
 }
+
+/// The most processor time setting up one hinting instance (running a font's font and
+/// control programs for a size), or hinting one glyph, may take before the face's hinting is
+/// given up. Real fonts take a few milliseconds at most; a hostile one keeps within the
+/// interpreter's instruction limits and still runs for seconds, again at every size.
+#[cfg(not(target_os = "none"))]
+const HINTING_SETUP_BUDGET: core::time::Duration = core::time::Duration::from_millis(500);
 
 impl core::fmt::Debug for GlyphRasterizer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -227,13 +242,19 @@ impl GlyphRasterizer {
         let lcd = matches!(aa, Antialias::Lcd { .. });
         let mut path = PathRecorder::default();
         let px = Size::new(size);
-        let drawn = match hinting {
-            Hinting::None => outline.draw(DrawSettings::unhinted(px, LocationRef::default()), &mut path),
-            Hinting::Full | Hinting::Light => {
-                let key =
-                    InstanceKey { font: font.id(), face: font.index(), size_64: size_64(size), hinting, lcd };
+        let face = (font.id(), font.index());
+        let hinted = match hinting {
+            Hinting::Full | Hinting::Light if !self.unhinted.contains(&face) => {
+                #[cfg(not(target_os = "none"))]
+                let started = remedy_ui_core::time::ThreadTime::now();
+                // Within the budget so far (always, where there is no clock).
+                #[cfg(not(target_os = "none"))]
+                let in_budget = || started.elapsed() <= HINTING_SETUP_BUDGET;
+                #[cfg(target_os = "none")]
+                let in_budget = || true;
+                let key = InstanceKey { font: face.0, face: face.1, size_64: size_64(size), hinting, lcd };
                 let instance = match self.instances.entry(key) {
-                    Entry::Occupied(o) => o.into_mut(),
+                    Entry::Occupied(o) => Some(o.into_mut()),
                     Entry::Vacant(v) => {
                         let mode = match (hinting, lcd) {
                             (Hinting::Light, _) => SmoothMode::Light,
@@ -245,14 +266,48 @@ impl GlyphRasterizer {
                             symmetric_rendering: true,
                             preserve_linear_metrics: false,
                         };
-                        let options = HintingOptions::from(target);
-                        v.insert(HintingInstance::new(&outlines, px, LocationRef::default(), options).ok()?)
+                        // As skrifa's `AutoFallback` chooses: the font's own instructions when it
+                        // has them, else the autohinter, with the face's styles kept.
+                        let engine = if outlines.prefer_interpreter() {
+                            Engine::Interpreter
+                        } else {
+                            let styles = self
+                                .styles
+                                .entry(face)
+                                .or_insert_with(|| GlyphStyles::new(&outlines))
+                                .clone();
+                            Engine::Auto(Some(styles))
+                        };
+                        let options = HintingOptions { engine, target };
+                        let made = HintingInstance::new(&outlines, px, LocationRef::default(), options).ok();
+                        made.filter(|_| in_budget()).map(|i| v.insert(i))
                     }
                 };
-                outline.draw(DrawSettings::hinted(instance, false), &mut path)
+                match instance {
+                    Some(i) => {
+                        let drawn = outline.draw(DrawSettings::hinted(i, false), &mut path).is_ok();
+                        if !in_budget() {
+                            self.give_up_hinting(face);
+                        }
+                        if !drawn {
+                            // A glyph whose own program fails is drawn unhinted, as FreeType does.
+                            path = PathRecorder::default();
+                        }
+                        drawn
+                    }
+                    // A face whose hinting cannot be set up is drawn unhinted, not left blank,
+                    // and is not set up again for every glyph and size.
+                    None => {
+                        self.give_up_hinting(face);
+                        false
+                    }
+                }
             }
+            _ => false,
         };
-        drawn.ok()?;
+        if !hinted {
+            outline.draw(DrawSettings::unhinted(px, LocationRef::default()), &mut path).ok()?;
+        }
         let dx = f32::from(bin) / f32::from(SUBPIXEL_BINS);
         let x_scale = if lcd { 3.0 } else { 1.0 };
         let image = path.rasterize(dx, x_scale)?;
@@ -309,6 +364,14 @@ impl GlyphRasterizer {
     /// Drops cached hinting instances (for example under memory pressure).
     pub fn clear(&mut self) {
         self.instances.clear();
+        self.styles.clear();
+    }
+
+    /// Draws `face` unhinted from now on and drops its hinting instances.
+    fn give_up_hinting(&mut self, face: (u64, u32)) {
+        self.unhinted.insert(face);
+        self.styles.remove(&face);
+        self.instances.retain(|k, _| (k.font, k.face) != face);
     }
 
     /// True when `glyph` of `font` should be painted as a color image (COLR, CBDT or sbix).
