@@ -126,13 +126,14 @@ impl Matrix3d {
 }
 
 /// How far the camera an element is seen through stands from it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub enum Perspective {
     /// The camera its parent shares with its children ([`El::shared_perspective`]), or two
     /// and a half times the element's larger side when the parent shares none.
     ///
     /// [`El::shared_perspective`]: crate::view::El::shared_perspective
+    #[default]
     Auto,
     /// No perspective: depth does not change size (an orthographic view; CSS without
     /// `perspective`).
@@ -145,12 +146,6 @@ pub enum Perspective {
     /// The camera's vertical field of view over the element (its parent, for a shared
     /// perspective), in degrees: as a 3D tool's camera. 30° to 50° reads as natural.
     FieldOfView(f32),
-}
-
-impl Default for Perspective {
-    fn default() -> Self {
-        Perspective::Auto
-    }
 }
 
 /// [`Perspective::Auto`] without a shared camera: this many times the larger side.
