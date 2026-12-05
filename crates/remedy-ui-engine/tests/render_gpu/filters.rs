@@ -207,7 +207,9 @@ fn hostile_filter_sizes_are_bounded_on_both_renderers() {
         ) else {
             unreachable!("both render")
         };
-        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{blur}: bounded work");
+        // Unbounded, a 1e9-pixel blur would run for hours; bounded it takes milliseconds in a
+        // release build and well under a minute in a debug build on a software GPU (WARP).
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{blur}: bounded work");
         if blur.is_finite() {
             let capped = list(bound, remedy_ui_engine::paint::MAX_FILTER_OFFSET / scale);
             let Ok(want) = c.render(&capped, 320, 240, scale, Color::WHITE) else { unreachable!("renders") };
