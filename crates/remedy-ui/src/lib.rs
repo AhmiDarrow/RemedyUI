@@ -23,6 +23,10 @@
 //! The [`guide`] holds the guides, porting guides and recipes, starting with
 //! [`guide::getting_started`].
 
+// The guides link to every feature's modules; with some features off those links have
+// nothing to point at. The full documentation (docs.rs) is built with `full`.
+#![cfg_attr(not(feature = "full"), allow(rustdoc::broken_intra_doc_links))]
+
 #[cfg(feature = "widgets")]
 mod confirm;
 #[cfg(feature = "customize")]
