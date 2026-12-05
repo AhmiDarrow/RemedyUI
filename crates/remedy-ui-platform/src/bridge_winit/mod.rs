@@ -1523,6 +1523,9 @@ impl<A: App, H: PlatformHooks> ApplicationHandler<UserEvent> for Runner<A, H> {
             (t, s) => t.or(s),
         };
         el.set_control_flow(match until {
+            // A timer above may have quit the app: winit on Windows still waits once more before it
+            // looks, and in an idle app nothing would end that wait.
+            _ if el.exiting() => ControlFlow::Poll,
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         });
