@@ -265,6 +265,11 @@ path = "tests/render_gpu/projection.rs"
 required-features = ["render-gpu"]
 
 [[test]]
+name = "flat_bench"
+path = "tests/render_gpu/flat_bench.rs"
+required-features = ["render-gpu"]
+
+[[test]]
 name = "mipmaps"
 path = "tests/render_gpu/mipmaps.rs"
 required-features = ["render-gpu"]
