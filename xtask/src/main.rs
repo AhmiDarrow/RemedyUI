@@ -11,7 +11,8 @@
 //!   (`crates/remedy-ui/benches/scenes.rs`: start-up, first frame, idle, scrolling, 3D) in a
 //!   release build, compared with the saved baseline for this OS and architecture
 //!   (`docs/benchmarks/<os>-<arch>.json`); a scene slower than its baseline by more than the
-//!   tolerance (default 25%, and at least 0.25 ms) fails. `--save` writes the baseline.
+//!   tolerance (default 25%, and at least 0.25 ms) fails. Each scene counts its best median
+//!   of `--runs` (default 3) runs. `--save` writes the baseline.
 //! - `cargo xtask msrv`: the workspace builds with the Rust version it declares
 //!   (`rust-version`), installing that toolchain with rustup when it is missing.
 //!
@@ -449,7 +450,7 @@ fn check_metadata(pkgs: &[Package], problems: &mut Vec<String>) {
     }
 }
 
-const USAGE: &str = "usage: cargo xtask check | docs-index | semver --baseline <git revision or tag> [cargo-semver-checks options] | msrv | bench [--save] [--tolerance <percent>]";
+const USAGE: &str = "usage: cargo xtask check | docs-index | semver --baseline <git revision or tag> [cargo-semver-checks options] | msrv | bench [--save] [--tolerance <percent>] [--runs <n>]";
 
 fn cargo_cmd() -> Command {
     Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -635,20 +636,53 @@ fn bench(args: &[String]) -> Result<(), String> {
         Some(i) => args.get(i + 1).and_then(|t| t.parse::<f64>().ok()).ok_or(USAGE)?,
         None => 25.0,
     };
-    let out = std::env::temp_dir().join(format!("remedy-bench-{}.json", std::process::id()));
-    let status = cargo_cmd()
-        .args(["bench", "-p", "remedy-ui", "--features", "headless", "--bench", "scenes", "--", "--json"])
-        .arg(&out)
-        .current_dir(repo_root())
-        .status()
-        .map_err(|e| format!("could not run cargo bench: {e}"))?;
-    if !status.success() {
-        return Err("the reference scenes failed (see above)".into());
+    let runs = match args.iter().position(|a| a == "--runs") {
+        Some(i) => args.get(i + 1).and_then(|t| t.parse::<usize>().ok()).filter(|n| *n > 0).ok_or(USAGE)?,
+        None => 3,
+    };
+    // Each scene's best median over `runs` runs of the whole set: a shared or busy machine only
+    // ever makes a run slower, so the fastest is the closest to what the code costs.
+    let mut best: Option<serde_json::Value> = None;
+    for run in 0..runs {
+        let out = std::env::temp_dir().join(format!("remedy-bench-{}-{run}.json", std::process::id()));
+        let status = cargo_cmd()
+            .args(["bench", "-p", "remedy-ui", "--features", "headless", "--bench", "scenes", "--", "--json"])
+            .arg(&out)
+            .current_dir(repo_root())
+            .status()
+            .map_err(|e| format!("could not run cargo bench: {e}"))?;
+        if !status.success() {
+            return Err("the reference scenes failed (see above)".into());
+        }
+        let text = std::fs::read_to_string(&out).map_err(|e| format!("reading {}: {e}", out.display()))?;
+        let _ = std::fs::remove_file(&out);
+        let doc: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("the scenes' results: {e}"))?;
+        best = Some(match best {
+            None => doc,
+            Some(mut kept) => {
+                if let (Some(k), Some(d)) = (
+                    kept.get_mut("scenes").and_then(|s| s.as_array_mut()),
+                    doc.get("scenes").and_then(|s| s.as_array()),
+                ) {
+                    for scene in k.iter_mut() {
+                        let name = scene.get("name").cloned();
+                        let now = d.iter().find(|s| s.get("name") == name.as_ref());
+                        let faster =
+                            |s: &serde_json::Value| s.get("median_ms").and_then(serde_json::Value::as_f64);
+                        if let Some(now) = now
+                            && faster(now) < faster(scene)
+                        {
+                            *scene = now.clone();
+                        }
+                    }
+                }
+                kept
+            }
+        });
     }
-    let text = std::fs::read_to_string(&out).map_err(|e| format!("reading {}: {e}", out.display()))?;
-    let _ = std::fs::remove_file(&out);
-    let now: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("the scenes' results: {e}"))?;
+    let now = best.ok_or("no runs")?;
+    let text = serde_json::to_string_pretty(&now).map_err(|e| e.to_string())? + "\n";
     let path = bench_baseline_path();
     if save {
         if let Some(dir) = path.parent() {

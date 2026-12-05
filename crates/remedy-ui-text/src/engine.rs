@@ -122,37 +122,37 @@ impl std::fmt::Debug for FontCollection {
     }
 }
 
-/// The system's fonts, listed once per process, with the fallbacks every text asks for
-/// already resolved: each collection with system fonts starts as a copy of it, sharing the
-/// list. Listing the fonts and matching a fallback (fontconfig, DirectWrite, Core Text) is
-/// most of what an app's start-up would otherwise spend, again in every window.
+/// The system's fonts, listed once per thread (an app's windows share its UI thread), with
+/// the fallbacks every text asks for already resolved: each collection with system fonts
+/// starts as a copy of it, sharing the list. Listing the fonts and matching a fallback
+/// (fontconfig, DirectWrite, Core Text) is most of what an app's start-up would otherwise
+/// spend, again in every window. Per thread, not per process: DirectWrite's objects in it are
+/// not ours to send between threads.
 #[cfg(feature = "system-fonts")]
-fn system_template() -> &'static std::sync::Mutex<Collection> {
-    static SYSTEM: std::sync::OnceLock<std::sync::Mutex<Collection>> = std::sync::OnceLock::new();
-    SYSTEM.get_or_init(|| {
-        let mut c = Collection::new(CollectionOptions { shared: false, system_fonts: true });
-        // Every run asks for its script's fallbacks and Han's (parley adds Han for shared
-        // punctuation); Latin and common text are nearly every interface's.
-        for script in [*b"Latn", *b"Hani", *b"Zyyy"] {
-            let _ = c
-                .fallback_families(parley::fontique::FallbackKey::new(
-                    parley::fontique::Script::from_bytes(script),
-                    None,
-                ))
-                .count();
-        }
-        std::sync::Mutex::new(c)
+fn with_system_template<R>(f: impl FnOnce(&mut Collection) -> R) -> R {
+    thread_local! {
+        static SYSTEM: std::cell::RefCell<Option<Collection>> = const { std::cell::RefCell::new(None) };
+    }
+    SYSTEM.with_borrow_mut(|slot| {
+        let c = slot.get_or_insert_with(|| {
+            let mut c = Collection::new(CollectionOptions { shared: false, system_fonts: true });
+            // Every run asks for its script's fallbacks and Han's (parley adds Han for shared
+            // punctuation); Latin and common text are nearly every interface's.
+            for script in [*b"Latn", *b"Hani", *b"Zyyy"] {
+                let key =
+                    parley::fontique::FallbackKey::new(parley::fontique::Script::from_bytes(script), None);
+                let _ = c.fallback_families(key).count();
+            }
+            c
+        });
+        f(c)
     })
 }
 
-/// What the system lists as fallbacks for `key`, resolved once per process.
+/// What the system lists as fallbacks for `key`, resolved once per thread.
 #[cfg(feature = "system-fonts")]
 fn system_fallbacks(key: parley::fontique::FallbackKey) -> Vec<parley::fontique::FamilyId> {
-    system_template()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .fallback_families(key)
-        .collect()
+    with_system_template(|c| c.fallback_families(key).collect())
 }
 
 impl Default for FontCollection {
@@ -184,11 +184,11 @@ impl FontCollection {
     /// A collection that falls back to the system's fonts after the ones added to it.
     #[cfg(feature = "system-fonts")]
     ///
-    /// The system's fonts are listed once per process (asking fontconfig, DirectWrite or Core
+    /// The system's fonts are listed once per thread (asking fontconfig, DirectWrite or Core
     /// Text is most of an app's start-up): every collection after the first shares that list
     /// and starts at once.
     pub fn with_system_fonts() -> Self {
-        let collection = system_template().lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let collection = with_system_template(|c| c.clone());
         FontCollection::over(collection, true)
     }
 

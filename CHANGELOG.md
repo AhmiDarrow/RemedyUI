@@ -49,7 +49,7 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 ### Changed
 
 - Start-up: windows with system fonts share one listing of them and the fallbacks every
-  text asks for, resolved once per process (fontconfig, DirectWrite, Core Text). Before, each
+  text asks for, resolved once per UI thread (fontconfig, DirectWrite, Core Text). Before, each
   window's font collection matched its fallbacks again. Reference scenes on Linux: a process
   to its first frame 864 → 92 ms, a settings page's first frame in a running app 843 → 21 ms,
   scrolling a 100,000-row list p95 34 → 3.5 ms. A face one window adds still stays its own.
