@@ -17,6 +17,12 @@ on:
           - macos-15
           - macos-15-intel
         default: macos-15
+      windows_probe:
+        description: >-
+          Run only these Windows test commands (cargo test arguments, several separated by
+          ';'), for iterating on a Windows-only failure; empty runs the full check
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -27,7 +33,7 @@ env:
 
 jobs:
   check:
-    if: ${{ !inputs.macos_only }}
+    if: ${{ !inputs.macos_only && inputs.windows_probe == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -77,6 +83,37 @@ jobs:
       - name: Supply chain
         if: matrix.os == 'ubuntu-latest'
         uses: EmbarkStudios/cargo-deny-action@v2
+
+  windows-probe:
+    if: ${{ inputs.windows_probe != '' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Environment
+        shell: pwsh
+        run: |
+          whoami /groups /priv
+          Get-AuthenticodeSignature 'C:\Program Files\Git\git-bash.exe' | Format-List *
+      - name: Probe
+        shell: bash
+        env:
+          PROBE: ${{ inputs.windows_probe }}
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          status=0
+          IFS=';' read -ra runs <<< "$PROBE"
+          for args in "${runs[@]}"; do
+            echo "::group::cargo test $args"
+            # Word splitting of the arguments is intended.
+            # shellcheck disable=SC2086
+            cargo test $args -- --nocapture || status=1
+            echo "::endgroup::"
+          done
+          exit $status
 
   macos:
     if: ${{ inputs.macos_only }}
