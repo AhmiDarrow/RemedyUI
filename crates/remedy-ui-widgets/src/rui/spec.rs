@@ -2,6 +2,7 @@
 //! so a file means the same thing interpreted and compiled.
 
 use crate::rui::syntax::{Markup, Node, RuiError, Value};
+use remedy_ui_core::suggest::with_suggestion;
 
 /// What an argument takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -243,13 +244,16 @@ fn names<'a>(it: impl Iterator<Item = &'a str>) -> String {
 
 fn check_node(file: &str, n: &Node, specs: &[Spec], uses: &mut Uses) -> Result<(), RuiError> {
     let Some(spec) = specs.iter().find(|s| s.name == n.name) else {
-        return Err(RuiError::new(file, n.at, format!("no element is called `{}`", n.name))
+        let message = format!("no element is called `{}`", n.name);
+        let message = with_suggestion(message, &n.name, specs.iter().map(|s| s.name.as_str()));
+        return Err(RuiError::new(file, n.at, message)
             .help(format!("known: {}", names(specs.iter().map(|s| s.name.as_str())))));
     };
     let all = || spec.params.iter().chain(COMMON);
     for a in &n.args {
         let Some(param) = all().find(|p| p.name == a.name) else {
-            return Err(RuiError::new(file, a.at, format!("`{}` takes no `{}`", n.name, a.name))
+            let message = format!("`{}` takes no `{}`", n.name, a.name);
+            return Err(RuiError::new(file, a.at, with_suggestion(message, &a.name, all().map(|p| p.name)))
                 .help(format!("it takes: {}", names(all().map(|p| p.name)))));
         };
         if !param.kind.accepts(&a.value) {
@@ -266,7 +270,8 @@ fn check_node(file: &str, n: &Node, specs: &[Spec], uses: &mut Uses) -> Result<(
         }
         let word = |list: &[&str]| match &a.value {
             Value::Token(w) | Value::Str(w) if !list.contains(&w.as_str()) => {
-                Err(RuiError::new(file, a.value_at, format!("`{}` takes no `{w}`", a.name))
+                let message = format!("`{}` takes no `{w}`", a.name);
+                Err(RuiError::new(file, a.value_at, with_suggestion(message, w, list.iter().copied()))
                     .help(list.join(", ")))
             }
             _ => Ok(()),

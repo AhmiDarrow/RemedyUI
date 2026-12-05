@@ -10,6 +10,14 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ### Added
 
+- "Did you mean" on every name a person types: `.rui` markup (element, argument, word
+  value, `$signal`, `!command`), script descriptions (element kind, text style), Lua
+  easings and CSS gradients (gradient name, direction, radial shape or extent, color
+  keyword, color function) now end their error with the known name a typo is one or two
+  edits from (`no element is called `colum`; did you mean `column`?`): 13 error sites that
+  only listed or named nothing before. The matcher, already behind effect errors, is public
+  as `remedy_ui_core::suggest` (`closest`, `did_you_mean`, `with_suggestion`,
+  `edit_distance`) and ignores letter case.
 - CSS `repeating-linear-gradient`, `repeating-radial-gradient` and `repeating-conic-gradient`
   (`Gradient::Repeating`, `Gradient::repeating()`): the first-to-last stop run is laid end to
   end over the box (a radial one out to the farthest corner); a period too fine to draw
