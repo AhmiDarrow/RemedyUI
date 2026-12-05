@@ -194,3 +194,51 @@ fn a_deeply_nested_description_is_built_a_few_levels_deep_and_keeps_its_content(
     let Some(again) = button(&ui) else { unreachable!("the button is there again") };
     assert!(again.id() != press.id() && again.is_focused(), "the new button has the focus");
 }
+
+/// The first element under the root that is turned in 3D, and its turn about the vertical axis.
+fn turn_y(ui: &Ui) -> Option<f32> {
+    let mut stack: Vec<El> = ui.layers().to_vec();
+    while let Some(e) = stack.pop() {
+        if let Some(t) = e.transform_3d_now() {
+            return Some(t.rotate_y);
+        }
+        stack.extend(e.child_elements());
+    }
+    None
+}
+
+#[test]
+fn a_scripted_turn_with_a_motion_eases_to_its_new_value_and_one_without_jumps() {
+    for (motion, eases) in [(json!("emphasized"), true), (Value::Null, false)] {
+        let ui = ui();
+        let tree = Rc::new(RefCell::new(json!({ "kind": "column", "rotate_y": 0, "motion": motion,
+            "children": [{ "kind": "text", "text": "Card" }] })));
+        let fixed = Fixed { tree: tree.clone(), got: Rc::default(), last: None };
+        let widget: SharedWidget = Rc::new(RefCell::new(Box::new(fixed)));
+        let host = Signal::new(json!({ "n": 0 }));
+        let el = mount_script(&ui, widget, Map::new(), host, ScriptHooks::new(|_| {}, |_, _| {}));
+        let _ = ui.root().child(el);
+        frame(&ui);
+        assert_eq!(turn_y(&ui), Some(0.0));
+        // The script turns the card over; the host renders it again.
+        if let Some(t) = tree.borrow_mut().pointer_mut("/rotate_y") {
+            *t = json!(180);
+        }
+        host.set(json!({ "n": 1 }));
+        let mut seen = Vec::new();
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(3) {
+            let _ = ui.frame(Size::new(800.0, 600.0), 1.0);
+            let y = turn_y(&ui).unwrap_or(f32::NAN);
+            seen.push(y);
+            if (y - 180.0).abs() < 0.01 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        let between = seen.iter().any(|y| *y > 1.0 && *y < 179.0);
+        assert_eq!(between, eases, "{motion}: {seen:?}");
+        let end = seen.last().copied().unwrap_or(f32::NAN);
+        assert!((end - 180.0).abs() < 0.01, "{motion}: it arrives: {seen:?}");
+    }
+}
