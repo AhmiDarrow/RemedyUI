@@ -42,6 +42,8 @@ export WASM_BINDGEN_TEST_WEBDRIVER_JSON="${WASM_BINDGEN_TEST_WEBDRIVER_JSON:-$cr
 # A separate executable starts with a cold WebGL worker cache.
 cargo test --manifest-path "$crate/Cargo.toml" --target wasm32-unknown-unknown --test browser_fallback
 cargo test --manifest-path "$crate/Cargo.toml" --target wasm32-unknown-unknown --test browser
+# Elements turned in 3D, drawn in perspective on the CPU and on WebGL2 / WebGPU.
+cargo test --manifest-path "$crate/Cargo.toml" --target wasm32-unknown-unknown --test browser_3d
 # Check buffer reuse and painted pixels during forced CPU scrolling.
 cargo test --manifest-path "$crate/Cargo.toml" --target wasm32-unknown-unknown --test browser_cpu_scroll
 # The fallback faces fetched from beside the page: remedy-ui-fonts' `fonts/` stands in for the
