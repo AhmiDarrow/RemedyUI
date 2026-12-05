@@ -415,3 +415,42 @@ fn rows_of_growing_columns_measure_their_text_as_often_at_any_depth() -> R {
     assert_eq!(t.rect(body).map(|r| (r.min.x, r.width())), Some((100.0, 200.0)));
     Ok(())
 }
+
+#[test]
+fn wild_numbers_give_boxes_that_are_numbers() -> R {
+    // Found by the layout fuzz target: lengths near f32's limit added up to infinity, and
+    // infinity less infinity is not a number. Each is held to what browsers allow (2^25 px).
+    let mut t = LayoutTree::new();
+    let root = t.node(&{
+        let mut s = LayoutStyle::column();
+        s.padding = Insets { top: 7.6e34, end: 2.0e27, bottom: -1.4e37, start: f32::INFINITY };
+        s.gap = (f32::NAN, 3.0e38);
+        s
+    })?;
+    let big = t.node(&{
+        let mut s = LayoutStyle::fixed(3.0e38, f32::INFINITY);
+        s.margin = Insets { top: 1.0e38, end: 0.0, bottom: 1.0e38, start: -1.0e38 };
+        s.grow = f32::INFINITY;
+        s.aspect_ratio = Some(0.0);
+        s
+    })?;
+    let pct = t.node(&{
+        let mut s = LayoutStyle::default();
+        s.width = Length::Percent(1.0e30);
+        s.height = Length::Ch(1.0e30);
+        s.ch = 1.0e30;
+        s.shrink = f32::NAN;
+        s
+    })?;
+    let text = t.measured(&LayoutStyle::default(), |_| remedy_ui_core::Size::new(f32::NAN, f32::INFINITY))?;
+    t.set_children(root, &[big, pct, text])?;
+    let inner = t.node(&LayoutStyle::fixed(1.0e38, 1.0e38))?;
+    t.add_child(pct, inner)?;
+    t.compute(root, Some(f32::INFINITY), None)?;
+    for n in [root, big, pct, text, inner] {
+        let r = t.absolute_rect(root, n).ok_or_else(|| LayoutError("no box".into()))?;
+        let edges = [r.min.x, r.min.y, r.max.x, r.max.y];
+        assert!(edges.iter().all(|v| v.is_finite() && v.abs() <= 33_554_432.0 * 2.0), "{r:?}");
+    }
+    Ok(())
+}

@@ -78,28 +78,38 @@ fn style(u: &mut Unstructured<'_>) -> Result<LayoutStyle> {
 
 fn run(u: &mut Unstructured<'_>) -> Result<()> {
     let mut t = LayoutTree::new();
-    let Ok(root) = t.node(&style(u)?) else { return Ok(()) };
+    let first = style(u)?;
+    let Ok(root) = t.node(&first) else { return Ok(()) };
     let mut nodes: Vec<LayoutNode> = vec![root];
+    // What each node was given (with its parent), for the message when a box comes out wrong.
+    let mut given = vec![(0usize, first)];
     for _ in 0..u.int_in_range(0..=40)? {
-        let parent = *u.choose(&nodes)?;
-        let Ok(n) = t.node(&style(u)?) else { continue };
-        let _ = t.add_child(parent, n);
+        let p = u.choose_index(nodes.len())?;
+        let s = style(u)?;
+        let Ok(n) = t.node(&s) else { continue };
+        let _ = t.add_child(nodes[p], n);
         nodes.push(n);
+        given.push((p, s));
     }
     for round in 0..2 {
         let w = if u.arbitrary()? { Some(num(u)?) } else { None };
         let h = if u.arbitrary()? { Some(num(u)?) } else { None };
         if t.compute(root, w, h).is_ok() {
-            for &n in &nodes {
+            for (i, &n) in nodes.iter().enumerate() {
                 if let Some(r) = t.rect(n) {
-                    assert!(!r.min.x.is_nan() && !r.max.y.is_nan(), "round {round}: {r:?}");
+                    let ok = [r.min.x, r.min.y, r.max.x, r.max.y].iter().all(|v| !v.is_nan());
+                    assert!(ok, "round {round}: node {i} at {r:?}, in {w:?} x {h:?}, from {given:#?}");
                 }
             }
         }
         // Then change some styles and lay out again (incremental layout).
         for _ in 0..u.int_in_range(0..=4)? {
-            let n = *u.choose(&nodes)?;
-            let _ = t.set_style(n, &style(u)?);
+            let i = u.choose_index(nodes.len())?;
+            let s = style(u)?;
+            let _ = t.set_style(nodes[i], &s);
+            if let Some(g) = given.get_mut(i) {
+                g.1 = s;
+            }
         }
     }
     Ok(())

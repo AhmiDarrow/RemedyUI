@@ -3,7 +3,7 @@
 use crate::{Point, Rect, Scale, Size};
 use taffy::{AvailableSpace, NodeId, TaffyTree, TraversePartialTree};
 
-use crate::layout::style::{Axis, Direction, Display, LayoutStyle, Length, Position, to_taffy};
+use crate::layout::style::{Axis, Direction, Display, LayoutStyle, Length, Position, px, to_taffy};
 
 /// A node in a [`LayoutTree`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -250,7 +250,8 @@ impl LayoutTree {
         height: Option<f32>,
     ) -> Result<(), LayoutError> {
         let depth = self.resolve_direction(root.0, false)?;
-        let size = |v: Option<f32>| v.map_or(taffy::Dimension::auto(), taffy::Dimension::length);
+        let size =
+            |v: Option<f32>| v.map_or(taffy::Dimension::auto(), |v| taffy::Dimension::length(px(v).max(0.0)));
         let viewport_style = taffy::Style {
             display: taffy::Display::Block,
             size: taffy::Size { width: size(width), height: size(height) },
@@ -310,7 +311,8 @@ impl LayoutTree {
                                 available_width: conv(avail.width),
                                 available_height: conv(avail.height),
                             });
-                            taffy::Size { width: s.width, height: s.height }
+                            // A content size that is not a number (a measure gone wrong) is none.
+                            taffy::Size { width: px(s.width).max(0.0), height: px(s.height).max(0.0) }
                         }
                         None => taffy::Size::ZERO,
                     },
@@ -333,8 +335,8 @@ impl LayoutTree {
     pub fn rect(&self, node: LayoutNode) -> Option<Rect> {
         let l = self.taffy.layout(node.0).ok()?;
         Some(Rect::from_origin_size(
-            Point::new(l.location.x, l.location.y),
-            Size::new(l.size.width, l.size.height),
+            Point::new(px(l.location.x), px(l.location.y)),
+            Size::new(px(l.size.width), px(l.size.height)),
         ))
     }
 
@@ -349,10 +351,10 @@ impl LayoutTree {
         let mut origin = Point::ZERO;
         for id in path.iter().rev() {
             let l = self.taffy.layout(*id).ok()?;
-            origin = Point::new(origin.x + l.location.x, origin.y + l.location.y);
+            origin = Point::new(px(origin.x + px(l.location.x)), px(origin.y + px(l.location.y)));
         }
         let own = self.taffy.layout(node.0).ok()?;
-        Some(Rect::from_origin_size(origin, Size::new(own.size.width, own.size.height)))
+        Some(Rect::from_origin_size(origin, Size::new(px(own.size.width), px(own.size.height))))
     }
 
     /// `absolute_rect` with each edge snapped to the device-pixel grid, so neighbours share
