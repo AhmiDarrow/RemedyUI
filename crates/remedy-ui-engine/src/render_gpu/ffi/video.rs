@@ -490,7 +490,9 @@ mod windows_shared {
     /// decoders make theirs.
     fn decodes_video(luid: windows::Win32::Foundation::LUID) -> bool {
         use windows::Win32::Foundation::HMODULE;
-        use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1};
+        use windows::Win32::Graphics::Direct3D::{
+            D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+        };
         use windows::Win32::Graphics::Direct3D11::{
             D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
             D3D11CreateDevice, ID3D11Device,
