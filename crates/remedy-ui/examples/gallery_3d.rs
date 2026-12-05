@@ -18,9 +18,15 @@ use remedy_ui::view::space3d::{flip_back, flip_front, overview};
 use remedy_ui::widgets as w;
 use remedy_ui::{App, AppConfig, El, Ui, WindowSpec};
 
-const INK: Color = Color::rgb8(28, 34, 30);
-const PAPER: Color = Color::rgb8(238, 234, 220);
-const FOREST: Color = Color::rgb8(36, 92, 62);
+fn ink() -> Color {
+    Color::rgb8(28, 34, 30)
+}
+fn paper() -> Color {
+    Color::rgb8(238, 234, 220)
+}
+fn forest() -> Color {
+    Color::rgb8(36, 92, 62)
+}
 const WINDOWS: usize = 5;
 
 /// `el` placed `x`, `y` from its parent's top left corner, over its siblings.
@@ -54,10 +60,10 @@ fn flip_card(ui: &Ui) -> El {
             card.flip_to(front, ui.motion(Pace::Emphasized));
         }
     };
-    let front = face(ui, "Front", "A card turned in 3D, its button live.", PAPER, INK)
+    let front = face(ui, "Front", "A card turned in 3D, its button live.", paper(), ink())
         .transform_3d(flip_front())
         .child(w::button(ui, "Turn over", turn.clone()));
-    let back = face(ui, "Back", "Its back, hidden until it faces you.", FOREST, PAPER)
+    let back = face(ui, "Back", "Its back, hidden until it faces you.", forest(), paper())
         .transform_3d(flip_back())
         .child(w::button(ui, "Turn back", turn));
     card.shared_perspective(Perspective::Distance(900.0)).child(at(front, 0.0, 0.0)).child(at(back, 0.0, 0.0))
@@ -66,7 +72,7 @@ fn flip_card(ui: &Ui) -> El {
 /// Cards that lean towards the pointer over them.
 fn tilt_grid(ui: &Ui) -> El {
     (1..=8).fold(w::wrap(ui).gap(14.0).width(560.0), |grid, k| {
-        let card = face(ui, &format!("Card {k}"), "Hover me.", PAPER, INK).width(120.0).height(80.0);
+        let card = face(ui, &format!("Card {k}"), "Hover me.", paper(), ink()).width(120.0).height(80.0);
         grid.child(card.tilt_on_hover(12.0))
     })
 }
@@ -76,7 +82,7 @@ fn switcher(ui: &Ui) -> El {
     let selected = Signal::new(2_usize);
     let cards: Vec<El> = (0..WINDOWS)
         .map(|i| {
-            let card = face(ui, &format!("Window {}", i + 1), "A window in the overview.", PAPER, INK);
+            let card = face(ui, &format!("Window {}", i + 1), "A window in the overview.", paper(), ink());
             at(card, 260.0, 20.0).transform_3d(overview(i, WINDOWS, 2, 150.0))
         })
         .collect();
@@ -105,7 +111,7 @@ fn switcher(ui: &Ui) -> El {
 }
 
 fn content(ui: &Ui) -> El {
-    let heading = |s: &str| w::text(ui, s.to_owned()).style(Style::new().foreground(PAPER).weight(700.0));
+    let heading = |s: &str| w::text(ui, s.to_owned()).style(Style::new().foreground(paper()).weight(700.0));
     w::column(ui)
         .gap(22.0)
         .padding(32.0)
