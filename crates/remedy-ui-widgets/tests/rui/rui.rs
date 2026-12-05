@@ -157,6 +157,28 @@ fn err(src: &str) -> RuiError {
 }
 
 #[test]
+fn slips_of_the_keyboard_say_what_was_meant() {
+    for (src, want) in [
+        ("colum {}", "no element is called `colum`; did you mean `column`?"),
+        ("switch(label: \"A\", chekced: $advanced)", "`switch` takes no `chekced`; did you mean `checked`?"),
+        ("column(align: centre) {}", "`align` takes no `centre`; did you mean `center`?"),
+        (
+            "switch(label: \"A\", checked: $advnaced)",
+            "`$advnaced` is not exposed to this file; did you mean `advanced`?",
+        ),
+        (
+            "button(label: \"Go\", on_press: !svae)",
+            "`!svae` is not exposed to this file; did you mean `save`?",
+        ),
+    ] {
+        let e = err(src);
+        assert_eq!(e.message, want, "{src}");
+    }
+    // Far from every name: no guess, just the list.
+    assert!(!err("slidr2000 {}").message.contains("did you mean"));
+}
+
+#[test]
 fn errors_point_at_the_file_line_and_column_and_say_what_is_exposed() {
     let e = err("column {\n  switch(label: \"A\" checked: $noise_suppression)\n}");
     assert_eq!((e.at.line, e.at.col), (2, 21), "{e}");

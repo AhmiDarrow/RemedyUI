@@ -366,7 +366,11 @@ pub fn check(markup: &Markup, scope: &Scope, widgets: &Widgets) -> Result<(), Ru
                 return Err(RuiError::new(
                     &markup.file,
                     at,
-                    format!("`${name}` is not exposed to this file"),
+                    remedy_ui_core::suggest::with_suggestion(
+                        format!("`${name}` is not exposed to this file"),
+                        name,
+                        scope.names_of(*kind).iter().map(|n| n.as_str()),
+                    ),
                 )
                 .help(help(*kind)));
             }
@@ -385,15 +389,16 @@ pub fn check(markup: &Markup, scope: &Scope, widgets: &Widgets) -> Result<(), Ru
         if !matches!(scope.get(name), Some(Binding::Command(_))) {
             let at = find(name, &markup.root).map(|(p, _)| p).unwrap_or_default();
             let names = scope.names_of(Kind::Command);
-            return Err(RuiError::new(&markup.file, at, format!("`!{name}` is not exposed to this file"))
-                .help(if names.is_empty() {
-                    "this file is given no commands".to_owned()
-                } else {
-                    format!(
-                        "exposed: {}",
-                        names.iter().map(|n| format!("!{n}")).collect::<Vec<_>>().join(", ")
-                    )
-                }));
+            let message = remedy_ui_core::suggest::with_suggestion(
+                format!("`!{name}` is not exposed to this file"),
+                name,
+                names.iter().map(|n| n.as_str()),
+            );
+            return Err(RuiError::new(&markup.file, at, message).help(if names.is_empty() {
+                "this file is given no commands".to_owned()
+            } else {
+                format!("exposed: {}", names.iter().map(|n| format!("!{n}")).collect::<Vec<_>>().join(", "))
+            }));
         }
     }
     Ok(())
