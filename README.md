@@ -10,7 +10,7 @@
 
 RemedyUI is the UI engine for every Remedy app, written in Rust. That covers chat, documents, notes, audio and music tools, file and secret managers, calculators, media apps, and the RemedyOS desktop. It is built to the standard of the leading UI engines (Flutter, SwiftUI, Jetpack Compose, WinUI 3, Qt Quick, the web platform). Its aims, in order: stable, secure, fast as the hardware allows, light, intuitive for the people using it, and a pleasure to build with.
 
-**Status:** 2.0.0, from this repository (tag `v2.0.0`); [crates.io](https://crates.io/crates/remedy-ui) has 1.7.0 until 2.0.0 is published there. It follows semantic versioning ([what 1.0 promises](docs/STABILITY.md)) and needs Rust 1.96 or later.
+**Status:** 2.0.0, on [crates.io](https://crates.io/crates/remedy-ui). It follows semantic versioning ([what 1.0 promises](docs/STABILITY.md)) and needs Rust 1.96 or later.
 
 **New in 2.0:** any element turned in 3D and shown in perspective (card flips, tilt on hover, cubes in one shared 3D space) on the GPU and CPU alike, repeating CSS gradients and pixel stops, "did you mean" on mistyped names, and faster start-up. Cards no longer add padding of their own. See the [changelog](CHANGELOG.md) for what an app may need to change.
 
@@ -84,7 +84,7 @@ App pictures use sample data.
 Install `cargo remedy`, make an app and run it:
 
 ```text
-cargo install --git https://github.com/AhmiDarrow/RemedyUI --tag v2.0.0 cargo-remedy
+cargo install cargo-remedy       # 2.0.0
 cargo remedy new my-app          # templates: basic, tray, multi-window, document, android
 cd my-app
 cargo remedy run                 # F12 in a window opens the inspector
@@ -96,7 +96,7 @@ Or add the engine to a project you have. Features choose the packs an app links:
 
 ```toml
 [dependencies]
-remedy-ui = { git = "https://github.com/AhmiDarrow/RemedyUI", tag = "v2.0.0", features = ["data", "image", "update"] }
+remedy-ui = { version = "2", features = ["data", "image", "update"] }
 ```
 
 An app is a function that opens windows. Components run once and bind elements to signals:
