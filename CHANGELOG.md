@@ -8,6 +8,8 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-06
+
 ### Fixed
 
 - Fading an element (`opacity` below 1) now fades everything inside it, including children
