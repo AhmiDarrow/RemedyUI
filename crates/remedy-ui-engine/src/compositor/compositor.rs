@@ -105,6 +105,25 @@ pub enum CompositeOp {
         /// Its corners.
         radii: CornerRadii,
     },
+    /// Draws a GPU texture the app rendered ([`Item::Texture`](crate::paint::Item::Texture))
+    /// straight into the frame, scaled to `rect` in the space `transform` maps to device
+    /// pixels: a layer whose whole content is one such texture (an effect or a video frame
+    /// at a fraction of the window's size) is never rastered into tiles, so a new picture in
+    /// it costs only the composite. Only the GPU renderer draws it.
+    Texture {
+        /// The texture and the picture in it.
+        texture: crate::paint::ExternalTexture,
+        /// Content space to device pixels.
+        transform: Affine,
+        /// Where the texture goes, in content space.
+        rect: Rect,
+        /// Its corners.
+        radii: CornerRadii,
+        /// Drawn at this opacity.
+        opacity: f32,
+        /// How it combines with what is under it.
+        blend: crate::paint::Blend,
+    },
     /// Starts a layer drawn through a perspective or 3D transform
     /// ([`Projection`](crate::compositor::Projection)): what follows, up to the matching
     /// [`PopProjection`](CompositeOp::PopProjection), is drawn flat into a transparent
@@ -148,6 +167,7 @@ impl CompositeOp {
                     open.pop();
                 }
                 CompositeOp::Tile { .. }
+                | CompositeOp::Texture { .. }
                 | CompositeOp::Backdrop { .. }
                 | CompositeOp::Fill { .. }
                 | CompositeOp::Clear { .. } => {}
@@ -1527,7 +1547,25 @@ impl Compositor {
             bounds = content_to_device.apply_rect(extent).intersect(clip).filter(|r| !r.is_empty());
             w.looping |= !layer.ambient.is_empty() && visible.is_some();
             if let Some(visible) = visible {
-                self.tiles(layer, extent, visible, content_to_device, raster_scale, clip, w);
+                // One GPU texture and nothing else, outside any projection: composited
+                // straight from the texture, with no tiles to raster.
+                let direct = (w.flat.is_empty() && entered_flat.is_none() && layer.filters.is_empty())
+                    .then(|| direct_texture(&layer.content))
+                    .flatten();
+                match direct {
+                    Some(d) => {
+                        self.drop_tiles(layer.id);
+                        w.plan.ops.push(CompositeOp::Texture {
+                            texture: d.texture,
+                            transform: d.transform.then(content_to_device),
+                            rect: d.rect,
+                            radii: d.radii,
+                            opacity: d.opacity,
+                            blend: d.blend,
+                        });
+                    }
+                    None => self.tiles(layer, extent, visible, content_to_device, raster_scale, clip, w),
+                }
             }
         }
         // The glass is part of what the layer draws: it appearing, moving or going is damage.
@@ -1689,6 +1727,21 @@ impl Compositor {
         }
     }
 
+    /// Lets go of every tile `id` holds (its content is composited straight from a texture
+    /// now); the content it last saw stays, so damage keeps working.
+    fn drop_tiles(&mut self, id: LayerId) {
+        let Some(lt) = self.grids.get_mut(&id) else { return };
+        if lt.current.keys().next().is_none() && lt.older.is_empty() {
+            return;
+        }
+        let scale = lt.current.raster_scale;
+        for g in std::iter::once(&lt.current).chain(lt.older.iter()) {
+            self.released.extend(g.keys().map(|k| (id, k)));
+        }
+        lt.current = crate::compositor::tiles::TileGrid::new(scale);
+        lt.older.clear();
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn tiles(
         &mut self,
@@ -1838,6 +1891,58 @@ impl Compositor {
             keep
         });
     }
+}
+
+/// A layer's content that is one GPU texture ([`direct_texture`]).
+struct Direct {
+    texture: crate::paint::ExternalTexture,
+    rect: Rect,
+    radii: CornerRadii,
+    /// The texture's space to the layer's content space.
+    transform: Affine,
+    opacity: f32,
+    blend: crate::paint::Blend,
+}
+
+/// The texture a layer's content is, when that content is exactly one
+/// [`Item::Texture`](crate::paint::Item::Texture), perhaps inside transforms and one group
+/// (an opacity, a blend mode).
+fn direct_texture(content: &crate::paint::DisplayList) -> Option<Direct> {
+    use crate::paint::{Blend, Item};
+    let mut transforms: Vec<Affine> = Vec::new();
+    let mut group: Option<(f32, Blend)> = None;
+    let mut group_open = false;
+    let mut found: Option<Direct> = None;
+    for item in content.items() {
+        match item {
+            Item::PushTransform(t) => {
+                // Inside the transforms already open: `t` first, then them.
+                let outer = transforms.last().copied().unwrap_or(Affine::IDENTITY);
+                transforms.push(t.then(outer));
+            }
+            Item::PopTransform => {
+                transforms.pop()?;
+            }
+            Item::PushLayer { opacity, blend } if group.is_none() && found.is_none() => {
+                group = Some((*opacity, *blend));
+                group_open = true;
+            }
+            Item::PopLayer if group_open => group_open = false,
+            Item::Texture { texture, rect, radii } if found.is_none() && !rect.is_empty() => {
+                let (opacity, blend) = group.filter(|_| group_open).unwrap_or((1.0, Blend::Normal));
+                found = Some(Direct {
+                    texture: *texture,
+                    rect: *rect,
+                    radii: *radii,
+                    transform: transforms.last().copied().unwrap_or(Affine::IDENTITY),
+                    opacity,
+                    blend,
+                });
+            }
+            _ => return None,
+        }
+    }
+    found.filter(|_| transforms.is_empty() && !group_open)
 }
 
 /// The logical size of a window in device pixels at `scale`.

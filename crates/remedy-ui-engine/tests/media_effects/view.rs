@@ -332,3 +332,33 @@ fn a_paused_effect_holds_its_frame() {
     assert_eq!(view.stats().stills, stills, "held the moving frame, drew no still one");
     assert!(items(&ui).iter().any(|i| matches!(i, Item::Image { .. })), "still placed");
 }
+
+#[test]
+fn a_backdrop_slows_down_while_nobody_is_there_and_draws_its_low_variant_at_low() {
+    use remedy_ui_engine::media_effects::{BackdropQuality, backdrop};
+    let ui = ui();
+    let Some(e) = library("fire") else { unreachable!("fire") };
+    let (el, b) = backdrop(&ui, Instance::new(e.clone()), BackdropQuality::High);
+    b.view().set_cpu_budget(Duration::from_secs(10));
+    ui.root().child(el);
+    let mut t = Duration::ZERO;
+    run(&ui, &mut t, 10);
+    let before = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    let busy = b.view().stats().frames - before;
+    assert!(busy >= 25, "{busy} frames a second while in use");
+    // Two minutes with no pointer or key input: at most 10 a second.
+    t += Duration::from_secs(120);
+    run(&ui, &mut t, 10);
+    let before = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    let idle = b.view().stats().frames - before;
+    assert!((1..=11).contains(&idle), "{idle} frames a second while idle");
+    // Low draws the Low variant (fewer noise octaves); High the effect as written.
+    b.set_quality(BackdropQuality::Low);
+    run(&ui, &mut t, 10);
+    assert!(!std::sync::Arc::ptr_eq(&b.view().effect(), &e), "Low draws the variant");
+    b.set_quality(BackdropQuality::High);
+    run(&ui, &mut t, 10);
+    assert!(std::sync::Arc::ptr_eq(&b.view().effect(), &e), "High draws the effect as written");
+}

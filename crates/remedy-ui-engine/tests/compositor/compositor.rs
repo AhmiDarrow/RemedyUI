@@ -853,3 +853,43 @@ fn a_scroll_origin_or_damage_that_is_not_a_number_is_left_out() {
     d.add(Rect::new(0.0, 0.0, f32::NAN, 10.0));
     assert!(d.is_empty());
 }
+
+#[test]
+fn a_layer_that_is_one_gpu_texture_composites_it_without_tiles() {
+    use remedy_ui_engine::paint::{Blend, ExternalTexture, Item};
+    // An effect's low-resolution picture, stretched over a window-sized layer, added on.
+    let layer = |frame, version| {
+        let mut l = DisplayList::new();
+        l.push(Item::PushLayer { opacity: 1.0, blend: Blend::Plus });
+        let texture = ExternalTexture { id: 7, frame, width: 112, height: 70 };
+        l.push(Item::Texture { texture, rect: Rect::new(0.0, 0.0, 400.0, 300.0), radii: CornerRadii::ZERO });
+        l.push(Item::PopLayer);
+        let mut layer = Layer::new(LayerId(1), Rect::new(0.0, 0.0, 400.0, 300.0), l);
+        layer.content_version = version;
+        layer
+    };
+    let ui = Layer::new(LayerId(2), Rect::new(10.0, 10.0, 60.0, 60.0), solid(50.0, 50.0));
+    let mut c = Compositor::new(400, 300, 1.0, ScrollPhysics::CLAMPED);
+    c.commit(LayerTree::new(vec![layer(1, 0), ui.clone()]));
+    let p = c.frame(ms(0));
+    assert!(p.raster.iter().all(|r| r.layer != LayerId(1)), "the texture's layer rasters nothing");
+    let drawn = p.ops.iter().find_map(|op| match op {
+        CompositeOp::Texture { texture, rect, blend, .. } => Some((texture.frame, *rect, *blend)),
+        _ => None,
+    });
+    assert_eq!(drawn, Some((1, Rect::new(0.0, 0.0, 400.0, 300.0), Blend::Plus)));
+    // A new picture: damage where it shows, still nothing to raster.
+    c.commit(LayerTree::new(vec![layer(2, 1), ui.clone()]));
+    let p = c.frame(ms(16));
+    assert!(p.raster.is_empty(), "a new effect frame rasters nothing");
+    assert_eq!(p.damage.rects(), &[Rect::new(0.0, 0.0, 400.0, 300.0)]);
+    // Anything else in the layer: tiled as before.
+    let mut mixed = layer(3, 2);
+    let mut content = (*mixed.content).clone();
+    content.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Brush::Solid(Color::WHITE));
+    mixed.content = Arc::new(content);
+    c.commit(LayerTree::new(vec![mixed, ui]));
+    let p = c.frame(ms(32));
+    assert!(p.raster.iter().any(|r| r.layer == LayerId(1)), "a texture with more content is tiled");
+    assert!(!p.ops.iter().any(|op| matches!(op, CompositeOp::Texture { .. })));
+}

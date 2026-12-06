@@ -207,6 +207,7 @@ fn record(
     ambient_rate: Option<crate::view::AmbientRate>,
     motion_off: bool,
     power_saving: bool,
+    input_idle: std::time::Duration,
 ) -> Recorded {
     let mut ask = crate::view::ambient::PaintAsk::default();
     let mut failed = None;
@@ -322,6 +323,7 @@ fn record(
             last_tick: d.ambient_last,
             motion_off,
             power_saving,
+            input_idle,
             ask: crate::view::ambient::PaintAsk::default(),
         };
         // A painter that panics is contained: its element is reported to its error
@@ -1614,6 +1616,7 @@ impl Ui {
         let rate = i.ambient.policy.rate(crate::view::ambient::activity(i));
         let motion_off = i.ambient.policy.mode == crate::view::AmbientMode::Off;
         let power_saving = i.ambient.power_saving;
+        let input_idle = now.saturating_sub(i.ambient.last_input);
         let mut asks = Vec::new();
         for &id in &repaint {
             let key = chunk_key(&boxes, id);
@@ -1640,6 +1643,7 @@ impl Ui {
                 rate,
                 motion_off,
                 power_saving,
+                input_idle,
             );
             if let Some(why) = failed {
                 paint_failures.push((id, why));

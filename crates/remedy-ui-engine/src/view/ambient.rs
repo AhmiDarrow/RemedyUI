@@ -195,6 +195,9 @@ pub(crate) struct AmbientState {
     pub(crate) policy: AmbientPolicy,
     pub(crate) focused: bool,
     pub(crate) power_saving: bool,
+    /// When the user last pointed or typed in the window (frame clock): ambient motion can
+    /// slow down while nobody is there ([`PaintCx::input_idle`]).
+    pub(crate) last_input: Duration,
     pub(crate) rate: remedy_ui_core::reactive::Signal<Option<AmbientRate>>,
     /// Painters due again, by when (frame clock).
     pub(crate) wakes: HashMap<ElementId, Duration>,
@@ -214,6 +217,7 @@ impl Default for AmbientState {
             policy,
             focused: true,
             power_saving: false,
+            last_input: Duration::ZERO,
             rate: remedy_ui_core::reactive::Signal::new(policy.rate(a)),
             wakes: HashMap::new(),
             timer: None,
@@ -243,6 +247,14 @@ fn may_run(i: &Inner, kind: TickKind) -> bool {
 }
 
 impl Ui {
+    /// Notes that the user pointed or typed now.
+    pub(crate) fn note_input(&self) {
+        if let Ok(mut i) = self.0.try_borrow_mut() {
+            let now = i.clock.now();
+            i.ambient.last_input = now;
+        }
+    }
+
     /// Sets how much ambient motion this window may have (the runner sets the app's).
     pub fn set_ambient_policy(&self, policy: AmbientPolicy) {
         self.0.borrow_mut().ambient.policy = policy;
@@ -464,6 +476,12 @@ impl PaintCx<'_> {
     /// True while the system saves power (on battery or in a power-saver mode).
     pub fn power_saving(&self) -> bool {
         self.power_saving
+    }
+
+    /// How long since the user last pointed or typed in the window: ambient motion nobody is
+    /// watching closely can slow down.
+    pub fn input_idle(&self) -> Duration {
+        self.input_idle
     }
 
     fn wake(&mut self, d: Duration) {

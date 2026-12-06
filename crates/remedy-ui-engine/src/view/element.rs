@@ -58,6 +58,8 @@ pub struct PaintCx<'a> {
     pub(crate) motion_off: bool,
     /// The system saves power (on battery, power saver), as last told.
     pub(crate) power_saving: bool,
+    /// How long since the last pointer or key input ([`PaintCx::input_idle`]).
+    pub(crate) input_idle: std::time::Duration,
     /// What the painter asked of the frame clock.
     pub(crate) ask: crate::view::ambient::PaintAsk,
 }
@@ -170,6 +172,7 @@ impl PaintCx<'_> {
                         last_tick: None,
                         motion_off: self.motion_off,
                         power_saving: self.power_saving,
+                        input_idle: self.input_idle,
                         ask: crate::view::ambient::PaintAsk::default(),
                     };
                     f(&mut inner);

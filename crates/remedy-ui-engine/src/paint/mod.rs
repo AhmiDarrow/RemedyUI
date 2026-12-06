@@ -218,6 +218,7 @@ pub enum Sampling {
 
 /// How a layer combines with what is below.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "web-worker-transport", derive(serde::Serialize, serde::Deserialize))]
 // Exhaustive on purpose: part of the display list every renderer must draw completely, so a new kind is a major change.
 pub enum Blend {
     /// Normal source-over.
@@ -484,6 +485,7 @@ impl PartialEq for GlyphRun {
 /// a list holding this can still go to the compositor thread, and a new picture in the same
 /// texture is a new `frame`, which makes the item differ and the renderer draw it again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "web-worker-transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct ExternalTexture {
     /// The registration id.
     pub id: u64,

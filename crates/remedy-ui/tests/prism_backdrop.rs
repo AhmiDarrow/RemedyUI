@@ -21,6 +21,7 @@ use remedy_ui::style::Style;
 use remedy_ui::view::{El, Request, Ui};
 use remedy_ui::widgets as w;
 use remedy_ui_engine::compositor::{Compositor, FramePlan};
+use remedy_ui_engine::media_effects::{BackdropQuality, backdrop};
 use remedy_ui_engine::render_cpu::CpuCompositor;
 
 fn fill(el: El) -> El {
@@ -82,6 +83,8 @@ enum Back {
     /// animated background pays today (raster + composite), with no shader work.
     Pulse,
     Effect(&'static str),
+    /// The effect as a window backdrop at a fixed quality.
+    Backdrop(&'static str, BackdropQuality),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,6 +157,11 @@ fn run(
                 );
             }))
             .child(app_ui(&ui)),
+        Back::Backdrop(name, q) => {
+            let (el, b) = backdrop(&ui, Instance::new(library(name).expect("effect")), q);
+            view = Some(b.view().clone());
+            root.child(el).child(app_ui(&ui))
+        }
         Back::Effect(name) => {
             let (el, v) = effect_view(&ui, Instance::new(library(name).expect("effect")));
             if full_quality {
@@ -288,6 +296,14 @@ fn cases() -> Vec<(Shape, bool)> {
         .collect()
 }
 
+fn backdrop_qualities() -> Vec<BackdropQuality> {
+    std::env::var("PRISM_BACKDROP")
+        .unwrap_or_else(|_| "High,Low".into())
+        .split(',')
+        .filter_map(BackdropQuality::parse)
+        .collect()
+}
+
 fn effects() -> Vec<&'static str> {
     std::env::var("PRISM_EFFECTS")
         .map(|s| s.split(',').map(|x| &*Box::leak(x.to_string().into_boxed_str())).collect())
@@ -319,6 +335,14 @@ fn cpu_renderer() {
                     cpu.last_composited()
                 });
                 report(&format!("{fx} {shape:?}{}", if fq { " full-quality" } else { " ladder" }), &mut r);
+            }
+            for q in backdrop_qualities() {
+                let mut cpu = CpuCompositor::new();
+                let mut r = run(size, Back::Backdrop(fx, q), Shape::Sibling, false, false, |p| {
+                    let _ = cpu.present_frame(p, w, h, Color::BLACK);
+                    cpu.last_composited()
+                });
+                report(&format!("{fx} backdrop {}", q.label()), &mut r);
             }
         }
     }
@@ -365,6 +389,15 @@ fn gpu_renderer() {
                 });
                 report(&format!("{fx} {shape:?}{}", if fq { " full-quality" } else { " ladder" }), &mut r);
             }
+            for q in backdrop_qualities() {
+                let (mut gpu, _target) = mk();
+                let mut r = run(size, Back::Backdrop(fx, q), Shape::Sibling, true, false, |p| {
+                    let _ = gpu.present_to_kept(p, w, h, Color::BLACK);
+                    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                    gpu.last_composited()
+                });
+                report(&format!("{fx} backdrop {}", q.label()), &mut r);
+            }
         }
     }
 }
@@ -403,5 +436,73 @@ fn effect_costs() {
             e.cost,
             stages.join(" | ")
         );
+    }
+}
+
+/// `PRISM_SHOTS=<dir>`: a frame of each backdrop at High on the GPU renderer (present pass:
+/// cubic stretch, blended frames, dither) and of the same effect placed plainly (bilinear
+/// stretch, no dither), as raw PPM pictures, for looking at banding and softness.
+#[test]
+fn gpu_shots() {
+    use remedy_ui_engine::render_gpu::{GpuCompositor, GpuContext, GpuRenderer, LadderOptions};
+    let Some(dir) = std::env::var_os("PRISM_SHOTS").map(std::path::PathBuf::from) else { return };
+    let Ok(ctx) = GpuContext::shared(&LadderOptions::default()) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let (w, h) = (1280u32, 800u32);
+    for fx in ["aurora", "fire", "nebula", "mesh_gradient", "clouds"] {
+        for plain in [false, true] {
+            let ui = Ui::new(
+                remedy_ui::style::Theme::dark_forest(),
+                remedy_ui::style::StyleSheet::new(),
+                remedy_ui::bundled_fonts(),
+            );
+            ui.set_gpu_rendering(true);
+            let root = fill(ui.el("app")).style(Style::new().background(Color::rgb8(10, 16, 13)));
+            let e = library(fx).expect("effect");
+            let root = if plain {
+                let (el, v) = effect_view(&ui, Instance::new(e));
+                v.set_gpu_budget(Duration::from_secs(10));
+                root.child(fill(el)).child(app_ui(&ui))
+            } else {
+                let (el, b) = backdrop(&ui, Instance::new(e), BackdropQuality::High);
+                b.view().set_gpu_budget(Duration::from_secs(10));
+                root.child(el).child(app_ui(&ui))
+            };
+            ui.root().child(root);
+            let mut comp = Compositor::new(w, h, 1.0, ScrollPhysics::CLAMPED);
+            let mut gpu = GpuCompositor::new(GpuRenderer::new(ctx.clone(), None), LadderOptions::default());
+            let step = Duration::from_secs(1) / 60;
+            let mut t = Duration::from_secs(3);
+            let mut timers: Vec<(Duration, u64)> = Vec::new();
+            let mut last = None;
+            for _ in 0..50 {
+                t += step;
+                ui.set_frame_time(t);
+                for q in ui.take_requests() {
+                    if let Request::Timer { id, delay } = q {
+                        timers.push((t - step + delay, id));
+                    }
+                }
+                let (now, later): (Vec<_>, Vec<_>) =
+                    timers.drain(..).partition(|(at, _)| *at <= t + Duration::from_micros(500));
+                timers = later;
+                for (_, id) in now {
+                    ui.fire_timer(id);
+                }
+                let f = ui.frame(Size::new(w as f32, h as f32), 1.0);
+                if let Some(l) = f.layers {
+                    comp.commit(l);
+                }
+                let plan = comp.frame(t);
+                last = gpu.present_to_frame(&plan, w, h, Color::BLACK).ok().or(last);
+            }
+            let Some(frame) = last else { continue };
+            let mut ppm = format!("P6\n{} {}\n255\n", frame.width, frame.height).into_bytes();
+            for [r, g, b, _] in frame.pixels.as_chunks::<4>().0 {
+                ppm.extend_from_slice(&[*r, *g, *b]);
+            }
+            let name = format!("{fx}-{}.ppm", if plain { "plain" } else { "backdrop-high" });
+            let _ = std::fs::write(dir.join(name), ppm);
+        }
     }
 }
