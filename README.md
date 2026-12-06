@@ -12,7 +12,7 @@ RemedyUI is the UI engine for every Remedy app, written in Rust. That covers cha
 
 **Status:** 2.0.2, on [crates.io](https://crates.io/crates/remedy-ui). It follows semantic versioning ([what 1.0 promises](docs/STABILITY.md)) and needs Rust 1.96 or later.
 
-**New in 2.0:** any element turned in 3D and shown in perspective (card flips, tilt on hover, cubes in one shared 3D space) on the GPU and CPU alike, repeating CSS gradients and pixel stops, "did you mean" on mistyped names, and faster start-up. Cards no longer add padding of their own. See the [changelog](CHANGELOG.md) for what an app may need to change.
+**New in 2.0:** any element turned in 3D and shown in perspective (card flips, tilt on hover, cubes in one shared 3D space) on the GPU and CPU alike, repeating CSS gradients and pixel stops, "did you mean" on mistyped names, and faster start-up. Cards no longer add padding of their own. See the [changelog](CHANGELOG.md) for what an app may need to change. 2.0.1 and 2.0.2 fix 3D cards nested inside other turned elements and fading an element that holds 3D children, and the benchmarks now report p99 and the worst frame.
 
 ## Built for people and for agents
 
@@ -73,6 +73,7 @@ App pictures use sample data.
 - **Modular.** Feature packs for data tables, documents, code, terminals, music widgets, media, effects, charts and platform services. An app links only what it uses, and what it links starts only when first used.
 - **Real text.** Full shaping and bidi, variable and color fonts, hinting with grayscale and LCD, rich paragraphs, filled span backgrounds (inline code chips), selection across elements, rich editing, each platform's real IME, spell checking.
 - **Two renderers, one display list.** A wgpu UI renderer with precompiled pipelines, and a fast CPU renderer as the floor. It recovers from a lost GPU, moves a window the GPU cannot hold to the CPU, and presents only what changed.
+- **Elements in 3D.** Any element can turn in perspective, alone or with its children in one shared 3D space (`preserve_3d`), drawn the same on the GPU and the CPU renderer. See [docs/design/17-3d.md](docs/design/17-3d.md).
 - **Prism effects.** Animated, procedural pictures written in `.rfx`, checked against a cost model, and drawn by a fixed GPU kernel or a CPU interpreter. Safe to load from themes and scripts.
 - **Code fluid.** Users can restyle, rebind and rearrange the apps they use: themes, shortcuts and toolbars, and `.rui` layouts where an app allows it. One theme set is shared by every Remedy app.
 - **Every platform as a bridge.** Windows, macOS, Linux (Wayland and X11), Android and browser pages, over one shared core.
@@ -172,7 +173,7 @@ Apps use the facade, `remedy-ui` (`run`, `App`, `Window`, and the packs behind f
 - `remedy-ui-engine::paint`: display lists of shapes, paths, gradients, glyph runs, images, clips, layers and shadows
 - `remedy-ui-engine::render_cpu`: the CPU renderer over vello_cpu with RemedyUI's own glyphs, including LCD text; the reference for golden images
 - `remedy-ui-engine::render_gpu`: the wgpu renderer over vello_gpu with the same painter, a backend ladder, a pipeline cache, window surfaces and device-loss recovery
-- `remedy-ui-engine::compositor`: layer trees, tiles, damage (only the tiles a content change touches are re-rastered), compositor-side scrolling and animation, progressive zoom, and the compositor thread
+- `remedy-ui-engine::compositor`: layer trees, tiles, damage (only the tiles a content change touches are re-rastered), compositor-side scrolling and animation, progressive zoom, layers projected in 3D (alone or sharing one 3D space), and the compositor thread
 
 **The view and the platforms**
 - `remedy-ui-engine::view`: elements, the frame pipeline, input routing, editable fields (plain, secret, rich and code), properties that take a value, a signal or a closure, `show`, error and suspense boundaries, element animation on the frame clock, formatted text on the clipboard, links inside text, selection across elements, the window's undo history, drag and drop within the app and with other apps, semantics
@@ -261,6 +262,7 @@ The server runs locally, over stdio (or streamable HTTP on loopback, with a toke
 | [docs/DESIGN.md](docs/DESIGN.md) | The overview: principles, engine shape, crates, stability, and the index of deep dives |
 | [docs/design/](docs/design/) | Eighteen deep dives, from threads and state to text, rendering, effects, 3D, security, accessibility, developer experience and the design language |
 | [docs/effects/rfx.md](docs/effects/rfx.md) | The Prism `.rfx` language, its limits and the kernel library |
+| [docs/benchmarks/](docs/benchmarks/README.md) | The reference scenes, what each number measures (median, p95, p99, worst), and how to run them yourself |
 | [docs/dependencies.md](docs/dependencies.md) | The third-party crates, pinned versions, and the rules for adding one |
 | [docs/STABILITY.md](docs/STABILITY.md) | What 1.0 promises: semver, deprecation, editions, MSRV, which crates are stable |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
