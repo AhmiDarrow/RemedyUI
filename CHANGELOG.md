@@ -8,6 +8,12 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Changed
+
+- The reference scenes (`cargo xtask bench`) report p99 and the worst sample next to the
+  median and p95, and `docs/benchmarks` says what each number measures (the renderer, what
+  "first frame" covers, warm start-up) and how to run them again.
+
 ### Fixed
 
 - A flip card (a `preserve_3d` element) inside another element turned in 3D drew as a broken
