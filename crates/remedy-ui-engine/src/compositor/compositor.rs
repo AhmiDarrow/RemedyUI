@@ -634,17 +634,19 @@ struct Walk<'a> {
     /// Layers whose content changed only in part since they were last drawn: the device
     /// area of the change (`None`: nowhere on screen).
     changed: HashMap<LayerId, Option<Rect>>,
-    /// The projected layers being walked: where each draws on the frame (device pixels).
-    /// Inside one, layers draw in its picture's pixels, and what they draw or change is on
-    /// the frame wherever it draws.
+    /// The projected layers being walked, outermost first: where each draws, in the pixels of
+    /// the space it is drawn into (the frame's for the first, its parent's picture's for one
+    /// nested in it). Inside one, layers draw in its picture's pixels, and what they draw or
+    /// change is on the frame wherever the outermost draws.
     flat: Vec<Rect>,
 }
 
 impl Walk<'_> {
     /// `r`, in the space layers are drawn in now, as an area of the frame: itself, or inside
-    /// a projected layer, all of where that draws.
+    /// a projected layer, all of where the outermost one draws. Only the outermost region is
+    /// in frame pixels: one nested in another is in that one's picture's pixels.
     fn on_frame(&self, r: Rect) -> Rect {
-        self.flat.last().copied().unwrap_or(r)
+        self.flat.first().copied().unwrap_or(r)
     }
 }
 
@@ -1635,7 +1637,10 @@ impl Compositor {
             return None;
         }
         let area = DisplayList::changed_area(&old, &layer.content)?;
-        lt.current.carry_over(from, layer.content_version, was, extent, area);
+        // Grids of earlier scales too: their tiles away from the change still stand in.
+        for g in std::iter::once(&mut lt.current).chain(lt.older.iter_mut()) {
+            g.carry_over(from, layer.content_version, was, extent, area);
+        }
         // Let damage use the full old and new bounds if clipping changed with the extent.
         (was == extent).then_some(area)
     }
@@ -1746,7 +1751,9 @@ impl Compositor {
                 let height = ((rect.height() * raster_scale).ceil() as u32).clamp(1, px);
                 let cost = u64::from(width) * u64::from(height);
                 let stand_in = if zooming && is_visible {
-                    older.iter().enumerate().find_map(|(i, g)| g.covering(rect, extent).map(|c| (i, c)))
+                    older.iter().enumerate().find_map(|(i, g)| {
+                        g.covering(rect, extent, layer.content_version).map(|c| (i, c))
+                    })
                 } else {
                     None
                 };
