@@ -153,8 +153,9 @@ impl TileGrid {
     }
 
     /// The rastered cells that together cover all of `area` (content space, inside
-    /// `extent`), or `None` when some part of it has no tile at this scale.
-    pub(crate) fn covering(&self, area: Rect, extent: Rect) -> Option<Vec<Cell>> {
+    /// `extent`) with content `version`, or `None` when some part of it has no such tile at
+    /// this scale: a tile of older content would stand in with what is no longer drawn.
+    pub(crate) fn covering(&self, area: Rect, extent: Rect, version: u64) -> Option<Vec<Cell>> {
         // A finer grid needs more tiles than it holds to cover a large area (zooming far out):
         // count before listing them.
         let e = self.content_edge();
@@ -168,7 +169,7 @@ impl TileGrid {
             .cells()
             .filter(|c| self.tile_rect(*c, extent).intersect(area).is_some_and(|r| !r.is_empty()))
             .collect();
-        (!cells.is_empty() && cells.iter().all(|c| self.valid.contains_key(c))).then_some(cells)
+        (!cells.is_empty() && cells.iter().all(|c| self.valid.get(c) == Some(&version))).then_some(cells)
     }
 }
 
@@ -293,7 +294,21 @@ mod tests {
         assert_eq!(grid.cells_in(Rect::new(0.0, 0.0, 300.0, 300.0)).cells().count(), 4);
         assert!(grid.cells_in(Rect::new(0.0, 0.0, f32::INFINITY, 1.0e30)).cells().next().is_none());
         assert!(grid.cells_in(Rect::new(f32::NAN, 0.0, f32::NAN, 10.0)).cells().next().is_none());
-        assert_eq!(grid.covering(Rect::new(0.0, 0.0, f32::INFINITY, 10.0), Rect::ZERO), None);
+        assert_eq!(grid.covering(Rect::new(0.0, 0.0, f32::INFINITY, 10.0), Rect::ZERO, 0), None);
+    }
+
+    #[test]
+    fn only_tiles_of_the_current_content_stand_in() {
+        let mut grid = TileGrid::new(1.0);
+        let extent = Rect::new(0.0, 0.0, 512.0, 256.0);
+        grid.valid.insert((0, 0), 3);
+        grid.valid.insert((1, 0), 2);
+        let left = Rect::new(10.0, 10.0, 100.0, 100.0);
+        let both = Rect::new(10.0, 10.0, 400.0, 100.0);
+        assert_eq!(grid.covering(left, extent, 3), Some(vec![(0, 0)]));
+        assert_eq!(grid.covering(both, extent, 3), None, "the right tile holds older content");
+        grid.carry_over(2, 3, extent, extent, Rect::new(10.0, 10.0, 20.0, 20.0));
+        assert_eq!(grid.covering(both, extent, 3), Some(vec![(0, 0), (1, 0)]), "carried over, away from the change");
     }
 
     #[test]
