@@ -8,6 +8,12 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fading an element (`opacity` below 1) now fades everything inside it, including children
+  that are layers of their own: elements turned in 3D, isolated or scrolling. Before, those
+  children stayed fully opaque while the rest of the element faded.
+
 ## [2.0.1] - 2026-12-05
 
 ### Changed

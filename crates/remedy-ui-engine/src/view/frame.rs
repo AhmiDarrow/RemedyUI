@@ -648,10 +648,13 @@ impl Walk<'_> {
         // the whole subtree through it.
         let own_filters = filters(&d.resolved);
         let layer_filters = !d.scroll && !own_filters.is_empty() && self.layers_below(id);
-        let isolate = d
-            .isolate
-            .or((d.ambient_layer || d.see_through).then_some(Affine::IDENTITY))
-            .or((glass > 0.0 || layer_filters).then_some(Affine::IDENTITY));
+        // And so does an element fading children that are layers of their own: drawn in its
+        // layer, its opacity would fade only what is drawn there, not them.
+        let layer_fade = !d.scroll && opacity < 1.0 && self.layers_below(id);
+        let isolate =
+            d.isolate
+                .or((d.ambient_layer || d.see_through).then_some(Affine::IDENTITY))
+                .or((glass > 0.0 || layer_filters || layer_fade).then_some(Affine::IDENTITY));
         // Turned in 3D: a layer the compositor projects, holding the element as an isolated
         // element at its corner (its shadow and focus ring turn with it).
         if !d.scroll
@@ -756,8 +759,10 @@ impl Walk<'_> {
         let mut ob = Builder::new(outer, Rect::from_origin_size(at, size));
         let mut ib = Builder::new(inner, Rect::from_origin_size(Point::ZERO, size));
         // Glass fades with its element: the opacity goes on the layer holding the glass, so the
-        // compositor fades the blurred backdrop and the content as one.
-        let faded = glass > 0.0 && opacity < 1.0;
+        // compositor fades the blurred backdrop and the content as one. So does an element over
+        // children that are layers of their own (turned in 3D, isolated, scrolling): the
+        // compositor fades the layer and all of them with it.
+        let faded = opacity < 1.0 && (glass > 0.0 || self.layers_below(id));
         let paint = Paint { ring: false, shadow: layer_filters, opacity: !faded, filters: !layer_filters };
         self.body(&mut ib, id, Rect::from_origin_size(Point::ZERO, size), Point::ZERO, paint);
         let mut layer = ib.finish_into(self.state);
