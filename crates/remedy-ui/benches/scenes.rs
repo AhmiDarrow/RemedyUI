@@ -252,13 +252,18 @@ fn main() {
     results.push(Result { name: "cards_3d_100", unit: "frame", samples });
     drop(a);
 
-    println!("{:<34} {:>10} {:>10} {:>10} {:>6}", "scene", "median ms", "p95 ms", "best ms", "n");
+    println!(
+        "{:<34} {:>10} {:>10} {:>10} {:>10} {:>10} {:>6}",
+        "scene", "median ms", "p95 ms", "p99 ms", "worst ms", "best ms", "n"
+    );
     for r in &results {
         println!(
-            "{:<34} {:>10.3} {:>10.3} {:>10.3} {:>6}",
+            "{:<34} {:>10.3} {:>10.3} {:>10.3} {:>10.3} {:>10.3} {:>6}",
             r.name,
             ms(r.at(0.5)),
             ms(r.at(0.95)),
+            ms(r.at(0.99)),
+            ms(r.at(1.0)),
             ms(r.at(0.0)),
             r.samples.len()
         );
@@ -268,11 +273,13 @@ fn main() {
             .iter()
             .map(|r| {
                 format!(
-                    "    {{\"name\": \"{}\", \"unit\": \"{}\", \"median_ms\": {:.4}, \"p95_ms\": {:.4}, \"best_ms\": {:.4}, \"samples\": {}}}",
+                    "    {{\"name\": \"{}\", \"unit\": \"{}\", \"median_ms\": {:.4}, \"p95_ms\": {:.4}, \"p99_ms\": {:.4}, \"worst_ms\": {:.4}, \"best_ms\": {:.4}, \"samples\": {}}}",
                     r.name,
                     r.unit,
                     ms(r.at(0.5)),
                     ms(r.at(0.95)),
+                    ms(r.at(0.99)),
+                    ms(r.at(1.0)),
                     ms(r.at(0.0)),
                     r.samples.len()
                 )
