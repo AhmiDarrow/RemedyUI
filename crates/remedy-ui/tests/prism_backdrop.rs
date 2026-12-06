@@ -4,6 +4,8 @@
 //!
 //! `cargo test --release -p remedy-ui --features effects --test prism_backdrop -- --nocapture --test-threads 1`
 
+#![allow(clippy::expect_used, clippy::indexing_slicing, reason = "a measurement harness over effects and targets it just built")]
+
 use std::time::{Duration, Instant};
 
 use remedy_ui::core::{Color, Insets, Rect, Size};
@@ -387,7 +389,6 @@ fn effect_costs() {
                 }
                 StageKind::Blur { .. } => format!("{}:blur @{}", s.name, s.scale),
                 StageKind::Particles { .. } => format!("{}:particles @{}", s.name, s.scale),
-                _ => format!("{}:other", s.name),
             })
             .collect();
         println!(
