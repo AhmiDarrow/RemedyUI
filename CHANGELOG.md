@@ -8,6 +8,8 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-05
+
 ### Changed
 
 - The reference scenes (`cargo xtask bench`) report p99 and the worst sample next to the
