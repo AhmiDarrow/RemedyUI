@@ -36,6 +36,10 @@
 //!
 //! Layer 5: built from public engine APIs.
 
+mod backdrop;
+
+pub use backdrop::{Backdrop, BackdropQuality, backdrop};
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -125,6 +129,23 @@ struct State {
     measured_on: Backend,
     /// The element's size in device pixels when last painted: a new size measures again.
     size: (u32, u32),
+    /// A multiplier on the effect's own resolution scale (quality tiers; default 1).
+    res_mul: f32,
+    /// The most frames a second the element draws, on top of the effect's own rate.
+    fps_cap: u32,
+    /// Always show the still frame (motion off), whatever the ambient policy says.
+    still_only: bool,
+    /// Draw light (half the particles, no secondary passes) whatever the policy says.
+    force_light: bool,
+    /// The latest moving frame, with what it was drawn for: shown again while motion is
+    /// paused (a background window, a minimized one) instead of jumping to the still frame.
+    held: Option<((u32, u32, u64, bool), Item)>,
+    /// A backdrop's quality tier: `Some` fixed, `None` (with `auto`) picked each frame.
+    tier: Option<backdrop::Tier>,
+    /// Picks the tier each frame ([`BackdropQuality::Auto`]).
+    auto: bool,
+    /// Whether the GPU adapter is a software one, once asked.
+    software: Option<bool>,
 }
 
 struct Shared {
@@ -205,6 +226,44 @@ impl EffectView {
         self.0.state.borrow_mut().gpu_budget = budget;
     }
 
+    /// A multiplier on the effect's own resolution scale, 0.05 to 1 (default 1): lower is
+    /// cheaper and softer. Quality tiers use it ([`Backdrop`]).
+    pub fn set_resolution(&self, multiplier: f32) {
+        let m = if multiplier.is_finite() { multiplier.clamp(0.05, 1.0) } else { 1.0 };
+        self.0.state.borrow_mut().res_mul = m;
+        self.changed();
+    }
+
+    /// The most frames a second the element draws (it never draws faster than the effect's
+    /// own rate or the window's ambient rate either). 0 means no extra cap.
+    pub fn set_max_fps(&self, fps: u32) {
+        self.0.state.borrow_mut().fps_cap = if fps == 0 { u32::MAX } else { fps };
+        self.changed();
+    }
+
+    /// A backdrop's tier: `Some` fixed, `None` Auto.
+    pub(crate) fn set_tier(&self, tier: Option<backdrop::Tier>) {
+        {
+            let mut s = self.0.state.borrow_mut();
+            s.auto = tier.is_none();
+            s.tier = tier;
+        }
+        self.changed();
+    }
+
+    /// Holds the element on its still frame (motion off) while `on`, drawn once and kept.
+    pub fn set_still(&self, on: bool) {
+        self.0.state.borrow_mut().still_only = on;
+        self.changed();
+    }
+
+    /// Draws light (half the particles, no secondary effects) while `on`, as in the ambient
+    /// policy's Light mode.
+    pub fn set_light(&self, on: bool) {
+        self.0.state.borrow_mut().force_light = on;
+        self.changed();
+    }
+
     /// The most the effect's frames may be on a side, in device pixels (default
     /// [`FrameInput::DEFAULT_MAX_SIDE`], 4096): a larger element draws its effect at this size
     /// and is stretched to fill. The GPU renderer also holds it to its device's texture limit.
@@ -241,6 +300,14 @@ pub fn effect_view(ui: &Ui, instance: Instance) -> (El, EffectView) {
             max_side: FrameInput::DEFAULT_MAX_SIDE,
             measured_on: Backend::None,
             size: (0, 0),
+            res_mul: 1.0,
+            fps_cap: u32::MAX,
+            still_only: false,
+            force_light: false,
+            held: None,
+            tier: None,
+            auto: false,
+            software: None,
         }),
         ui: ui.downgrade(),
         id: Cell::new(None),
@@ -308,6 +375,24 @@ fn paint(shared: &Shared, cx: &mut PaintCx<'_>, on_gpu: bool) {
     } else {
         LADDER.get(level).copied().unwrap_or((1.0, 0))
     };
+    let tier = if s.auto {
+        let software = gpu_path && *s.software.get_or_insert_with(software_adapter);
+        let saving = cx.power_saving();
+        Some(backdrop::auto_tier(gpu_path, software, saving))
+    } else {
+        s.tier
+    };
+    let (res_mul, fps_mul, still_only, force_light) = match tier {
+        Some(t) => (
+            s.res_mul * t.resolution,
+            s.fps_cap.min(t.max_fps),
+            s.still_only || t.still,
+            s.force_light || t.light,
+        ),
+        None => (s.res_mul, s.fps_cap, s.still_only, s.force_light),
+    };
+    let res = res * res_mul;
+    let fps_cap = fps_cap.min(fps_mul);
     // An element with no area draws nothing, so it asks for no frames either.
     let rect = Rect::new(0.0, 0.0, cx.size.width, cx.size.height);
     if rect.is_empty() {
@@ -315,7 +400,7 @@ fn paint(shared: &Shared, cx: &mut PaintCx<'_>, on_gpu: bool) {
     }
     // A picture that does not change with time is drawn once, like a still frame: it asks for
     // no frames at all.
-    let live = if !effect.animated || (!gpu_path && level >= LADDER.len()) {
+    let live = if !effect.animated || still_only || (!gpu_path && level >= LADDER.len()) {
         None
     } else {
         cx.ambient_at(effect.fps.min(fps_cap).max(1))
@@ -325,7 +410,7 @@ fn paint(shared: &Shared, cx: &mut PaintCx<'_>, on_gpu: bool) {
         None => (effect.still, false),
     };
     let mut input = FrameInput::new(cx.size.width, cx.size.height, cx.scale * res, time);
-    input.light = light;
+    input.light = light || force_light;
     input.max_side = s.max_side;
     let blend = effect.blend;
     let push = |cx: &mut PaintCx<'_>, item: Item| {
@@ -351,6 +436,24 @@ fn paint(shared: &Shared, cx: &mut PaintCx<'_>, on_gpu: bool) {
         push(cx, item);
         return;
     }
+    // Motion paused (a background or hidden window, power saving): hold the latest moving
+    // frame rather than jump to the still one. Turning motion off on purpose (`set_still`,
+    // the Still policy, reduced motion, a picture that does not move) shows the still frame.
+    // Motion chosen off (the Still policy, reduced motion) shows the still frame too.
+    let chosen_still = cx.reduced_motion || cx.motion_off();
+    let paused = live.is_none()
+        && effect.animated
+        && !still_only
+        && !chosen_still
+        && (gpu_path || level < LADDER.len());
+    if paused
+        && let Some((k, item)) = &s.held
+        && *k == key
+    {
+        let item = item.clone();
+        push(cx, item);
+        return;
+    }
     let item = match draw(&mut s, &input, rect, gpu_path, live.is_some()) {
         Some(i) => i,
         None => return,
@@ -359,8 +462,21 @@ fn paint(shared: &Shared, cx: &mut PaintCx<'_>, on_gpu: bool) {
     if live.is_none() {
         s.stats.stills += 1;
         s.still = Some((key, item.clone()));
+    } else {
+        s.held = Some((key, item.clone()));
     }
     push(cx, item);
+}
+
+/// Whether the process's GPU device is a software adapter (WARP, lavapipe, llvmpipe).
+fn software_adapter() -> bool {
+    #[cfg(feature = "media-effects-gpu")]
+    {
+        use crate::render_gpu::{GpuContext, LadderOptions, Rung};
+        GpuContext::shared(&LadderOptions::default()).is_ok_and(|c| c.rung == Rung::Software)
+    }
+    #[cfg(not(feature = "media-effects-gpu"))]
+    false
 }
 
 /// Renders one frame on the chosen side, falling back to the CPU when the GPU cannot. Only a

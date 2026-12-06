@@ -270,3 +270,65 @@ fn a_still_frame_keeps_its_resolution_whatever_it_cost() {
     run(&ui, &mut t, 5);
     assert_eq!((view.stats().level, view.stats().frames), (0, 1), "{:?}", view.stats());
 }
+
+#[test]
+fn a_backdrop_fills_its_parent_and_follows_its_quality() {
+    use remedy_ui_engine::media_effects::{BackdropQuality, backdrop};
+    let ui = ui();
+    let Some(e) = library("aurora") else { unreachable!("aurora") };
+    let (el, b) = backdrop(&ui, Instance::new(e), BackdropQuality::High);
+    b.view().set_cpu_budget(Duration::from_secs(10));
+    ui.root().child(el.clone());
+    // It pauses in the background (and holds its frame there).
+    assert_eq!(ui.ambient_policy().unfocused_fps, 0);
+    let mut t = Duration::ZERO;
+    run(&ui, &mut t, 10);
+    let r = el.bounds().unwrap_or_default();
+    assert_eq!((r.width(), r.height()), (320.0, 200.0), "fills the window");
+    // High: the effect's own rate (aurora, 20).
+    let before = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    let n = b.view().stats().frames - before;
+    assert!((19..=21).contains(&n), "{n} frames a second at High");
+    let high = b.view().stats().pixels;
+    // Low: at most 12 a second, at 60 % resolution.
+    b.set_quality(BackdropQuality::Low);
+    run(&ui, &mut t, 10);
+    let before = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    let n = b.view().stats().frames - before;
+    assert!((11..=13).contains(&n), "{n} frames a second at Low");
+    let low = b.view().stats().pixels;
+    assert!(low.0 < high.0 && low.1 < high.1, "{low:?} < {high:?}");
+    // Off: one still frame, then nothing.
+    b.set_quality(BackdropQuality::Off);
+    run(&ui, &mut t, 10);
+    let frames = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    assert_eq!(b.view().stats().frames, frames, "still");
+    assert!(b.view().stats().stills >= 1);
+    // Auto on the CPU renderer: the still frame too.
+    b.set_quality(BackdropQuality::Auto);
+    run(&ui, &mut t, 10);
+    let frames = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    assert_eq!(b.view().stats().frames, frames, "Auto holds still on the CPU renderer");
+    assert_eq!(BackdropQuality::parse(" low "), Some(BackdropQuality::Low));
+}
+
+#[test]
+fn a_paused_effect_holds_its_frame() {
+    let ui = ui();
+    let view = mount(&ui, "aurora");
+    let mut t = Duration::ZERO;
+    run(&ui, &mut t, 30);
+    let stills = view.stats().stills;
+    // Power saving with a policy that stills motion then: paused, not chosen still.
+    let mut p = AmbientPolicy::default();
+    p.power_saving_fps = Some(0);
+    ui.set_ambient_policy(p);
+    ui.set_power_saving(true);
+    run(&ui, &mut t, 60);
+    assert_eq!(view.stats().stills, stills, "held the moving frame, drew no still one");
+    assert!(items(&ui).iter().any(|i| matches!(i, Item::Image { .. })), "still placed");
+}

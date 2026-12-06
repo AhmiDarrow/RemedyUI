@@ -455,6 +455,17 @@ impl PaintCx<'_> {
         self.wake(delay);
     }
 
+    /// True when the window's ambient policy turns motion off on purpose (its Still mode),
+    /// rather than pausing it for a while (a background or hidden window, power saving).
+    pub fn motion_off(&self) -> bool {
+        self.motion_off
+    }
+
+    /// True while the system saves power (on battery or in a power-saver mode).
+    pub fn power_saving(&self) -> bool {
+        self.power_saving
+    }
+
     fn wake(&mut self, d: Duration) {
         self.ask.wake_in = Some(self.ask.wake_in.map_or(d, |w| w.min(d)));
     }
