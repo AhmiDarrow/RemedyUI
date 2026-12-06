@@ -4,7 +4,11 @@
 //!
 //! `cargo test --release -p remedy-ui --features effects --test prism_backdrop -- --nocapture --test-threads 1`
 
-#![allow(clippy::expect_used, clippy::indexing_slicing, reason = "a measurement harness over effects and targets it just built")]
+#![allow(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "a measurement harness over effects and targets it just built"
+)]
 
 use std::time::{Duration, Instant};
 
