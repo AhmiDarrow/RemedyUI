@@ -8,6 +8,16 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Fixed
+
+- A flip card (a `preserve_3d` element) inside another element turned in 3D drew as a broken
+  T-shape when an earlier frame had drawn something else where it now draws: the changed
+  area of a turned element nested in another was taken in the wrong pixels.
+- An element turned in 3D whose content changed while it turned (a knob or fader moving on a
+  turning panel) could show parts of earlier frames: as the turn changed how sharply it is
+  drawn, tiles of its old content stood in for the new. Only tiles of the current content
+  stand in now.
+
 ## [2.0.0] - 2026-12-05
 
 A major release: elements in 3D needed changes to engine-level and markup types that
