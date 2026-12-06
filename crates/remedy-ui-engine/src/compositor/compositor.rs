@@ -1751,9 +1751,10 @@ impl Compositor {
                 let height = ((rect.height() * raster_scale).ceil() as u32).clamp(1, px);
                 let cost = u64::from(width) * u64::from(height);
                 let stand_in = if zooming && is_visible {
-                    older.iter().enumerate().find_map(|(i, g)| {
-                        g.covering(rect, extent, layer.content_version).map(|c| (i, c))
-                    })
+                    older
+                        .iter()
+                        .enumerate()
+                        .find_map(|(i, g)| g.covering(rect, extent, layer.content_version).map(|c| (i, c)))
                 } else {
                     None
                 };

@@ -308,7 +308,11 @@ mod tests {
         assert_eq!(grid.covering(left, extent, 3), Some(vec![(0, 0)]));
         assert_eq!(grid.covering(both, extent, 3), None, "the right tile holds older content");
         grid.carry_over(2, 3, extent, extent, Rect::new(10.0, 10.0, 20.0, 20.0));
-        assert_eq!(grid.covering(both, extent, 3), Some(vec![(0, 0), (1, 0)]), "carried over, away from the change");
+        assert_eq!(
+            grid.covering(both, extent, 3),
+            Some(vec![(0, 0), (1, 0)]),
+            "carried over, away from the change"
+        );
     }
 
     #[test]

@@ -553,7 +553,9 @@ fn flip_in_page(ui: &Ui) -> (El, El) {
         .child(back.layout(|l| l.position = remedy_ui_core::layout::Position::Absolute))
         .transform_3d(Transform3d::new().rotate_y(180.0))
         .preserve_3d(true);
-    let grid = sized(ui.el("grid"), 100.0, 80.0).shared_perspective(Perspective::FieldOfView(30.0)).child(card.clone());
+    let grid = sized(ui.el("grid"), 100.0, 80.0)
+        .shared_perspective(Perspective::FieldOfView(30.0))
+        .child(card.clone());
     let page = scene(ui, grid);
     page.set_transform_3d(Transform3d::new().rotate_y(-6.0));
     (page, card)
@@ -614,7 +616,12 @@ fn row_of_flips(ui: &Ui) -> (El, Vec<El>) {
     }
     let row = row.shared_perspective(Perspective::FieldOfView(30.0));
     let page = ui.el("page").child(row);
-    ui.root().child(ui.el("column").column().child(sized(ui.el("spacer"), 1.0, 120.0)).child(ui.el("r").row().child(sized(ui.el("s"), 20.0, 1.0)).child(page.clone())));
+    ui.root().child(
+        ui.el("column")
+            .column()
+            .child(sized(ui.el("spacer"), 1.0, 120.0))
+            .child(ui.el("r").row().child(sized(ui.el("s"), 20.0, 1.0)).child(page.clone())),
+    );
     (page, cards)
 }
 
@@ -631,7 +638,9 @@ fn film_frame(page: &El, cards: &[El], t: f32) {
         let start = 0.1 + i as f32 * 0.15;
         let f = ((t - start) / 0.3).clamp(0.0, 1.0);
         let lift = (f * std::f32::consts::PI).sin();
-        c.set_transform_3d(Transform3d::new().rotate_y(180.0 * (1.0 - f)).depth(lift * 30.0).rotate_x(lift * -4.0));
+        c.set_transform_3d(
+            Transform3d::new().rotate_y(180.0 * (1.0 - f)).depth(lift * 30.0).rotate_x(lift * -4.0),
+        );
     }
 }
 
@@ -658,5 +667,10 @@ fn a_row_of_flips_in_a_turned_page_draws_the_same_whatever_came_before() {
             }
         }
     }
-    assert!(differ.is_empty(), "{} pixels differ, first {:?}", differ.len(), differ.iter().take(8).collect::<Vec<_>>());
+    assert!(
+        differ.is_empty(),
+        "{} pixels differ, first {:?}",
+        differ.len(),
+        differ.iter().take(8).collect::<Vec<_>>()
+    );
 }
