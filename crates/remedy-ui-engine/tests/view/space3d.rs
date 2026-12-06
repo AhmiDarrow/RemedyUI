@@ -674,3 +674,16 @@ fn a_row_of_flips_in_a_turned_page_draws_the_same_whatever_came_before() {
         differ.iter().take(8).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_faded_parent_fades_a_card_turned_in_3d_inside_it() {
+    // The card is a layer of its own (turned); its parent row is a plain container at half
+    // opacity, so the card must draw at half strength too.
+    let ui = ui();
+    let card = scene_in(&ui, ui.el("face"), |row| row.style(Style::new().opacity(0.5)));
+    card.set_transform_3d(Transform3d::new().rotate_y(20.0));
+    let mut w = Window::new();
+    w.frame(&ui);
+    let [r, g, b, _] = w.px(150, 150);
+    assert!((90..=130).contains(&r) && g < 40 && b < 40, "half of red over black, got {r} {g} {b}");
+}
