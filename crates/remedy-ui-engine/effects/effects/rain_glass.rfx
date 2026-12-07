@@ -1,0 +1,65 @@
+// Rain on glass: a city at night out of focus behind a pane, with drops that sit, swell and
+// slide down leaving a thin wet trail, each one a little lens that shows the lights upside
+// down. Made to sit behind a whole window. The lights are drawn at a sixteenth of the
+// pixels (they are blur anyway) and the drops sample them.
+effect rain_glass(
+    color warm = #ffb45a,
+    color cool = #5aa8ff,
+    color back = #05080f,
+    float amount = 0.7 in 0..1,
+    float speed = 1.0 in 0..3,
+) {
+    fps 24;
+    scale 0.5;
+    still 3.0;
+
+    // Out-of-focus lights: discs on a grid, in two colours, drifting a little.
+    pass lights scale 0.25 {
+        let p = vec2(uv.x * aspect, uv.y) * 5.0;
+        var rgb = back.rgb;
+        for i in 0..2 {
+            let q = p * (1.0 + i * 0.7) + vec2(time * 0.03 * (i + 1.0), 0.0);
+            let c = floor(q);
+            let h = hash3(c + vec2(i * 17.0, 3.0));
+            let centre = c + vec2(0.2) + h.xy * 0.6;
+            let d = length(q - centre);
+            let r = 0.18 + h.z * 0.2;
+            let on = step(0.45, h.x);
+            let col = mix(cool.rgb, warm.rgb, step(0.5, h.y));
+            rgb += col * on * (1.0 - smoothstep(r * 0.15, r, d)) * (0.26 + h.z * 0.26);
+        }
+        out = vec4(rgb, 1.0);
+    }
+
+    pass glass {
+        let p = vec2(uv.x * aspect, uv.y);
+        var rgb = sample(lights, uv).rgb;
+        // Three sizes of drops: columns of cells, one drop per cell sliding down.
+        for i in 0..3 {
+            let cols = 9.0 + i * 7.0;
+            let q = p * cols;
+            let col = floor(q.x);
+            let h = hash3(vec2(col, 11.0 + i * 5.0));
+            let slide = fract(time * speed * (0.012 + 0.01 * h.x) * (1.0 + i * 0.5) + h.y);
+            let row = (1.0 - slide) * cols * 1.2 + h.z * 3.0;
+            let cell = vec2(fract(q.x) - 0.5 + (h.z - 0.5) * 0.3, q.y - row);
+            // The drop: a small ellipse; the trail: a thin line above it, fading.
+            let drop = length(vec2(cell.x * 1.0, cell.y * 0.75));
+            let radius = 0.21 + 0.08 * h.x;
+            let inside = 1.0 - smoothstep(radius * 0.8, radius, drop);
+            let trail = (1.0 - smoothstep(0.0, 0.02 + 0.01 * i, abs(cell.x))) * step(0.0, -cell.y) * exp(cell.y * 0.35) * 0.18;
+            let present = step(1.0 - amount, h.x * 0.5 + h.y * 0.5);
+            // A lens: the lights seen from the far side of the drop, turned over and
+            // magnified, with a bright rim and a glint on its upper left.
+            let o = vec2(cell.x, cell.y * 0.75) / radius;
+            let look = uv - o * (0.05 - 0.01 * i);
+            let lens = sample(lights, vec2(clamp(look.x, 0.0, 1.0), clamp(look.y, 0.0, 1.0))).rgb;
+            let rim = smoothstep(radius * 0.55, radius, drop) * (1.0 - smoothstep(radius, radius * 1.18, drop));
+            let glint = exp(-length(o - vec2(-0.4, -0.45)) * 7.0);
+            rgb = mix(rgb, lens * 2.2 + vec3(0.025, 0.03, 0.04), inside * present);
+            rgb += (vec3(0.09, 0.11, 0.15) * rim + vec3(0.5) * glint * inside) * present;
+            rgb += vec3(0.06, 0.08, 0.11) * trail * present;
+        }
+        out = vec4(rgb, 1.0);
+    }
+}

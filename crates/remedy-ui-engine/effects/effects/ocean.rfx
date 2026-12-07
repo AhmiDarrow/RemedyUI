@@ -1,0 +1,34 @@
+// Ocean: a dark, slow sea seen from above: long swells that lift the water from deep to
+// shallow teal, a web of caustic light drifting under the surface, and a soft sheen where
+// the swells catch the sky. Made to sit behind a whole window: calm, low contrast, cheap
+// (a quarter of the window's pixels, three octaves of noise, one cell search).
+effect ocean(
+    color deep = #04141c,
+    color shallow = #0f4c5c,
+    color light = #6fe0e8,
+    float swell = 0.6 in 0..1.5,
+    float caustics = 0.5 in 0..1.5,
+    float speed = 0.5 in 0..3,
+) {
+    fps 20;
+    scale 0.4;
+    still 4.0;
+
+    pass sea {
+        let p = vec2(uv.x * aspect, uv.y * 1.5) * 1.4;
+        let t = time * speed * 0.12;
+        // Long swells travelling one way, with a slower cross swell.
+        let h = fbm(p * 0.9 + vec2(t, t * 0.4), 3) * 0.7 + fbm(p * 1.9 + vec2(-t * 0.8, t * 1.1) + vec2(5.0, 2.0), 3) * 0.3;
+        var rgb = mix(deep.rgb, shallow.rgb, smoothstep(0.25, 0.75, h) * swell + 0.15);
+        // Caustics: light gathers where the cells of a distorted web meet.
+        let w = vec2(h - 0.5, fbm(p * 1.3 + vec2(3.0, -t), 3) - 0.5);
+        let c = voronoi(p * 3.4 + w * 1.6 + vec2(t * 2.0, t));
+        let c2 = voronoi(p * 5.1 - w * 1.2 + vec2(-t * 1.5, t * 2.5) + vec2(9.0, 4.0));
+        let web = (1.0 - smoothstep(0.0, 0.3, c.y - c.x)) * 0.65 + (1.0 - smoothstep(0.0, 0.3, c2.y - c2.x)) * 0.35;
+        rgb += light.rgb * web * web * caustics * 0.16 * (1.0 - uv.y * 0.5) * (0.5 + h);
+        // A sheen on the crests, stronger towards the horizon (the top).
+        let crest = smoothstep(0.62, 0.9, h);
+        rgb += light.rgb * crest * 0.14 * (0.4 + 0.6 * (1.0 - uv.y));
+        out = vec4(rgb, 1.0);
+    }
+}

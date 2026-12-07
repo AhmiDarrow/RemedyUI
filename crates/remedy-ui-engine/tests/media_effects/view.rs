@@ -270,3 +270,157 @@ fn a_still_frame_keeps_its_resolution_whatever_it_cost() {
     run(&ui, &mut t, 5);
     assert_eq!((view.stats().level, view.stats().frames), (0, 1), "{:?}", view.stats());
 }
+
+#[test]
+fn a_backdrop_fills_its_parent_and_follows_its_quality() {
+    use remedy_ui_engine::media_effects::{BackdropQuality, backdrop};
+    let ui = ui();
+    let Some(e) = library("aurora") else { unreachable!("aurora") };
+    let (el, b) = backdrop(&ui, Instance::new(e), BackdropQuality::High);
+    b.view().set_cpu_budget(Duration::from_secs(10));
+    ui.root().child(el.clone());
+    // It leaves the window's ambient policy alone: the rest of the app keeps its own rate.
+    assert_eq!(ui.ambient_policy().unfocused_fps, AmbientPolicy::default().unfocused_fps);
+    let mut t = Duration::ZERO;
+    run(&ui, &mut t, 10);
+    let r = el.bounds().unwrap_or_default();
+    assert_eq!((r.width(), r.height()), (320.0, 200.0), "fills the window");
+    // High: the effect's own rate (aurora, 20).
+    let before = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    let n = b.view().stats().frames - before;
+    assert!((19..=21).contains(&n), "{n} frames a second at High");
+    let high = b.view().stats().pixels;
+    // Low: at most 12 a second, at 60 % resolution.
+    b.set_quality(BackdropQuality::Low);
+    run(&ui, &mut t, 10);
+    let before = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    let n = b.view().stats().frames - before;
+    assert!((11..=13).contains(&n), "{n} frames a second at Low");
+    let low = b.view().stats().pixels;
+    assert!(low.0 < high.0 && low.1 < high.1, "{low:?} < {high:?}");
+    // Off: one still frame, then nothing.
+    b.set_quality(BackdropQuality::Off);
+    run(&ui, &mut t, 10);
+    let frames = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    assert_eq!(b.view().stats().frames, frames, "still");
+    assert!(b.view().stats().stills >= 1);
+    // Auto on the CPU renderer: the still frame too.
+    b.set_quality(BackdropQuality::Auto);
+    run(&ui, &mut t, 10);
+    let frames = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    assert_eq!(b.view().stats().frames, frames, "Auto holds still on the CPU renderer");
+    assert_eq!(BackdropQuality::parse(" low "), Some(BackdropQuality::Low));
+}
+
+#[test]
+fn a_paused_effect_holds_its_frame() {
+    let ui = ui();
+    let view = mount(&ui, "aurora");
+    let mut t = Duration::ZERO;
+    run(&ui, &mut t, 30);
+    let stills = view.stats().stills;
+    // Power saving with a policy that stills motion then: paused, not chosen still.
+    let mut p = AmbientPolicy::default();
+    p.power_saving_fps = Some(0);
+    ui.set_ambient_policy(p);
+    ui.set_power_saving(true);
+    run(&ui, &mut t, 60);
+    assert_eq!(view.stats().stills, stills, "held the moving frame, drew no still one");
+    assert!(items(&ui).iter().any(|i| matches!(i, Item::Image { .. })), "still placed");
+}
+
+#[test]
+fn a_backdrop_slows_down_while_nobody_is_there_and_draws_its_low_variant_at_low() {
+    use remedy_ui_engine::media_effects::{BackdropQuality, backdrop};
+    let ui = ui();
+    let Some(e) = library("fire") else { unreachable!("fire") };
+    let (el, b) = backdrop(&ui, Instance::new(e.clone()), BackdropQuality::High);
+    b.view().set_cpu_budget(Duration::from_secs(10));
+    ui.root().child(el);
+    let mut t = Duration::ZERO;
+    run(&ui, &mut t, 10);
+    let before = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    let busy = b.view().stats().frames - before;
+    assert!(busy >= 25, "{busy} frames a second while in use");
+    // Two minutes with no pointer or key input: at most 10 a second.
+    t += Duration::from_secs(120);
+    run(&ui, &mut t, 10);
+    let before = b.view().stats().frames;
+    run(&ui, &mut t, 60);
+    let idle = b.view().stats().frames - before;
+    assert!((1..=11).contains(&idle), "{idle} frames a second while idle");
+    // Low draws the Low variant (fewer noise octaves); High the effect as written.
+    b.set_quality(BackdropQuality::Low);
+    run(&ui, &mut t, 10);
+    assert!(!std::sync::Arc::ptr_eq(&b.view().effect(), &e), "Low draws the variant");
+    b.set_quality(BackdropQuality::High);
+    run(&ui, &mut t, 10);
+    assert!(std::sync::Arc::ptr_eq(&b.view().effect(), &e), "High draws the effect as written");
+}
+
+#[test]
+fn a_backdrop_holds_its_frame_in_the_background_while_other_ambient_motion_goes_on() {
+    use remedy_ui_engine::media_effects::{BackdropQuality, backdrop};
+    let ui = ui();
+    let Some(e) = library("aurora") else { unreachable!("aurora") };
+    let (el, b) = backdrop(&ui, Instance::new(e.clone()), BackdropQuality::High);
+    b.view().set_cpu_budget(Duration::from_secs(10));
+    // An ordinary effect beside it, on the same window.
+    let (other, other_view) = effect_view(&ui, Instance::new(e));
+    other_view.set_cpu_budget(Duration::from_secs(10));
+    ui.root().child(el);
+    ui.root().child(other);
+    let mut t = Duration::ZERO;
+    run(&ui, &mut t, 30);
+    ui.set_window_focused(false);
+    run(&ui, &mut t, 10);
+    let (b0, o0, stills) = (b.view().stats().frames, other_view.stats().frames, b.view().stats().stills);
+    run(&ui, &mut t, 60);
+    assert_eq!(b.view().stats().frames, b0, "the backdrop is held in the background");
+    assert_eq!(b.view().stats().stills, stills, "and holds its moving frame, not the still one");
+    let others = other_view.stats().frames - o0;
+    assert!((5..=11).contains(&others), "the other effect runs at the policy's {others} a second");
+    ui.set_window_focused(true);
+    run(&ui, &mut t, 60);
+    assert!(b.view().stats().frames > b0 + 10, "and goes on when the window has focus again");
+}
+
+#[test]
+fn an_apps_own_backdrop_effect_gets_a_low_variant_and_a_bad_one_is_an_error() {
+    use remedy_ui_engine::effects::Limits;
+    use remedy_ui_engine::media_effects::{BackdropQuality, backdrop_from_source};
+    let ui = ui();
+    let src = "effect mine { fps 20; scale 0.4; pass p { out = vec4(vec3(fbm(uv * 4.0, 5)), 1.0); } }";
+    let Ok((el, b)) = backdrop_from_source(&ui, src, &Limits::untrusted(), BackdropQuality::High) else {
+        unreachable!("compiles")
+    };
+    b.view().set_cpu_budget(Duration::from_secs(10));
+    ui.root().child(el);
+    let full = b.view().effect();
+    let mut t = Duration::ZERO;
+    run(&ui, &mut t, 10);
+    assert!(std::sync::Arc::ptr_eq(&b.view().effect(), &full), "High draws it as written");
+    b.set_quality(BackdropQuality::Low);
+    run(&ui, &mut t, 10);
+    assert!(!std::sync::Arc::ptr_eq(&b.view().effect(), &full), "Low draws the made variant");
+    // Errors name where; nothing panics, whatever the file holds.
+    for bad in
+        ["", "effect", "effect x { pass p { out = nope(1.0); } }", "\u{0}\u{1}garbage", &"x".repeat(200_000)]
+    {
+        let r = backdrop_from_source(&ui, bad, &Limits::untrusted(), BackdropQuality::Auto);
+        assert!(r.is_err(), "{:?}", bad.chars().take(20).collect::<String>());
+    }
+    if let Err(e) = backdrop_from_source(
+        &ui,
+        "effect x {\n pass p { out = nope(1.0); } }",
+        &Limits::untrusted(),
+        BackdropQuality::Auto,
+    ) {
+        assert!(e.to_string().contains("nope") || e.to_string().contains("line"), "{e}");
+    }
+}

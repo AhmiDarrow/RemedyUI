@@ -45,6 +45,11 @@ pub(crate) struct Tile {
     id: TextureId,
 }
 
+/// Binding ids of app textures a composite samples directly
+/// ([`CompositeOp::Texture`]): the registration id with the top bit set, apart from tiles
+/// (counting up from 1) and colour-matrix pictures (counting down from just under the top).
+const DIRECT_TEXTURES: u64 = 1 << 62;
+
 /// Tiles at most this many pixels on a side are rastered together in an atlas.
 const ATLAS_TILE: u32 = 256;
 /// Maximum width and height of an atlas page.
@@ -278,6 +283,44 @@ impl CompositeTarget for Recorder<'_> {
         self.scene.set_paint_transform(paint_transform);
         self.scene.fill_rect(part);
         self.scene.reset_paint_transform();
+    }
+    fn fill_texture(
+        &mut self,
+        texture: &crate::paint::ExternalTexture,
+        paint_transform: kurbo::Affine,
+        path: &kurbo::BezPath,
+        opacity: f32,
+        blend: crate::paint::Blend,
+    ) {
+        // A registration the app has dropped, or one of another size than the item says
+        // (its texture was made again), draws nothing until the next picture names it.
+        let Some(reg) = self.pictures.ctx.textures.get(texture.id) else { return };
+        if (reg.width, reg.height) != (texture.width, texture.height) {
+            return;
+        }
+        let id = TextureId(DIRECT_TEXTURES | texture.id);
+        self.bindings.insert(id, reg.view);
+        self.scene.set_paint(vello_gpu::Image {
+            image: ImageSource::external_texture(id, TextureRegion::Full, true),
+            sampler: ImageSampler { quality: ImageQuality::Medium, ..Default::default() },
+        });
+        use vello_gpu::peniko::{BlendMode, Compose, Mix};
+        let mode = match blend {
+            crate::paint::Blend::Normal => None,
+            crate::paint::Blend::Multiply => Some(BlendMode::from(Mix::Multiply)),
+            crate::paint::Blend::Screen => Some(BlendMode::from(Mix::Screen)),
+            crate::paint::Blend::Plus => Some(BlendMode::new(Mix::Normal, Compose::Plus)),
+        };
+        let group = mode.is_some() || opacity < 1.0;
+        if group {
+            self.scene.push_layer(Some(path), mode, (opacity < 1.0).then_some(opacity), None, None);
+        }
+        self.scene.set_paint_transform(paint_transform);
+        self.scene.fill_path(path);
+        self.scene.reset_paint_transform();
+        if group {
+            self.scene.pop_layer();
+        }
     }
     fn size(&self) -> (u16, u16) {
         (self.scene.width(), self.scene.height())

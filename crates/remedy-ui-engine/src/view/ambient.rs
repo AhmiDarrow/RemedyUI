@@ -195,6 +195,9 @@ pub(crate) struct AmbientState {
     pub(crate) policy: AmbientPolicy,
     pub(crate) focused: bool,
     pub(crate) power_saving: bool,
+    /// When the user last pointed or typed in the window (frame clock): ambient motion can
+    /// slow down while nobody is there ([`PaintCx::input_idle`]).
+    pub(crate) last_input: Duration,
     pub(crate) rate: remedy_ui_core::reactive::Signal<Option<AmbientRate>>,
     /// Painters due again, by when (frame clock).
     pub(crate) wakes: HashMap<ElementId, Duration>,
@@ -202,6 +205,9 @@ pub(crate) struct AmbientState {
     pub(crate) timer: Option<(u64, Duration)>,
     /// Painters waiting to be seen (or for ambient motion to resume).
     pub(crate) parked_paint: HashMap<ElementId, TickKind>,
+    /// Painters that hold still while the window is in the background (a backdrop), whatever
+    /// the policy's `unfocused_fps` says for the rest: they wait for focus to be drawn again.
+    pub(crate) needs_focus: std::collections::HashSet<ElementId>,
     /// Loops waiting the same way.
     pub(crate) parked: Vec<(ElementId, TickKind, Parked)>,
 }
@@ -214,10 +220,12 @@ impl Default for AmbientState {
             policy,
             focused: true,
             power_saving: false,
+            last_input: Duration::ZERO,
             rate: remedy_ui_core::reactive::Signal::new(policy.rate(a)),
             wakes: HashMap::new(),
             timer: None,
             parked_paint: HashMap::new(),
+            needs_focus: std::collections::HashSet::new(),
             parked: Vec::new(),
         }
     }
@@ -243,6 +251,14 @@ fn may_run(i: &Inner, kind: TickKind) -> bool {
 }
 
 impl Ui {
+    /// Notes that the user pointed or typed now.
+    pub(crate) fn note_input(&self) {
+        if let Ok(mut i) = self.0.try_borrow_mut() {
+            let now = i.clock.now();
+            i.ambient.last_input = now;
+        }
+    }
+
     /// Sets how much ambient motion this window may have (the runner sets the app's).
     pub fn set_ambient_policy(&self, policy: AmbientPolicy) {
         self.0.borrow_mut().ambient.policy = policy;
@@ -340,7 +356,8 @@ impl Ui {
                 if !i.els.contains_key(&id) {
                     continue;
                 }
-                if may_run(i, kind) && crate::view::frame::is_seen(i, id, window) {
+                let focus_ok = i.ambient.focused || !i.ambient.needs_focus.contains(&id);
+                if focus_ok && may_run(i, kind) && crate::view::frame::is_seen(i, id, window) {
                     paint.push(id);
                 } else {
                     i.ambient.parked_paint.insert(id, kind);
@@ -418,6 +435,8 @@ pub(crate) struct PaintAsk {
     pub(crate) ambient: bool,
     /// It got an ambient tick.
     pub(crate) ticked: bool,
+    /// It pauses while the window is in the background ([`PaintCx::ambient_while_focused`]).
+    pub(crate) focus_only: bool,
 }
 
 impl PaintCx<'_> {
@@ -453,6 +472,42 @@ impl PaintCx<'_> {
     /// scheduled while the element is not seen: it is drawn again when it shows.
     pub fn request_frame_in(&mut self, delay: Duration) {
         self.wake(delay);
+    }
+
+    /// Like [`PaintCx::ambient_at`], and paused while the window is in the background,
+    /// whatever the policy's `unfocused_fps` allows other ambient painters: the element holds
+    /// its frame and is drawn again when the window gets focus. For a backdrop, which should
+    /// not cost anything while nobody looks at the window, without stilling the rest of the
+    /// app's ambient motion.
+    pub fn ambient_while_focused(&mut self, fps: u32) -> Option<AmbientTick> {
+        self.ask.focus_only = true;
+        if !self.window_focused {
+            self.ask.ambient = true;
+            return None;
+        }
+        self.ambient_at(fps)
+    }
+
+    /// True while the window has focus.
+    pub fn window_focused(&self) -> bool {
+        self.window_focused
+    }
+
+    /// True when the window's ambient policy turns motion off on purpose (its Still mode),
+    /// rather than pausing it for a while (a background or hidden window, power saving).
+    pub fn motion_off(&self) -> bool {
+        self.motion_off
+    }
+
+    /// True while the system saves power (on battery or in a power-saver mode).
+    pub fn power_saving(&self) -> bool {
+        self.power_saving
+    }
+
+    /// How long since the user last pointed or typed in the window: ambient motion nobody is
+    /// watching closely can slow down.
+    pub fn input_idle(&self) -> Duration {
+        self.input_idle
     }
 
     fn wake(&mut self, d: Duration) {

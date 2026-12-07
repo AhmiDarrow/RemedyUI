@@ -44,6 +44,19 @@ pub trait CompositeTarget {
         exact: bool,
         part: &kurbo::Rect,
     );
+    /// Fills `path` with the pixels of the GPU texture `texture`, placed by
+    /// `paint_transform` and filtered; nothing on a target that cannot sample GPU textures
+    /// (the CPU compositor, which never sees one: its content reads effects back as images).
+    fn fill_texture(
+        &mut self,
+        texture: &crate::paint::ExternalTexture,
+        paint_transform: kurbo::Affine,
+        path: &kurbo::BezPath,
+        opacity: f32,
+        blend: crate::paint::Blend,
+    ) {
+        let _ = (texture, paint_transform, path, opacity, blend);
+    }
     /// The size of what the walk draws into, in its pixels.
     fn size(&self) -> (u16, u16);
     /// Draws a colour-matrix group, as [`Surface::color_matrix_group`](crate::render_cpu::Surface)
@@ -127,6 +140,7 @@ fn filter_end(all: &[CompositeOp], at: usize) -> usize {
                 depth = depth.saturating_sub(1);
             }
             CompositeOp::Tile { .. }
+            | CompositeOp::Texture { .. }
             | CompositeOp::Backdrop { .. }
             | CompositeOp::Fill { .. }
             | CompositeOp::Clear { .. } => {}
@@ -234,6 +248,7 @@ fn walk<T: CompositeTarget>(
                 | CompositeOp::PopFilter
                 | CompositeOp::PopProjection => skip -= 1,
                 CompositeOp::Tile { .. }
+                | CompositeOp::Texture { .. }
                 | CompositeOp::Backdrop { .. }
                 | CompositeOp::Fill { .. }
                 | CompositeOp::Clear { .. } => {}
@@ -480,6 +495,15 @@ fn walk<T: CompositeTarget>(
             CompositeOp::Clear { transform, rect, radii } => {
                 target.set_transform(shift * kaffine(*transform));
                 target.clear(&rounded(*rect, *radii));
+            }
+            CompositeOp::Texture { transform, rect, .. } if misses(transform.apply_rect(*rect), &areas) => {}
+            CompositeOp::Texture { texture, transform, rect, radii, opacity, blend } => {
+                target.set_transform(shift * kaffine(*transform));
+                let sx = f64::from(rect.width()) / f64::from(texture.width.max(1));
+                let sy = f64::from(rect.height()) / f64::from(texture.height.max(1));
+                let paint = kurbo::Affine::translate((f64::from(rect.min.x), f64::from(rect.min.y)))
+                    * kurbo::Affine::scale_non_uniform(sx, sy);
+                target.fill_texture(texture, paint, &rounded(*rect, *radii), *opacity, *blend);
             }
             CompositeOp::Tile { layer, key, transform, rect, raster_scale, area: part } => {
                 if misses(transform.apply_rect(*part), &areas) {

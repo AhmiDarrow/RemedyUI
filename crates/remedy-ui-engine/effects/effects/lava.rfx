@@ -1,0 +1,35 @@
+// Lava: slow blobs of molten wax rising and sinking in a dark lamp, merging and parting,
+// white-hot in the middle and red at the edge, with a warm halo on the glass. Made to sit
+// behind a whole window: dark and low contrast, a third of the pixels.
+effect lava(
+    color core = #ffd27a,
+    color body = #ff5a2a,
+    color edge = #8a1230,
+    color back = #12040f,
+    float blobs = 1.0 in 0..1,
+    float speed = 0.5 in 0..3,
+) {
+    fps 20;
+    scale 0.35;
+    still 5.0;
+
+    pass lamp {
+        let p = vec2(uv.x * aspect, uv.y);
+        var d = 10.0;
+        for i in 0..7 {
+            let h = hash3(vec2(i, 7.0));
+            let t = time * speed * 0.18 * (0.5 + h.x);
+            // Each blob rises, slows near the top and sinks again.
+            let rise = 0.5 - 0.5 * cos(t + h.z * tau);
+            let c = vec2((0.1 + 0.8 * h.y) * aspect + sin(t * 0.7 + h.z * tau) * 0.07, 1.05 - rise * 1.1);
+            d = smin(d, sd_circle(p - c, 0.08 + 0.09 * h.x * blobs), 0.16);
+        }
+        let inside = 1.0 - smoothstep(-0.012, 0.012, d);
+        let heat = clamp(-d * 7.0, 0.0, 1.0);
+        let wax = mix(edge.rgb, body.rgb, smoothstep(0.0, 0.4, heat));
+        let wax2 = mix(wax, core.rgb, smoothstep(0.45, 1.0, heat));
+        let halo = exp(-max(d, 0.0) * 9.0) * 0.32;
+        let glass = back.rgb + body.rgb * halo * 0.55 + vec3(0.02, 0.0, 0.02) * (1.0 - uv.y);
+        out = vec4(mix(glass, wax2 * 0.85, inside), 1.0);
+    }
+}
