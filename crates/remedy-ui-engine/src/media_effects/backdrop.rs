@@ -165,6 +165,7 @@ pub(crate) const OFF: Tier = Tier { resolution: 1.0, max_fps: 30, light: false, 
 
 /// What kind of GPU draws the effect, for Auto.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "media-effects-gpu"), allow(dead_code))]
 pub(crate) enum GpuClass {
     /// A discrete GPU.
     Discrete,
@@ -351,12 +352,15 @@ fn backdrop_with_low(
     if let Some(low) = low {
         view.set_variants(full, low);
     }
-    let el = el.grow(0.0).layout(|l| {
-        l.position = Position::Absolute;
-        l.inset = Insets::ZERO;
-        l.width = Length::Percent(1.0);
-        l.height = Length::Percent(1.0);
-    });
+    let el = el
+        .grow(0.0)
+        .layout(|l| {
+            l.position = Position::Absolute;
+            l.inset = Insets::ZERO;
+            l.width = Length::Percent(1.0);
+            l.height = Length::Percent(1.0);
+        })
+        .pass_through();
     let b = Backdrop { view, quality: Rc::new(Cell::new(quality)) };
     b.set_quality(quality);
     (el, b)
