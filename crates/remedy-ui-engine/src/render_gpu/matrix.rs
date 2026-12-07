@@ -217,12 +217,13 @@ impl MatrixPass {
     }
 }
 
-/// Paints `[x, y, w, h]` of `scene` (its own pixels, nothing transformed) with the texture
+/// Paints the picture (`size` at `origin` of `scene`, in its own pixels, nothing transformed;
+/// the origin may be past its edges) with the texture
 /// bound as `id`, one pixel for one.
-pub(crate) fn place(scene: &mut Scene, id: TextureId, [x, y, w, h]: [u16; 4]) {
+pub(crate) fn place(scene: &mut Scene, id: TextureId, origin: [i32; 2], [w, h]: [u16; 2]) {
     use vello_gpu::kurbo;
     use vello_gpu::peniko::{ImageQuality, ImageSampler};
-    let (x, y) = (f64::from(x), f64::from(y));
+    let (x, y) = (f64::from(origin[0]), f64::from(origin[1]));
     scene.set_transform(kurbo::Affine::IDENTITY);
     scene.set_paint(vello_gpu::Image {
         image: ImageSource::external_texture(id, TextureRegion::Full, true),

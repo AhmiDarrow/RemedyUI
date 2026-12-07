@@ -7,7 +7,7 @@ use crate::paint::FilterBudget;
 use remedy_ui_core::{Color, CornerRadii, Rect};
 use vello_cpu::kurbo;
 
-use crate::render_cpu::matrix::{Budget, picture_rect};
+use crate::render_cpu::matrix::{Budget, inside, picture_at, picture_rect};
 use crate::render_cpu::{kaffine, krect, rounded};
 
 /// The filter a layer is drawn through, as both renderers take it.
@@ -71,6 +71,23 @@ pub trait CompositeTarget {
     ) -> bool
     where
         Self: Sized;
+    /// [`color_matrix_group`](Self::color_matrix_group) for a picture `size` pixels big with its
+    /// corner at `origin`, which may lie past the target's edges (inside a filter group, which
+    /// reads what is drawn past them). False, without calling `draw`, when the target cannot
+    /// (the default): the walk then pictures only what lies on the target.
+    fn color_matrix_group_at(
+        &mut self,
+        origin: [i32; 2],
+        size: [u16; 2],
+        matrix: &remedy_ui_core::ColorMatrix,
+        draw: &mut dyn FnMut(&mut Self),
+    ) -> bool
+    where
+        Self: Sized,
+    {
+        let _ = (origin, size, matrix, draw);
+        false
+    }
     /// Draws a projected layer: the picture `draw` records (into a transparent target of
     /// `group.size`), mapped by `group.matrix` onto `group.rect` of this target. A target may
     /// keep the picture and skip `draw` while `group.ops` are unchanged. Nothing is drawn by
@@ -286,35 +303,59 @@ fn walk<T: CompositeTarget>(
             } if let Some(m) = matrices.admit(matrix) => {
                 let end = filter_end(all, first + k);
                 let left = areas.last().map_or(budget, |a| a.1);
-                // What of the group shows here, in the target's pixels.
-                let shown =
-                    region.intersect(areas.last().map_or(area, |a| a.0)).and_then(|r| r.intersect(area));
+                // What of the group shows here: as far as it is culled, which inside a filter
+                // group is the filter's whole region, past the target's edges, so the filter
+                // reads the same picture in every tile (cut at the target, a tile's edge would
+                // blur against nothing).
+                let shown = region.intersect(areas.last().map_or(area, |a| a.0));
                 let to_target = |r: Rect| {
                     let k = shift.transform_rect_bbox(krect(r));
                     Rect::new(k.x0 as f32, k.y0 as f32, k.x1 as f32, k.y1 as f32)
                 };
-                let Some(rect) = shown.and_then(|r| picture_rect(to_target(r), target.size())) else {
+                let Some((origin, size)) = shown.and_then(|r| picture_at(to_target(r))) else {
                     resume = end + 1 - first;
                     continue;
                 };
-                let [x, y, w, h] = rect;
-                // The picture's pixels, in device pixels: where the group's ops are culled.
-                let picture = shift.inverse().transform_rect_bbox(kurbo::Rect::new(
-                    f64::from(x),
-                    f64::from(y),
-                    f64::from(x) + f64::from(w),
-                    f64::from(y) + f64::from(h),
-                ));
-                let sub_area =
-                    Rect::new(picture.x0 as f32, picture.y0 as f32, picture.x1 as f32, picture.y1 as f32);
-                let sub_shift = kurbo::Affine::translate((-f64::from(x), -f64::from(y))) * shift;
                 let group = all.get(..end).unwrap_or(all);
+                // The group's ops drawn into its picture (`size` pixels, its corner at `origin`
+                // of the target).
+                let draw = |sub: &mut T, [x, y]: [i32; 2], [w, h]: [u16; 2], matrices: &mut Budget| {
+                    // The picture's pixels, in device pixels: where the group's ops are culled.
+                    let picture = shift.inverse().transform_rect_bbox(kurbo::Rect::new(
+                        f64::from(x),
+                        f64::from(y),
+                        f64::from(x) + f64::from(w),
+                        f64::from(y) + f64::from(h),
+                    ));
+                    let sub_area =
+                        Rect::new(picture.x0 as f32, picture.y0 as f32, picture.x1 as f32, picture.y1 as f32);
+                    let sub_shift = kurbo::Affine::translate((-f64::from(x), -f64::from(y))) * shift;
+                    // The picture is a target of its own: its layers start from none.
+                    walk(sub, group, first + k + 1, sub_area, left, true, sub_shift, background, 0, matrices);
+                };
                 matrices.depth += 1;
                 matrices.drawn += 1;
-                // The picture is a target of its own: its layers start from none.
-                let ok = target.color_matrix_group(rect, &m, &mut |sub| {
-                    walk(sub, group, first + k + 1, sub_area, left, true, sub_shift, background, 0, matrices);
-                });
+                let ok = match inside(origin, size, target.size()) {
+                    Some(rect) => {
+                        target.color_matrix_group(rect, &m, &mut |sub| draw(sub, origin, size, matrices))
+                    }
+                    None => {
+                        target.color_matrix_group_at(origin, size, &m, &mut |sub| {
+                            draw(sub, origin, size, matrices);
+                        }) || {
+                            // A target that pictures nothing past its edges: what lies on it.
+                            let on = shown.and_then(|r| r.intersect(area));
+                            match on.and_then(|r| picture_rect(to_target(r), target.size())) {
+                                Some([x, y, w, h]) => {
+                                    target.color_matrix_group([x, y, w, h], &m, &mut |sub| {
+                                        draw(sub, [i32::from(x), i32::from(y)], [w, h], matrices);
+                                    })
+                                }
+                                None => true,
+                            }
+                        }
+                    }
+                };
                 matrices.depth -= 1;
                 if ok {
                     resume = end + 1 - first;
