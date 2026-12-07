@@ -175,6 +175,42 @@ pub struct Theme {
     pub metrics: BTreeMap<String, f32>,
     /// Files the theme brings: a background image and its own fonts.
     pub assets: ThemeAssets,
+    /// A living picture the theme puts behind the whole window, if it has one. The person's
+    /// own backdrop setting wins over it.
+    pub backdrop: Option<ThemeBackdrop>,
+}
+
+/// The backdrop a theme asks for: an effect by name and, if it cares, how much it may cost.
+/// Names are data, not code: whoever applies the theme looks the effect up in the effects it
+/// has (a name it does not know draws nothing), and an unknown quality is Auto.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ThemeBackdrop {
+    /// The effect's name (`aurora`, `fire`, `nebula`, ...).
+    pub effect: String,
+    /// The quality's name (`auto`, `high`, `low`, `off`), or `None` for the person's own
+    /// choice (Auto unless they changed it).
+    pub quality: Option<String>,
+}
+
+impl ThemeBackdrop {
+    /// A backdrop of the effect named `effect`, at the person's own quality.
+    ///
+    /// ```
+    /// use remedy_ui_core::style::ThemeBackdrop;
+    /// let b = ThemeBackdrop::new("aurora").quality("low");
+    /// assert_eq!((b.effect.as_str(), b.quality.as_deref()), ("aurora", Some("low")));
+    /// ```
+    pub fn new(effect: impl Into<String>) -> Self {
+        ThemeBackdrop { effect: effect.into(), quality: None }
+    }
+
+    /// The same backdrop at the quality named `quality`.
+    #[must_use]
+    pub fn quality(mut self, quality: impl Into<String>) -> Self {
+        self.quality = Some(quality.into());
+        self
+    }
 }
 
 /// Files a theme brings with it. They are references, not loaded data: a path (relative to
@@ -268,6 +304,7 @@ impl Theme {
             metrics: BTreeMap::new(),
             heading_families: Vec::new(),
             assets: ThemeAssets::default(),
+            backdrop: None,
         }
     }
 

@@ -40,7 +40,7 @@ mod backdrop;
 #[cfg(feature = "media-effects-gpu")]
 mod present;
 
-pub use backdrop::{Backdrop, BackdropQuality, backdrop};
+pub use backdrop::{Backdrop, BackdropChoice, BackdropQuality, backdrop, backdrop_from_source, choose};
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -444,6 +444,10 @@ fn paint(shared: &Shared, cx: &mut PaintCx<'_>, on_gpu: bool) {
     let present_fps = if presents { fps_cap.clamp(effect_fps, 60) } else { effect_fps };
     let live = if !effect.animated || still_only || (!gpu_path && level >= LADDER.len()) {
         None
+    } else if tier.is_some() {
+        // A backdrop holds its frame while the window is in the background (the rest of the
+        // app's ambient motion follows the policy's own unfocused rate).
+        cx.ambient_while_focused(present_fps)
     } else {
         cx.ambient_at(present_fps)
     };

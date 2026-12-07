@@ -208,6 +208,7 @@ fn record(
     motion_off: bool,
     power_saving: bool,
     input_idle: std::time::Duration,
+    window_focused: bool,
 ) -> Recorded {
     let mut ask = crate::view::ambient::PaintAsk::default();
     let mut failed = None;
@@ -324,6 +325,7 @@ fn record(
             motion_off,
             power_saving,
             input_idle,
+            window_focused,
             ask: crate::view::ambient::PaintAsk::default(),
         };
         // A painter that panics is contained: its element is reported to its error
@@ -1617,6 +1619,7 @@ impl Ui {
         let motion_off = i.ambient.policy.mode == crate::view::AmbientMode::Off;
         let power_saving = i.ambient.power_saving;
         let input_idle = now.saturating_sub(i.ambient.last_input);
+        let window_focused = i.ambient.focused;
         let mut asks = Vec::new();
         for &id in &repaint {
             let key = chunk_key(&boxes, id);
@@ -1644,6 +1647,7 @@ impl Ui {
                 motion_off,
                 power_saving,
                 input_idle,
+                window_focused,
             );
             if let Some(why) = failed {
                 paint_failures.push((id, why));
@@ -1663,6 +1667,11 @@ impl Ui {
         // keeps frames coming.
         let window = Rect::from_origin_size(Point::ZERO, size);
         for (id, next, ask) in asks {
+            if ask.focus_only {
+                i.ambient.needs_focus.insert(id);
+            } else {
+                i.ambient.needs_focus.remove(&id);
+            }
             if !next && ask.wake_in.is_none() && !ask.ambient {
                 i.ambient.wakes.remove(&id);
                 continue;

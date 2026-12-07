@@ -19,9 +19,10 @@
 //! - **Its own frame rate**, at most the effect's (15 to 30 a second) and the window's ambient
 //!   rate, never every vsync.
 //! - **Pauses for free.** Minimized, covered and reduced motion draw nothing new (the window's
-//!   ambient policy); a backdrop also holds its frame while its window is in the background
-//!   ([`backdrop`] sets the window's ambient policy to pause there). A paused backdrop holds
-//!   the frame it showed, it does not jump.
+//!   ambient policy); a backdrop also holds its frame while its window is in the background,
+//!   on its own: the window's ambient policy is left alone, so the rest of the app's ambient
+//!   motion keeps its own unfocused rate. A paused backdrop holds the frame it showed, it does
+//!   not jump.
 //! - **Straight into the composite.** On the GPU renderer the backdrop's picture is the
 //!   whole of its layer, so the compositor samples it straight into the frame: a new effect
 //!   frame rasters no tiles, it only composites (the CPU renderer, which has no textures,
@@ -85,6 +86,65 @@ impl BackdropQuality {
     pub fn parse(s: &str) -> Option<BackdropQuality> {
         BackdropQuality::ALL.into_iter().find(|q| q.label().eq_ignore_ascii_case(s.trim()))
     }
+}
+
+/// Which backdrop to draw and at what quality, from a theme and the person's own settings
+/// ([`choose`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackdropChoice {
+    /// The built-in effect's name, or `None` for no backdrop (also when the name is not a
+    /// built-in effect).
+    pub effect: Option<String>,
+    /// The quality.
+    pub quality: BackdropQuality,
+}
+
+impl BackdropChoice {
+    /// The effect as an [`Instance`](crate::effects::Instance) for [`backdrop`], if there is
+    /// a backdrop to draw.
+    pub fn instance(&self) -> Option<crate::effects::Instance> {
+        let name = self.effect.as_deref()?;
+        Some(crate::effects::Instance::new(crate::effects::library(name)?))
+    }
+}
+
+/// Picks the backdrop for `theme`, where the person's own settings win: `effect` is their
+/// choice of effect by name (`None`: they have not chosen, so the theme's; `""`, `"none"` or
+/// `"off"`: no backdrop at all, whatever the theme says) and `quality` their choice of
+/// quality (`None`: the theme's, else Auto).
+///
+/// ```
+/// use remedy_ui_core::style::{Theme, ThemeBackdrop};
+/// use remedy_ui_engine::media_effects::{BackdropQuality, choose};
+///
+/// let mut theme = Theme::dark_forest();
+/// assert_eq!(choose(&theme, None, None).effect, None, "a plain theme has none");
+/// theme.backdrop = Some(ThemeBackdrop::new("aurora").quality("low"));
+/// let c = choose(&theme, None, None);
+/// assert_eq!((c.effect.as_deref(), c.quality), (Some("aurora"), BackdropQuality::Low));
+/// let mine = choose(&theme, Some("fire"), Some(BackdropQuality::High));
+/// assert_eq!((mine.effect.as_deref(), mine.quality), (Some("fire"), BackdropQuality::High));
+/// assert_eq!(choose(&theme, Some("none"), None).effect, None, "mine: none");
+/// ```
+pub fn choose(
+    theme: &remedy_ui_core::style::Theme,
+    effect: Option<&str>,
+    quality: Option<BackdropQuality>,
+) -> BackdropChoice {
+    let named = match effect {
+        Some(name) => Some(name.trim()),
+        None => theme.backdrop.as_ref().map(|b| b.effect.trim()),
+    };
+    let effect = named
+        .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("none") && !n.eq_ignore_ascii_case("off"))
+        .map(str::to_lowercase)
+        .filter(|n| crate::effects::library_source(n).is_some());
+    let quality = quality
+        .or_else(|| {
+            theme.backdrop.as_ref().and_then(|b| b.quality.as_deref()).and_then(BackdropQuality::parse)
+        })
+        .unwrap_or_default();
+    BackdropChoice { effect, quality }
 }
 
 /// What a fixed tier sets on the effect element.
@@ -229,16 +289,64 @@ impl Backdrop {
 
 /// A backdrop drawing `instance` at `quality`: an element that fills its parent (absolute),
 /// for the first child of the window's root (or of any container whose other children should
-/// draw over it). Also sets the window's ambient policy to pause ambient motion while the
-/// window is in the background (the backdrop holds its frame).
+/// draw over it). The backdrop holds its frame while the window is in the background; the
+/// window's ambient policy is left alone, so the rest of the app's ambient motion keeps its
+/// own unfocused rate.
 #[track_caller]
 pub fn backdrop(ui: &Ui, instance: Instance, quality: BackdropQuality) -> (El, Backdrop) {
     // The Low variant of a built-in effect, compiled once here.
-    let full = instance.effect().clone();
-    let low = crate::effects::library_source(&full.name)
+    let low = crate::effects::library_source(&instance.effect().name)
         .and_then(lite_source)
         .and_then(|src| crate::effects::Effect::compile(&src).ok())
         .map(std::sync::Arc::new);
+    backdrop_with_low(ui, instance, quality, low)
+}
+
+/// A backdrop drawing the effect in `.rfx` `source` (an app's own, or a person's file) at
+/// `quality`, compiled with `limits` ([`Limits::untrusted`](crate::effects::Limits::untrusted)
+/// for anything that is not the app's own). It gets everything a built-in backdrop has: the
+/// quality tiers, Auto, the cost budget that steps it down, the idle slowdown and a **Low
+/// variant** made from the source the way a built-in's is (its noise octaves cut to about
+/// 60 %; the rules are in the guide, `docs/effects/backdrops.md`).
+///
+/// A source that does not compile is an error to show, never a panic; a Low variant that does
+/// not compile is left out (Low then draws the effect as written, at Low's resolution and
+/// frame rate).
+///
+/// ```
+/// # fn build(ui: &remedy_ui_engine::view::Ui) {
+/// use remedy_ui_engine::effects::Limits;
+/// use remedy_ui_engine::media_effects::{BackdropQuality, backdrop_from_source};
+///
+/// let source = "effect glow { scale 0.4; pass p { out = vec4(0.1, 0.2, 0.3, 1.0) * fbm(uv * 4.0, 4); } }";
+/// match backdrop_from_source(ui, source, &Limits::untrusted(), BackdropQuality::Auto) {
+///     Ok((el, backdrop)) => { /* first child of the root: ui.root().child(el) */ }
+///     Err(why) => eprintln!("{why}"),
+/// }
+/// # }
+/// ```
+#[track_caller]
+pub fn backdrop_from_source(
+    ui: &Ui,
+    source: &str,
+    limits: &crate::effects::Limits,
+    quality: BackdropQuality,
+) -> Result<(El, Backdrop), crate::effects::CompileError> {
+    let full = crate::effects::Effect::compile_with(source, limits)?;
+    let low = lite_source(source)
+        .and_then(|lite| crate::effects::Effect::compile_with(&lite, limits).ok())
+        .map(std::sync::Arc::new);
+    Ok(backdrop_with_low(ui, Instance::new(full.shared()), quality, low))
+}
+
+#[track_caller]
+fn backdrop_with_low(
+    ui: &Ui,
+    instance: Instance,
+    quality: BackdropQuality,
+    low: Option<std::sync::Arc<crate::effects::Effect>>,
+) -> (El, Backdrop) {
+    let full = instance.effect().clone();
     let (el, view) = effect_view(ui, instance);
     if let Some(low) = low {
         view.set_variants(full, low);
@@ -249,9 +357,6 @@ pub fn backdrop(ui: &Ui, instance: Instance, quality: BackdropQuality) -> (El, B
         l.width = Length::Percent(1.0);
         l.height = Length::Percent(1.0);
     });
-    let mut policy = ui.ambient_policy();
-    policy.unfocused_fps = 0;
-    ui.set_ambient_policy(policy);
     let b = Backdrop { view, quality: Rc::new(Cell::new(quality)) };
     b.set_quality(quality);
     (el, b)

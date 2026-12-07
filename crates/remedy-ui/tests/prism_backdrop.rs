@@ -449,8 +449,17 @@ fn gpu_shots() {
     let Ok(ctx) = GpuContext::shared(&LadderOptions::default()) else { return };
     let _ = std::fs::create_dir_all(&dir);
     let (w, h) = (1280u32, 800u32);
-    for fx in ["aurora", "fire", "nebula", "mesh_gradient", "clouds"] {
-        for plain in [false, true] {
+    // PRISM_FX=a,b picks the effects; PRISM_ONLY_BACKDROP skips the plain copy; PRISM_BARE
+    // leaves the app's UI out, to see the effect alone.
+    let fxs: Vec<String> =
+        std::env::var("PRISM_FX").map(|v| v.split(',').map(str::to_owned).collect()).unwrap_or_else(|_| {
+            ["aurora", "fire", "nebula", "mesh_gradient", "clouds"].map(str::to_owned).to_vec()
+        });
+    let bare = std::env::var_os("PRISM_BARE").is_some();
+    let plains: &[bool] =
+        if std::env::var_os("PRISM_ONLY_BACKDROP").is_some() { &[false] } else { &[false, true] };
+    for fx in fxs.iter().map(String::as_str) {
+        for &plain in plains {
             let ui = Ui::new(
                 remedy_ui::style::Theme::dark_forest(),
                 remedy_ui::style::StyleSheet::new(),
@@ -458,15 +467,15 @@ fn gpu_shots() {
             );
             ui.set_gpu_rendering(true);
             let root = fill(ui.el("app")).style(Style::new().background(Color::rgb8(10, 16, 13)));
-            let e = library(fx).expect("effect");
+            let e = library(fx).unwrap_or_else(|| panic!("no effect {fx}"));
             let root = if plain {
                 let (el, v) = effect_view(&ui, Instance::new(e));
                 v.set_gpu_budget(Duration::from_secs(10));
-                root.child(fill(el)).child(app_ui(&ui))
+                if bare { root.child(fill(el)) } else { root.child(fill(el)).child(app_ui(&ui)) }
             } else {
                 let (el, b) = backdrop(&ui, Instance::new(e), BackdropQuality::High);
                 b.view().set_gpu_budget(Duration::from_secs(10));
-                root.child(el).child(app_ui(&ui))
+                if bare { root.child(el) } else { root.child(el).child(app_ui(&ui)) }
             };
             ui.root().child(root);
             let mut comp = Compositor::new(w, h, 1.0, ScrollPhysics::CLAMPED);

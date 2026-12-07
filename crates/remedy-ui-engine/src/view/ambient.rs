@@ -205,6 +205,9 @@ pub(crate) struct AmbientState {
     pub(crate) timer: Option<(u64, Duration)>,
     /// Painters waiting to be seen (or for ambient motion to resume).
     pub(crate) parked_paint: HashMap<ElementId, TickKind>,
+    /// Painters that hold still while the window is in the background (a backdrop), whatever
+    /// the policy's `unfocused_fps` says for the rest: they wait for focus to be drawn again.
+    pub(crate) needs_focus: std::collections::HashSet<ElementId>,
     /// Loops waiting the same way.
     pub(crate) parked: Vec<(ElementId, TickKind, Parked)>,
 }
@@ -222,6 +225,7 @@ impl Default for AmbientState {
             wakes: HashMap::new(),
             timer: None,
             parked_paint: HashMap::new(),
+            needs_focus: std::collections::HashSet::new(),
             parked: Vec::new(),
         }
     }
@@ -352,7 +356,8 @@ impl Ui {
                 if !i.els.contains_key(&id) {
                     continue;
                 }
-                if may_run(i, kind) && crate::view::frame::is_seen(i, id, window) {
+                let focus_ok = i.ambient.focused || !i.ambient.needs_focus.contains(&id);
+                if focus_ok && may_run(i, kind) && crate::view::frame::is_seen(i, id, window) {
                     paint.push(id);
                 } else {
                     i.ambient.parked_paint.insert(id, kind);
@@ -430,6 +435,8 @@ pub(crate) struct PaintAsk {
     pub(crate) ambient: bool,
     /// It got an ambient tick.
     pub(crate) ticked: bool,
+    /// It pauses while the window is in the background ([`PaintCx::ambient_while_focused`]).
+    pub(crate) focus_only: bool,
 }
 
 impl PaintCx<'_> {
@@ -465,6 +472,25 @@ impl PaintCx<'_> {
     /// scheduled while the element is not seen: it is drawn again when it shows.
     pub fn request_frame_in(&mut self, delay: Duration) {
         self.wake(delay);
+    }
+
+    /// Like [`PaintCx::ambient_at`], and paused while the window is in the background,
+    /// whatever the policy's `unfocused_fps` allows other ambient painters: the element holds
+    /// its frame and is drawn again when the window gets focus. For a backdrop, which should
+    /// not cost anything while nobody looks at the window, without stilling the rest of the
+    /// app's ambient motion.
+    pub fn ambient_while_focused(&mut self, fps: u32) -> Option<AmbientTick> {
+        self.ask.focus_only = true;
+        if !self.window_focused {
+            self.ask.ambient = true;
+            return None;
+        }
+        self.ambient_at(fps)
+    }
+
+    /// True while the window has focus.
+    pub fn window_focused(&self) -> bool {
+        self.window_focused
     }
 
     /// True when the window's ambient policy turns motion off on purpose (its Still mode),

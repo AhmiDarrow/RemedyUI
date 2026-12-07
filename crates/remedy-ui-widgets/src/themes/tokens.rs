@@ -13,6 +13,13 @@
 //! A theme's files are tokens too, as references (a path relative to the theme file, or a
 //! `data:` URI), never loaded here:
 //!
+//! A theme can ask for a living backdrop by effect name, and optionally a quality; the
+//! person's own setting wins:
+//!
+//! ```json
+//! { "backdrop": { "effect": { "$value": "aurora" }, "quality": { "$value": "low" } } }
+//! ```
+//!
 //! ```json
 //! { "asset": { "background": { "$type": "image", "$value": "images/waves.png" },
 //!              "font": { "Ocean": { "$type": "font", "$value": "fonts/Ocean-Regular.ttf" } } },
@@ -142,6 +149,16 @@ pub fn to_tokens(theme: &Theme) -> String {
         }
         if let Some(m) = doc.as_object_mut() {
             m.insert("asset".into(), Value::Object(assets));
+        }
+    }
+    if let Some(b) = &theme.backdrop {
+        let mut group = Map::new();
+        group.insert("effect".into(), json!({ "$type": "string", "$value": b.effect }));
+        if let Some(q) = &b.quality {
+            group.insert("quality".into(), json!({ "$type": "string", "$value": q }));
+        }
+        if let Some(m) = doc.as_object_mut() {
+            m.insert("backdrop".into(), Value::Object(group));
         }
     }
     serde_json::to_string_pretty(&doc).unwrap_or_default()
@@ -311,6 +328,29 @@ pub fn from_tokens(json: &str, base: &Theme) -> Result<Theme, TokenError> {
             t.assets.fonts.insert(k.clone(), read_reference(v, &format!("asset.font.{k}"))?);
         }
     }
+    if let Some(group) = doc.get("backdrop") {
+        let name = |key: &str| -> Result<Option<String>, TokenError> {
+            let path = format!("backdrop.{key}");
+            match group.get(key) {
+                None => Ok(None),
+                Some(v) => value(v)
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.len() <= 64)
+                    .map(|s| Some(s.to_owned()))
+                    .ok_or_else(|| bad(&path, "a name such as \"aurora\" (up to 64 characters)")),
+            }
+        };
+        t.backdrop = match name("effect")? {
+            // "none" is a theme that says it has no backdrop.
+            Some(effect) if !effect.eq_ignore_ascii_case("none") => {
+                let mut b = remedy_ui_core::style::ThemeBackdrop::new(effect);
+                b.quality = name("quality")?;
+                Some(b)
+            }
+            _ => None,
+        };
+    }
     if let Some(v) = doc.get("density") {
         t.density = value(v)
             .as_str()
@@ -361,6 +401,25 @@ mod tests {
         assert!(!to_tokens(&Theme::dark_forest()).contains("asset"), "no files, no group");
         assert!(matches!(
             from_tokens(r#"{ "asset": { "background": { "$value": "" } } }"#, &t),
+            Err(TokenError::Value { .. })
+        ));
+    }
+
+    #[test]
+    fn a_theme_can_name_a_backdrop() {
+        let mut t = Theme::dark_forest();
+        t.backdrop = Some(remedy_ui_core::style::ThemeBackdrop::new("aurora").quality("low"));
+        let file = to_tokens(&t);
+        assert!(file.contains("backdrop"), "{file}");
+        assert_eq!(from_tokens(&file, &Theme::dark_forest()).as_ref(), Ok(&t));
+        assert!(!to_tokens(&Theme::dark_forest()).contains("backdrop"), "none, no group");
+        // Quality is the person's unless the theme says.
+        let only = from_tokens(r#"{ "backdrop": { "effect": "fire" } }"#, &Theme::dark_forest());
+        assert_eq!(only.map(|t| t.backdrop), Ok(Some(remedy_ui_core::style::ThemeBackdrop::new("fire"))));
+        // A file can take the backdrop of its base away.
+        assert_eq!(from_tokens(r#"{ "backdrop": { "effect": "none" } }"#, &t).map(|t| t.backdrop), Ok(None));
+        assert!(matches!(
+            from_tokens(r#"{ "backdrop": { "effect": 3 } }"#, &t),
             Err(TokenError::Value { .. })
         ));
     }

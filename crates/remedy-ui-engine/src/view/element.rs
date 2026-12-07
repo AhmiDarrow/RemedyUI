@@ -60,6 +60,8 @@ pub struct PaintCx<'a> {
     pub(crate) power_saving: bool,
     /// How long since the last pointer or key input ([`PaintCx::input_idle`]).
     pub(crate) input_idle: std::time::Duration,
+    /// The window has focus ([`PaintCx::window_focused`]).
+    pub(crate) window_focused: bool,
     /// What the painter asked of the frame clock.
     pub(crate) ask: crate::view::ambient::PaintAsk,
 }
@@ -173,6 +175,7 @@ impl PaintCx<'_> {
                         motion_off: self.motion_off,
                         power_saving: self.power_saving,
                         input_idle: self.input_idle,
+                        window_focused: self.window_focused,
                         ask: crate::view::ambient::PaintAsk::default(),
                     };
                     f(&mut inner);
