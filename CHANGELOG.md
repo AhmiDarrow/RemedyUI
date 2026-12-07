@@ -8,6 +8,16 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+### Fixed
+
+- An HLS stream whose sound stops before its pictures (a silent tail longer than the
+  look-ahead, or a gap in the sound track) no longer stops a page's Media Source player
+  for good a little before the end: the stretch is filled with silent AAC frames, so the
+  stream plays out, ends, and what is next plays.
+- A page's Media Source player reaches the end of an HLS stream it has played for longer than
+  it keeps behind the playhead: dropping what had played reopened the media source after its
+  end was told, so the element waited at the last picture and never ended.
+
 ## [3.0.0] - 2026-12-06
 
 A major release for one engine-level change: the compositor's `CompositeOp` gained a variant,
