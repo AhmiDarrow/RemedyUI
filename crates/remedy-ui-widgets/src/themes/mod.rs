@@ -102,6 +102,8 @@ pub fn high_contrast(t: &Theme) -> Theme {
     c.panel = c.bg;
     c.card = c.bg.mix_oklab(c.text, 0.06);
     h.stroke = t.stroke.max(1.0) * 2.0;
+    // High contrast is plain: no picture moving behind the text.
+    h.backdrop = None;
     h
 }
 

@@ -413,4 +413,18 @@ impl Instance {
     pub fn version(&self) -> u64 {
         self.version
     }
+    /// The same parameters and textures on `effect`, a variant of this one with the same
+    /// declaration (a backdrop's Low variant): what does not line up keeps its default.
+    pub(crate) fn with_effect(&self, effect: Arc<Effect>) -> Instance {
+        let mut next = Instance::new(effect);
+        if next.values.len() == self.values.len() {
+            next.values.clone_from(&self.values);
+        }
+        if next.textures.len() == self.textures.len() {
+            next.textures.clone_from(&self.textures);
+        }
+        // Later than anything drawn for this one, so nothing kept for it is taken as current.
+        next.version = self.version + 1;
+        next
+    }
 }

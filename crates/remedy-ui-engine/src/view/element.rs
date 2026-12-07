@@ -54,6 +54,14 @@ pub struct PaintCx<'a> {
     pub(crate) ambient_rate: Option<crate::view::AmbientRate>,
     /// When this element last got an ambient tick.
     pub(crate) last_tick: Option<std::time::Duration>,
+    /// The window's ambient policy turns motion off on purpose (its Still mode).
+    pub(crate) motion_off: bool,
+    /// The system saves power (on battery, power saver), as last told.
+    pub(crate) power_saving: bool,
+    /// How long since the last pointer or key input ([`PaintCx::input_idle`]).
+    pub(crate) input_idle: std::time::Duration,
+    /// The window has focus ([`PaintCx::window_focused`]).
+    pub(crate) window_focused: bool,
     /// What the painter asked of the frame clock.
     pub(crate) ask: crate::view::ambient::PaintAsk,
 }
@@ -164,6 +172,10 @@ impl PaintCx<'_> {
                         // Cached art is a still picture: it never animates.
                         ambient_rate: None,
                         last_tick: None,
+                        motion_off: self.motion_off,
+                        power_saving: self.power_saving,
+                        input_idle: self.input_idle,
+                        window_focused: self.window_focused,
                         ask: crate::view::ambient::PaintAsk::default(),
                     };
                     f(&mut inner);

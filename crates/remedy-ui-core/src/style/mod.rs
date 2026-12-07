@@ -36,6 +36,7 @@ pub use resolve::{
 };
 pub use states::States;
 pub use theme::{
-    ColorRoles, Density, DerivedTokens, MotionTokens, Radii, Spacing, Theme, ThemeAssets, TypeScale,
+    ColorRoles, Density, DerivedTokens, MotionTokens, Radii, Spacing, Theme, ThemeAssets, ThemeBackdrop,
+    TypeScale,
 };
 pub use tokens::{ColorRef, ColorRole, Dp, Pad, RADIUS_FULL, Radius, Space, Style, TextRole};

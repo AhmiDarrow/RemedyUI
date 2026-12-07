@@ -1,0 +1,46 @@
+// Star drift: stars in three depths drifting slowly past, the near ones larger, brighter
+// and faster, each twinkling out of step, over a deep sky with a faint band of dust. Made
+// to sit behind a whole window. Stars sit on cells in window-independent units, so they
+// stay put as the window is resized.
+effect star_drift(
+    color sky_top = #03050f,
+    color sky_bottom = #0b1330,
+    color star = #f4f1ff,
+    color dust = #5a46a0,
+    float density = 1.0 in 0.2..3,
+    float drift = 1.0 in 0..4,
+    float twinkle = 0.7 in 0..1,
+) {
+    fps 20;
+    scale 0.6;
+    still 0.0;
+
+    fn layer(p: vec2, cell: float, threshold: float, depth: float) -> float {
+        // Each depth drifts sideways at its own speed (nearer ones faster).
+        let q = p + vec2(time * drift * depth * 6.0, time * drift * depth * 1.5);
+        let c = floor(q / cell);
+        let h = hash3(c);
+        let present = step(threshold, h.x);
+        let centre = (c + vec2(0.2) + h.yz * 0.6) * cell;
+        let d = length(q - centre);
+        let r = mix(0.9, 2.3, h.y * h.y) * (0.6 + depth * 0.5);
+        let tw = mix(1.0, 0.5 + 0.5 * sin(time * (1.0 + h.z * 2.5) + h.x * 40.0), twinkle);
+        return present * tw * (clamp(1.0 - d / r, 0.0, 1.0) + 0.3 * exp(-d / (r * 2.2))) * (0.5 + depth * 0.5);
+    }
+
+    // The band of dust has no edges, so a sixteenth of the pixels draws it the same.
+    pass band scale 0.25 {
+        let q = rotate(centered(uv), 0.45 + time * 0.002);
+        out = vec4(vec3(exp(-q.y * q.y * 14.0) * fbm(q * 3.5 + vec2(time * 0.01, 0.0), 3)), 1.0);
+    }
+
+    pass sky {
+        let p = uv * vec2(aspect, 1.0) * 700.0;
+        let d = 1.0 / density;
+        var s = layer(p, 14.0 * d, 0.90, 0.3);
+        s += layer(p + vec2(31.0, 17.0), 26.0 * d, 0.88, 0.65);
+        s += layer(p + vec2(7.0, 53.0), 52.0 * d, 0.84, 1.0) * 1.2;
+        let rgb = mix(sky_top.rgb, sky_bottom.rgb, uv.y) + dust.rgb * sample(band, uv).r * 0.55 + star.rgb * s;
+        out = vec4(rgb, 1.0);
+    }
+}

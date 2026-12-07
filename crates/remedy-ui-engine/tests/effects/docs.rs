@@ -5,7 +5,12 @@ use remedy_ui_engine::effects::Effect;
 
 #[test]
 fn the_reference_examples_compile() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/effects/rfx.md");
+    for (file, min) in [("rfx.md", 3), ("backdrops.md", 1)] {
+        examples_compile(&format!("{}/../../docs/effects/{file}", env!("CARGO_MANIFEST_DIR")), min);
+    }
+}
+
+fn examples_compile(path: &str, min: usize) {
     let doc = std::fs::read_to_string(path).unwrap_or_default();
     assert!(!doc.is_empty(), "{path} is readable");
     let mut blocks = 0;
@@ -28,5 +33,5 @@ fn the_reference_examples_compile() {
             unreachable!("a reference example does not compile: {e}\n{src}");
         }
     }
-    assert!(blocks >= 3, "found {blocks} examples");
+    assert!(blocks >= min, "found {blocks} examples in {path}");
 }

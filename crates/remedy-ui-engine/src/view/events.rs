@@ -186,6 +186,7 @@ impl Ui {
     /// Routes pointer input. Returns true when an element took it.
     pub fn pointer(&self, e: &PointerEvent) -> bool {
         let _events = remedy_ui_core::phase!("events", ui = self.id()).entered();
+        self.note_input();
         self.pointer_used(e.kind);
         self.0.borrow_mut().consumed = false;
         let tap = self.0.borrow().interceptor.clone();
@@ -471,6 +472,7 @@ impl Ui {
     /// [`Key::Back`] goes back.
     pub fn key(&self, e: &KeyEvent) -> bool {
         let _events = remedy_ui_core::phase!("events", ui = self.id()).entered();
+        self.note_input();
         if let Some(k) = self.menu_key(e)
             && self.offer_menu_key(&k)
         {
