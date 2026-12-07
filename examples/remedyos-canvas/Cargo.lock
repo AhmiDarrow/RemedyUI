@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-core"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "accesskit",
  "core_maths",
@@ -768,18 +768,18 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-engine"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "remedy-vello-cpu",
 ]
 
 [[package]]
 name = "remedy-ui-platform"
-version = "2.0.0"
+version = "3.0.0"
 
 [[package]]
 name = "remedy-ui-text"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "core_maths",
  "hashbrown",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-widgets"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "libm",
 ]
