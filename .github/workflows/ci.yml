@@ -1,9 +1,13 @@
-# GitHub Actions does not run on pushes or pull requests; this workflow only runs when started
-# by hand. The default run checks Linux and Windows, and the macOS-only input
-# selects native validation for the separate macOS release. See docs/RELEASING.md.
+# Runs the Linux and Windows check on every push to main and every pull request into main.
+# Started by hand, its inputs select native macOS validation for the separate macOS release,
+# a Windows probe or a fuzz run instead. See docs/RELEASING.md.
 name: CI
 
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       macos_only:
@@ -31,13 +35,19 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
 jobs:
   check:
-    if: ${{ !inputs.macos_only && inputs.windows_probe == '' && inputs.fuzz_seconds == '' }}
+    # Inputs are empty on push and pull_request, so those always run the full check.
+    if: ${{ !inputs.macos_only && (inputs.windows_probe || '') == '' && (inputs.fuzz_seconds || '') == '' }}
     strategy:
       fail-fast: false
       matrix:
