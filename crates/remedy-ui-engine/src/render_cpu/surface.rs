@@ -90,6 +90,25 @@ pub trait Surface {
     ) -> bool
     where
         Self: Sized;
+    /// [`color_matrix_group`](Self::color_matrix_group) for a picture `size` pixels big with its
+    /// corner at `origin`, which may lie past this surface's edges: inside a filter layer the
+    /// filter reads what is drawn past them (a blur near a tile's edge reads the next tile's
+    /// pixels), so the picture covers what the filter reads. False, without calling `draw`,
+    /// when the surface cannot (the default): the painter then pictures only what lies on the
+    /// surface.
+    fn color_matrix_group_at(
+        &mut self,
+        origin: [i32; 2],
+        size: [u16; 2],
+        matrix: &remedy_ui_core::ColorMatrix,
+        draw: &mut dyn FnMut(&mut Self),
+    ) -> bool
+    where
+        Self: Sized,
+    {
+        let _ = (origin, size, matrix, draw);
+        false
+    }
 }
 
 impl Surface for RenderContext {
@@ -149,11 +168,19 @@ impl Surface for RenderContext {
     }
     fn color_matrix_group(
         &mut self,
-        rect: [u16; 4],
+        [x, y, w, h]: [u16; 4],
         matrix: &remedy_ui_core::ColorMatrix,
         draw: &mut dyn FnMut(&mut Self),
     ) -> bool {
-        let [_, _, w, h] = rect;
+        self.color_matrix_group_at([i32::from(x), i32::from(y)], [w, h], matrix, draw)
+    }
+    fn color_matrix_group_at(
+        &mut self,
+        origin: [i32; 2],
+        [w, h]: [u16; 2],
+        matrix: &remedy_ui_core::ColorMatrix,
+        draw: &mut dyn FnMut(&mut Self),
+    ) -> bool {
         if w == 0 || h == 0 {
             return true;
         }
@@ -162,7 +189,7 @@ impl Surface for RenderContext {
         draw(self);
         let picture = std::mem::replace(self, outer);
         if let Some(pix) = crate::render_cpu::matrix::finish(self, picture, matrix) {
-            crate::render_cpu::matrix::place(self, ImageSource::Pixmap(Arc::new(pix)), rect);
+            crate::render_cpu::matrix::place(self, ImageSource::Pixmap(Arc::new(pix)), origin, [w, h]);
         }
         true
     }

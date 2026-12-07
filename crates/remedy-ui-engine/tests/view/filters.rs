@@ -454,3 +454,48 @@ fn a_colour_filter_takes_children_that_are_layers_of_their_own() {
     assert_eq!(frame.pixel(60, 60), Some(want), "the layer inside is recoloured by the compositor");
     assert_eq!(frame.pixel(190, 110), Some([255, 255, 255, 255]));
 }
+
+/// A blurred panel over a recoloured one over one flat colour, the window far larger than a
+/// compositor tile; with `layers`, the colour inside is an element of its own layer, so the
+/// compositor draws the filters (not the element's list). The rows the tiles meet on, drawn.
+fn matrix_in_blur(layers: bool) -> Frame {
+    let (w, h) = (600u32, 400u32);
+    let ui = ui();
+    let full = |el: remedy_ui_engine::view::El| {
+        el.layout(|l| {
+            l.width = Length::Px(600.0);
+            l.height = Length::Px(400.0);
+        })
+    };
+    let colour = full(ui.el("colour").style(Style::new().background(Color::rgb8(200, 160, 100))));
+    let colour = if layers { colour.isolate_paint() } else { colour };
+    let tinted =
+        full(ui.el("tinted").style(Style::new().color_matrix(ColorMatrix::brightness(0.5)))).child(colour);
+    let blurred = full(ui.el("blurred").style(Style::new().blur(6.0))).child(tinted);
+    ui.root().child(blurred);
+    let f = ui.frame(Size::new(w as f32, h as f32), 1.0);
+    let Some(tree) = f.layers else { unreachable!("a first frame has layers") };
+    let mut comp = Compositor::new(w, h, 1.0, ScrollPhysics::CLAMPED);
+    comp.commit(tree);
+    let plan = comp.frame(Duration::ZERO);
+    assert!(plan.raster.len() > 1, "the window is tiled");
+    let Ok(frame) = CpuCompositor::new().present(&plan, w, h, Color::BLACK) else { unreachable!("draws") };
+    frame
+}
+
+#[test]
+fn a_colour_filter_inside_a_blur_shows_no_tile_seams() {
+    for layers in [false, true] {
+        let frame = matrix_in_blur(layers);
+        // Away from the window's edges (where the blur fades into what is past them), one
+        // colour: on the rows and columns tiles meet on too.
+        let want = ColorMatrix::brightness(0.5).apply_premultiplied([200, 160, 100, 255]);
+        for y in [40, 255, 256, 300] {
+            for x in [40, 255, 256, 300, 511, 512, 560] {
+                let p = frame.pixel(x, y).unwrap_or([0; 4]);
+                let off = p.iter().zip(want).map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
+                assert!(off <= 2, "layers {layers}: ({x}, {y}) is {p:?}, not {want:?}: a tile seam");
+            }
+        }
+    }
+}

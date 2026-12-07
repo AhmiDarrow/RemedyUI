@@ -132,6 +132,52 @@ fn filtered_content_is_seamless_across_tiles() {
     assert!(visible * 1000 <= (w * h) as usize && worst <= 32);
 }
 
+/// The smallest and largest red value along row `y`, `inset` pixels in from each side.
+fn row_range(f: &Frame, y: u32, inset: u32) -> (u8, u8) {
+    (inset..f.width - inset)
+        .filter_map(|x| f.pixel(x, y).map(|p| p[0]))
+        .fold((u8::MAX, 0), |(lo, hi), v| (lo.min(v), hi.max(v)))
+}
+
+#[test]
+fn a_colour_matrix_inside_a_blur_is_seamless_across_tiles() {
+    // A blur over a colour-matrix group over one flat colour, the whole layer far larger
+    // than a tile: a tile's picture of the group has to reach as far past the tile as the blur
+    // reads, or every tile's edge blurs against nothing and the frame shows the tile grid.
+    let (w, h) = (600u32, 520u32);
+    let mut content = DisplayList::new();
+    content.push_filter(Filter::Blur { radius: 6.0 });
+    content.push_filter(Filter::ColorMatrix { matrix: ColorMatrix::brightness(0.5) });
+    content.fill_rect(Rect::new(-40.0, -40.0, 640.0, 560.0), Brush::Solid(Color::rgb8(200, 160, 100)));
+    content.pop_filter();
+    content.pop_filter();
+    let tree =
+        LayerTree::new(vec![Layer::new(LayerId(1), Rect::new(0.0, 0.0, 600.0, 520.0), content.clone())]);
+    let mut comp = Compositor::new(w, h, 1.0, ScrollPhysics::CLAMPED);
+    comp.commit(tree);
+    let plan = comp.frame(Duration::ZERO);
+    assert!(plan.raster.len() > 1, "the layer is tiled");
+    let direct = CpuRenderer::new().render(&content, w, h, 1.0, Color::BLACK);
+    let gpu_direct = gpu().render(&content, w, h, 1.0, Color::BLACK);
+    let cpu = CpuCompositor::new().present(&plan, w, h, Color::BLACK);
+    let mut gc = GpuCompositor::new(gpu(), LadderOptions::default());
+    let g = gc.present_to_frame(&plan, w, h, Color::BLACK);
+    let (Ok(direct), Ok(gpu_direct), Ok(cpu), Ok(g)) = (direct, gpu_direct, cpu, g) else {
+        unreachable!("all draw")
+    };
+    // One flat colour, blurred: the same everywhere, on every path.
+    for (name, f) in [("CPU", &direct), ("GPU", &gpu_direct), ("CPU tiles", &cpu), ("GPU tiles", &g)] {
+        for y in [8, 255, 256, 260] {
+            let (lo, hi) = row_range(f, y, 8);
+            assert!(hi - lo <= 2, "{name}: row {y} is flat ({lo}..{hi}), no tile seams");
+        }
+    }
+    let (n, worst) = differing(&direct, &cpu, 2);
+    assert_eq!(n, 0, "CPU tiles match drawing the whole list at once (worst {worst})");
+    let (visible, worst) = differing(&cpu, &g, 8);
+    assert!(visible == 0, "GPU tiles match the CPU's ({visible} differ, worst {worst})");
+}
+
 #[test]
 fn an_asymmetric_box_shadow_matches_across_tile_edges() {
     let (w, h) = (320, 280);

@@ -120,11 +120,19 @@ impl Surface for GpuScene<'_> {
     }
     fn color_matrix_group(
         &mut self,
-        rect: [u16; 4],
+        [x, y, w, h]: [u16; 4],
         matrix: &remedy_ui_core::ColorMatrix,
         draw: &mut dyn FnMut(&mut Self),
     ) -> bool {
-        let [_, _, w, h] = rect;
+        self.color_matrix_group_at([i32::from(x), i32::from(y)], [w, h], matrix, draw)
+    }
+    fn color_matrix_group_at(
+        &mut self,
+        origin: [i32; 2],
+        [w, h]: [u16; 2],
+        matrix: &remedy_ui_core::ColorMatrix,
+        draw: &mut dyn FnMut(&mut Self),
+    ) -> bool {
         if w == 0 || h == 0 {
             return true;
         }
@@ -140,7 +148,7 @@ impl Surface for GpuScene<'_> {
             let id = self.images.fresh_id();
             self.images.bind_external(id, texture.create_view(&wgpu::TextureViewDescriptor::default()));
             self.pictures.push(id);
-            crate::render_gpu::matrix::place(&mut self.scene, id, rect);
+            crate::render_gpu::matrix::place(&mut self.scene, id, origin, [w, h]);
         }
         true
     }

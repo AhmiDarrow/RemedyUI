@@ -126,9 +126,40 @@ pub(crate) fn picture_rect(drawn: Rect, size: (u16, u16)) -> Option<[u16; 4]> {
     (x1 > x0 && y1 > y0).then_some([x0 as u16, y0 as u16, (x1 - x0) as u16, (y1 - y0) as u16])
 }
 
-/// Fills `[x, y, w, h]` of `s` with `source`'s pixels, one for one.
-pub(crate) fn place<S: Surface>(s: &mut S, source: ImageSource, [x, y, w, h]: [u16; 4]) {
-    let (x, y) = (f64::from(x), f64::from(y));
+/// The whole pixels a group drawing over `drawn` (target pixels) is pictured in, which may
+/// reach past the target's edges (inside a filter, the group is drawn as far as the filter
+/// reads): its corner on the grid, and its size. `None` when it draws nothing, or when the
+/// picture would be larger than a picture can be.
+pub(crate) fn picture_at(drawn: Rect) -> Option<([i32; 2], [u16; 2])> {
+    let r = drawn;
+    if r.is_empty()
+        || !(r.min.x.is_finite() && r.min.y.is_finite() && r.max.x.is_finite() && r.max.y.is_finite())
+    {
+        return None;
+    }
+    let x0 = (r.min.x / GRID).floor() * GRID;
+    let y0 = (r.min.y / GRID).floor() * GRID;
+    let (w, h) = ((r.max.x.ceil() - x0), (r.max.y.ceil() - y0));
+    let max = f32::from(vello_cpu::RenderContext::MAX_WIDTH.min(vello_cpu::RenderContext::MAX_HEIGHT));
+    let fits = |v: f32| v > 0.0 && v <= max;
+    let corner = |v: f32| v.abs() <= i32::MAX as f32 / 2.0;
+    (fits(w) && fits(h) && corner(x0) && corner(y0)).then_some(([x0 as i32, y0 as i32], [w as u16, h as u16]))
+}
+
+/// The picture `(origin, size)` as `[x, y, width, height]` when it lies wholly inside a `size`
+/// target.
+pub(crate) fn inside(origin: [i32; 2], size: [u16; 2], target: (u16, u16)) -> Option<[u16; 4]> {
+    let x = u16::try_from(origin[0]).ok()?;
+    let y = u16::try_from(origin[1]).ok()?;
+    (u32::from(x) + u32::from(size[0]) <= u32::from(target.0)
+        && u32::from(y) + u32::from(size[1]) <= u32::from(target.1))
+    .then_some([x, y, size[0], size[1]])
+}
+
+/// Fills the picture's pixels of `s` (`size` at `origin`, which may be past its edges) with
+/// `source`'s pixels, one for one.
+pub(crate) fn place<S: Surface>(s: &mut S, source: ImageSource, origin: [i32; 2], [w, h]: [u16; 2]) {
+    let (x, y) = (f64::from(origin[0]), f64::from(origin[1]));
     s.set_transform(kurbo::Affine::IDENTITY);
     s.set_paint(vello_cpu::Image {
         image: source,

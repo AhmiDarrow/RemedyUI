@@ -744,6 +744,25 @@ impl Painter {
         s.reset_paint_transform();
     }
 
+    /// Draws `inner` (a colour-matrix group's run, through `t`) into its picture `sub`: `size`
+    /// pixels with its corner at `origin` of the surface around it.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_picture<S: Surface>(
+        &mut self,
+        sub: &mut S,
+        inner: &[Item],
+        t: Affine,
+        origin: [i32; 2],
+        [w, h]: [u16; 2],
+        groups: usize,
+        left: FilterBudget,
+    ) {
+        let shift = Affine::translate(remedy_ui_core::Vec2::new(-(origin[0] as f32), -(origin[1] as f32)));
+        let area = Rect::new(0.0, 0.0, f32::from(w), f32::from(h));
+        // The picture is a surface of its own: its layers start from none.
+        self.draw_items(sub, inner, t.then(shift), Some(area), groups + 1, 0, left, true);
+    }
+
     /// Draws `items` through `base`. `outer_groups` is how many opacity, blend or filter
     /// groups are open around them (LCD text inside one falls back to grayscale), and
     /// `depth` how many surface layers, and `budget` what the filters around them leave the
@@ -931,23 +950,38 @@ impl Painter {
                     let inner = items.get(i + 1..end).unwrap_or(&[]);
                     let (sw, sh) = s.size();
                     let target = Rect::new(0.0, 0.0, f32::from(sw), f32::from(sh));
-                    let drawn =
-                        matrix::drawn_box(inner, t, cull.and_then(|c| c.intersect(target)).unwrap_or(target));
-                    let Some(rect) = drawn.and_then(|d| matrix::picture_rect(d, s.size())) else {
+                    // Pictured as far as it is culled: inside a filter, past the surface's edges as
+                    // far as the filter reads, so a blur around it reads the same picture in every
+                    // tile (cut at the surface, a tile's edge would blur against nothing).
+                    let drawn = matrix::drawn_box(inner, t, cull.unwrap_or(target));
+                    let Some((origin, size)) = drawn.and_then(matrix::picture_at) else {
                         // Nothing of it shows here.
                         resume = end + 1;
                         continue;
                     };
-                    let [x, y, w, h] = rect;
-                    let shift = Affine::translate(remedy_ui_core::Vec2::new(-f32::from(x), -f32::from(y)));
-                    let (sub_base, sub_area) =
-                        (t.then(shift), Rect::new(0.0, 0.0, f32::from(w), f32::from(h)));
                     self.matrices.depth += 1;
                     self.matrices.drawn += 1;
-                    let ok = s.color_matrix_group(rect, &m, &mut |sub| {
-                        // The picture is a surface of its own: its layers start from none.
-                        self.draw_items(sub, inner, sub_base, Some(sub_area), groups + 1, 0, left, true);
-                    });
+                    let ok = match matrix::inside(origin, size, s.size()) {
+                        Some(rect) => s.color_matrix_group(rect, &m, &mut |sub| {
+                            self.draw_picture(sub, inner, t, origin, size, groups, left);
+                        }),
+                        None => {
+                            s.color_matrix_group_at(origin, size, &m, &mut |sub| {
+                                self.draw_picture(sub, inner, t, origin, size, groups, left);
+                            }) || {
+                                // A surface that pictures nothing past its edges: what lies on it.
+                                match drawn.and_then(|d| matrix::picture_rect(d, s.size())) {
+                                    Some([x, y, w, h]) => {
+                                        s.color_matrix_group([x, y, w, h], &m, &mut |sub| {
+                                            let at = [i32::from(x), i32::from(y)];
+                                            self.draw_picture(sub, inner, t, at, [w, h], groups, left);
+                                        })
+                                    }
+                                    None => true,
+                                }
+                            }
+                        }
+                    };
                     self.matrices.depth -= 1;
                     if ok {
                         resume = end + 1;
