@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-remedy"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "base64",
  "bytes",
@@ -4002,7 +4002,7 @@ checksum = "05f62ebc12920bf41b9edfbc6256f2b79ec5c970b593b7e6f9d8dbf2aa40c1a2"
 
 [[package]]
 name = "remedy-ui"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "js-sys",
  "png",
@@ -4030,7 +4030,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-bridge-web"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "js-sys",
  "remedy-ui",
@@ -4043,11 +4043,11 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-build"
-version = "3.0.0"
+version = "3.0.1"
 
 [[package]]
 name = "remedy-ui-core"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -4068,7 +4068,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-engine"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "ash",
  "fluent-bundle",
@@ -4104,14 +4104,14 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-fonts"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "read-fonts 0.47.0",
 ]
 
 [[package]]
 name = "remedy-ui-fonts-cjk"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "read-fonts 0.47.0",
  "remedy-ui-fonts",
@@ -4120,7 +4120,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-macros"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -4131,7 +4131,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-media"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "flate2",
  "gif",
@@ -4160,7 +4160,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-media-playback"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "js-sys",
  "libloading",
@@ -4189,7 +4189,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-platform"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "accesskit_android",
  "accesskit_winit",
@@ -4249,7 +4249,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-text"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "core_maths",
  "fontique",
@@ -4273,7 +4273,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-widgets"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "base64",
  "encoding_rs",
@@ -4313,7 +4313,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-ui-widgets-term"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "base64",
  "remedy-ui-core",
@@ -4789,9 +4789,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -6896,7 +6896,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "flate2",
  "serde_json",

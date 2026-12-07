@@ -8,6 +8,8 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-07
+
 ### Fixed
 
 - An HLS stream whose sound stops before its pictures (a silent tail longer than the
@@ -17,6 +19,8 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 - A page's Media Source player reaches the end of an HLS stream it has played for longer than
   it keeps behind the playhead: dropping what had played reopened the media source after its
   end was told, so the element waited at the last picture and never ended.
+- `serde_json` is 1.0.157 (was 1.0.154), which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650
+  (`RawValue` read from a `Map` skipped validation; a crafted value could overflow the stack).
 
 ## [3.0.0] - 2026-12-06
 

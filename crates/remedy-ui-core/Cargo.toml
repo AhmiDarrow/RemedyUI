@@ -23,7 +23,7 @@ reactive-persist = ["dep:serde", "dep:serde_json", "dep:wasm-bindgen", "dep:web-
 accesskit = { version = "=0.25.2" }
 raw-window-handle = { version = "=0.6.2" }
 serde = { version = "=1.0.229", optional = true }
-serde_json = { version = "=1.0.154", optional = true }
+serde_json = { version = "=1.0.157", optional = true }
 stacker = { version = "=0.1.25" }
 taffy = { version = "=0.15.1", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size"] }
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
@@ -39,7 +39,7 @@ tracing = { version = "=0.1.44", default-features = false, optional = true }
 spin = { version = "=0.9.9", default-features = false, features = ["once"] }
 accesskit_consumer = { version = "=0.39.2" }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154" }
+serde_json = { version = "=1.0.157" }
 remedy-ui-core = { path = ".", features = ["reactive-persist"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
