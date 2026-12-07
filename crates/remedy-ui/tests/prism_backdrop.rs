@@ -2,7 +2,7 @@
 //! behind a whole app UI (a FreeSpeak-like layout: sidebar list, header, message cards, an
 //! input bar), on the CPU and GPU renderers, against the same UI on a static background.
 //!
-//! `cargo test --release -p remedy-ui --features effects --test prism_backdrop -- --nocapture --test-threads 1`
+//! `cargo test --release -p remedy-ui --features effects --test prism_backdrop -- --ignored --nocapture --test-threads 1`
 
 #![allow(
     clippy::expect_used,
@@ -311,6 +311,7 @@ fn effects() -> Vec<&'static str> {
 }
 
 #[test]
+#[ignore = "measurement harness that asserts nothing; run it in release with --ignored"]
 fn cpu_renderer() {
     for size in SIZES {
         let (w, h) = (size.0 as u32, size.1 as u32);
@@ -349,6 +350,7 @@ fn cpu_renderer() {
 }
 
 #[test]
+#[ignore = "measurement harness that asserts nothing; run it in release with --ignored"]
 fn gpu_renderer() {
     use remedy_ui_engine::render_gpu::{GpuCompositor, GpuContext, GpuRenderer, LadderOptions, wgpu};
     let Ok(ctx) = GpuContext::shared(&LadderOptions::default()) else {
@@ -403,6 +405,7 @@ fn gpu_renderer() {
 }
 
 #[test]
+#[ignore = "measurement harness that asserts nothing; run it in release with --ignored"]
 fn effect_costs() {
     use remedy_ui::effects::ir::StageKind;
     for name in [
@@ -443,6 +446,7 @@ fn effect_costs() {
 /// cubic stretch, blended frames, dither) and of the same effect placed plainly (bilinear
 /// stretch, no dither), as raw PPM pictures, for looking at banding and softness.
 #[test]
+#[ignore = "measurement harness that asserts nothing; run it in release with --ignored"]
 fn gpu_shots() {
     use remedy_ui_engine::render_gpu::{GpuCompositor, GpuContext, GpuRenderer, LadderOptions};
     let Some(dir) = std::env::var_os("PRISM_SHOTS").map(std::path::PathBuf::from) else { return };
