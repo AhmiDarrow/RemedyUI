@@ -8,6 +8,55 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-06
+
+A major release for one engine-level change: the compositor's `CompositeOp` gained a variant,
+which `cargo xtask semver` counts as breaking against 2.0.2. Apps built on RemedyUI need no
+change. Compositor backends outside RemedyUI that match `compositor::CompositeOp` exhaustively
+add `CompositeOp::Texture`. `CompositeTarget::fill_texture` has a default, so other backends
+build unchanged. Nothing was removed or renamed, so no `cargo remedy migrate` step is needed.
+
+### Added
+
+- Backdrops: an animated effect behind a whole window's UI, cheap enough to leave on.
+  `media_effects::backdrop(ui, instance, quality)` (`remedy_ui::effects::backdrop`) gives an
+  element that fills its parent without taking room from the layout; made the first child of
+  the root, everything after it draws on top and clicks pass through it. It renders at the
+  effect's own resolution and
+  rate on its own compositor layer, so an effect frame never repaints the UI above it, and a
+  present pass scales it up (cubic), blends between effect frames and dithers away banding.
+  - `BackdropQuality` Auto, High, Low and Off (`label`, `parse`, `ALL` for a settings page).
+    Auto picks by GPU: High on a discrete GPU, a lighter tier on an integrated one, Low when
+    saving power, and the still frame on a software adapter or the CPU renderer. Low draws
+    the effect's Low variant, which sums fewer noise octaves.
+  - A backdrop holds its frame while its window is unfocused, minimized or covered, and slows
+    to 10 fps after a minute without input and 5 fps after five, without changing the
+    app-wide ambient policy.
+  - Custom effects get a Low variant too: `media_effects::backdrop_from_source` and
+    `backdrop_with_low` compile an app's own `.rfx`.
+  - Themes can carry one: `Theme.backdrop` and a `backdrop` token in the theme tokens JSON
+    (cleared by high contrast); `media_effects::choose(theme, user)` lets the user's setting
+    win.
+  - Five new built-in effects (43 in all): `ocean`, `star_drift`, `rain_glass`, `lava` and
+    `forest_glow`. The guide is `docs/effects/backdrops.md`.
+- `EffectView::set_resolution`, `set_max_fps`, `set_still` and `set_light`; `PaintCx` tells
+  painters `motion_off()`, `power_saving()`, `input_idle()` and `window_focused`.
+- The compositor draws a layer that is exactly one GPU texture straight into the frame, with
+  no tiles (`CompositeOp::Texture`, `CompositeTarget::fill_texture`).
+
+### Changed
+
+- An effect whose motion is paused (a background or hidden window, power saving) keeps its
+  latest moving frame instead of jumping to the still frame. Motion turned off on purpose
+  (the Still policy, reduced motion, `set_still`) still shows the still frame.
+- CI runs the Linux and Windows check on every pull request into `main` and every push to it.
+
+### Fixed
+
+- A select that outlived the scope owning its open flag (a bind that re-ran and left the
+  button in the tree) no longer panics when pressed, and its menu opens.
+- `cargo doc --workspace` no longer warns about dead code on some feature subsets.
+
 ## [2.0.2] - 2026-12-06
 
 ### Fixed
