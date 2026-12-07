@@ -13,7 +13,8 @@ Run the merge checks before integrating changes. macOS artifacts follow a separa
 
 ## Before every merge
 
-GitHub Actions runs only when started by hand (`.github/workflows/ci.yml`), so these run
+GitHub Actions (`.github/workflows/ci.yml`) runs the Linux and Windows check on every push to
+`main` and every pull request into it. It does not cover everything below, so these also run
 locally, from the repository root:
 
 - `cargo fmt --all -- --check`
