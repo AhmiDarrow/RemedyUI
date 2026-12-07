@@ -109,6 +109,79 @@ fn a_turned_card_is_drawn_projected() {
     assert!(!is_red(w.px(110, 150)), "and so does its left");
 }
 
+/// A 100 × 80 clipping frame at (100, 110) in the window holding a red card its size; and
+/// the card.
+fn clipped_card(ui: &Ui) -> El {
+    let card = sized(ui.el("card"), 100.0, 80.0).style(Style::new().background(RED));
+    let frame = sized(ui.el("frame"), 100.0, 80.0).clip().child(card.clone());
+    let row = ui.el("row").row().child(sized(ui.el("spacer"), 100.0, 1.0)).child(frame);
+    ui.root().child(ui.el("column").column().child(sized(ui.el("spacer"), 1.0, 110.0)).child(row));
+    card
+}
+
+/// The frame drawn through the compositor by the CPU and the GPU renderers.
+fn both_renderers(ui: &Ui) -> (Frame, Frame) {
+    use remedy_ui_engine::render_gpu::{GpuCompositor, GpuContext, GpuRenderer, LadderOptions};
+    let f = ui.frame(SIZE, 1.0);
+    let mut comp = Compositor::new(W, H, 1.0, ScrollPhysics::CLAMPED);
+    if let Some(l) = f.layers {
+        comp.commit(l);
+    }
+    let plan = comp.frame(Duration::ZERO);
+    let cpu = CpuCompositor::new().present(&plan, W, H, Color::BLACK).unwrap_or_else(|e| unreachable!("{e}"));
+    let ctx = GpuContext::new(&LadderOptions::default()).unwrap_or_else(|e| unreachable!("{e}"));
+    let mut gpu = GpuCompositor::new(GpuRenderer::new(ctx, None), LadderOptions::default());
+    let g = gpu.present_to_frame(&plan, W, H, Color::BLACK).unwrap_or_else(|e| unreachable!("{e}"));
+    (cpu, g)
+}
+
+#[test]
+fn a_clipping_parent_clips_a_child_moved_in_3d() {
+    let ui = ui();
+    let card = clipped_card(&ui);
+    // Slid right by 80 and grown about its center: past the frame's right edge, and its top
+    // and bottom.
+    card.set_transform_3d(Transform3d::new().translate(80.0, 0.0));
+    let (cpu, gpu) = both_renderers(&ui);
+    for (name, f) in [("CPU", &cpu), ("GPU", &gpu)] {
+        let px = |x, y| f.pixel(x, y).unwrap_or([0; 4]);
+        assert!(is_red(px(190, 150)), "{name}: the part still inside the frame is drawn");
+        assert!(!is_red(px(230, 150)), "{name}: the part past the frame's edge is clipped");
+        assert!(!is_red(px(270, 150)), "{name}: all the way to the card's moved edge");
+    }
+    card.set_transform_3d(Transform3d::new().scale_xy(1.6, 1.6));
+    let (cpu, gpu) = both_renderers(&ui);
+    for (name, f) in [("CPU", &cpu), ("GPU", &gpu)] {
+        let px = |x, y| f.pixel(x, y).unwrap_or([0; 4]);
+        assert!(is_red(px(150, 150)), "{name}: grown, its middle is drawn");
+        assert!(!is_red(px(150, 100)), "{name}: grown past the frame's top, it is clipped");
+        assert!(!is_red(px(150, 200)), "{name}: and past its bottom");
+        assert!(!is_red(px(90, 150)), "{name}: and past its left");
+    }
+}
+
+#[test]
+fn a_clipping_parent_clips_a_turned_child_on_both_renderers() {
+    let ui = ui();
+    let card = clipped_card(&ui);
+    // Grown and turned, its near edge reaches past the frame.
+    card.set_transform_3d(
+        Transform3d::new().scale(1.4).rotate_y(40.0).perspective(Perspective::Distance(300.0)),
+    );
+    let (cpu, gpu) = both_renderers(&ui);
+    for (name, f) in [("CPU", &cpu), ("GPU", &gpu)] {
+        let reds = (0..H)
+            .flat_map(|y| (0..W).map(move |x| (x, y)))
+            .filter(|&(x, y)| is_red(f.pixel(x, y).unwrap_or([0; 4])))
+            .collect::<Vec<_>>();
+        assert!(!reds.is_empty(), "{name}: the turned card is drawn");
+        assert!(
+            reds.iter().all(|&(x, y)| (100..200).contains(&x) && (110..190).contains(&y)),
+            "{name}: nothing of it is drawn past the frame"
+        );
+    }
+}
+
 #[test]
 fn hit_testing_follows_the_projection() {
     let ui = ui();
