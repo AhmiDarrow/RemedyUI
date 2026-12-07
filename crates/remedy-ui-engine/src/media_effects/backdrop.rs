@@ -165,6 +165,7 @@ pub(crate) const OFF: Tier = Tier { resolution: 1.0, max_fps: 30, light: false, 
 
 /// What kind of GPU draws the effect, for Auto.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "media-effects-gpu"), allow(dead_code))]
 pub(crate) enum GpuClass {
     /// A discrete GPU.
     Discrete,

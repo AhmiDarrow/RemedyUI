@@ -415,6 +415,7 @@ impl Instance {
     }
     /// The same parameters and textures on `effect`, a variant of this one with the same
     /// declaration (a backdrop's Low variant): what does not line up keeps its default.
+    #[cfg(feature = "media-effects")]
     pub(crate) fn with_effect(&self, effect: Arc<Effect>) -> Instance {
         let mut next = Instance::new(effect);
         if next.values.len() == self.values.len() {
