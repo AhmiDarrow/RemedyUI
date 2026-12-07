@@ -352,12 +352,15 @@ fn backdrop_with_low(
     if let Some(low) = low {
         view.set_variants(full, low);
     }
-    let el = el.grow(0.0).layout(|l| {
-        l.position = Position::Absolute;
-        l.inset = Insets::ZERO;
-        l.width = Length::Percent(1.0);
-        l.height = Length::Percent(1.0);
-    });
+    let el = el
+        .grow(0.0)
+        .layout(|l| {
+            l.position = Position::Absolute;
+            l.inset = Insets::ZERO;
+            l.width = Length::Percent(1.0);
+            l.height = Length::Percent(1.0);
+        })
+        .pass_through();
     let b = Backdrop { view, quality: Rc::new(Cell::new(quality)) };
     b.set_quality(quality);
     (el, b)

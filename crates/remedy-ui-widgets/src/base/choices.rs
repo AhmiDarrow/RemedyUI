@@ -261,8 +261,12 @@ pub fn select(ui: &Ui, label: impl IntoProp<String>, options: Vec<String>, selec
                 })
             })
             .collect();
-        open.set(true);
-        let _ = menu(&ui2, &a, items).on_removed(move || open.set(false));
+        // try_set: if this select outlived the scope that owns `open` (a bind that re-ran
+        // and left the button in the tree), set would panic and the menu would never open.
+        let _ = open.try_set(true);
+        let _ = menu(&ui2, &a, items).on_removed(move || {
+            let _ = open.try_set(false);
+        });
     });
     let shown = ui.el("select_value").nowrap();
     let b = b.child(shown.clone()).child(crate::base::icon(
