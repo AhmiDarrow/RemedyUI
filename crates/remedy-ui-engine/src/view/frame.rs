@@ -659,10 +659,16 @@ impl Walk<'_> {
         // And so does an element fading children that are layers of their own: drawn in its
         // layer, its opacity would fade only what is drawn there, not them.
         let layer_fade = !d.scroll && opacity < 1.0 && self.layers_below(id);
-        let isolate =
-            d.isolate
-                .or((d.ambient_layer || d.see_through).then_some(Affine::IDENTITY))
-                .or((glass > 0.0 || layer_filters || layer_fade).then_some(Affine::IDENTITY));
+        // And so does an element clipping children that are layers of their own (turned in
+        // 3D, isolated): a clip in its layer's list clips only what is drawn there, so they
+        // would be drawn whole past its edges. As a layer, the compositor clips them with it.
+        let layer_clip = !d.scroll && d.clip && self.layers_below(id);
+        let isolate = d.isolate.or((d.ambient_layer || d.see_through).then_some(Affine::IDENTITY)).or((glass
+            > 0.0
+            || layer_filters
+            || layer_fade
+            || layer_clip)
+            .then_some(Affine::IDENTITY));
         // Turned in 3D: a layer the compositor projects, holding the element as an isolated
         // element at its corner (its shadow and focus ring turn with it).
         if !d.scroll
