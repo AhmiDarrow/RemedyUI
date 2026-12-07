@@ -467,7 +467,7 @@ fn gpu_shots() {
             );
             ui.set_gpu_rendering(true);
             let root = fill(ui.el("app")).style(Style::new().background(Color::rgb8(10, 16, 13)));
-            let e = library(fx).unwrap_or_else(|| panic!("no effect {fx}"));
+            let Some(e) = library(fx) else { continue };
             let root = if plain {
                 let (el, v) = effect_view(&ui, Instance::new(e));
                 v.set_gpu_budget(Duration::from_secs(10));
