@@ -15,7 +15,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "=0.4.13"
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 remedy-ui-core = { path = "../crates/remedy-ui-core" }
 remedy-ui-text = { path = "../crates/remedy-ui-text" }
 remedy-ui-engine = { path = "../crates/remedy-ui-engine", features = ["script", "render-cpu"] }

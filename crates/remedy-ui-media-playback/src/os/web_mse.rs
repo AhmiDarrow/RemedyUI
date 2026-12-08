@@ -473,6 +473,8 @@ struct HlsFeed {
     source: Option<(JsValue, Rc<Cell<bool>>)>,
     video: Option<Buffer>,
     audio: Option<Buffer>,
+    /// Silent frames for where the pictures go on without sound; `None` for sound it has none for.
+    silence: Option<fmp4::Silence>,
     /// Where the newest unit handed over shows.
     ahead: Duration,
     /// The last units have gone to the buffers; the end follows once they are in.
@@ -661,6 +663,7 @@ impl ElementDecoder {
             source: None,
             video: None,
             audio: None,
+            silence: None,
             ahead: Duration::ZERO,
             flushed: false,
             ended: false,
@@ -761,6 +764,7 @@ impl ElementDecoder {
                         ))
                     })?;
                 h.audio = Some(add(&mime, false, a.sample_rate, fmp4::audio_init(a))?);
+                h.silence = fmp4::Silence::new(a);
             }
             self.info = h.reader.borrow().hls.info();
             // The length at once, before anything is appended (it cannot change while a buffer
@@ -794,6 +798,11 @@ impl ElementDecoder {
         }
         let end = !h.flushed && h.reader.borrow().hls.ended();
         h.flushed |= end;
+        // The element stops for good where one buffer ends and the other goes on.
+        if let Some(silence) = h.silence.as_mut() {
+            let filled = silence.fill(&vu, &au, end);
+            au.extend(filled);
+        }
         for (b, units) in [(h.video.as_mut(), vu), (h.audio.as_mut(), au)] {
             if let Some(b) = b
                 && let Some(f) = b.track.fragment(units, end)
@@ -801,10 +810,13 @@ impl ElementDecoder {
                 b.ops.push_back(Op::Append(Uint8Array::from(f.as_slice())));
             }
         }
-        // What played long enough ago goes.
+        // What played long enough ago goes; not once the end is told: a removal opens an ended
+        // media source again, and the element then waits at the end for more instead of ending.
         let behind = now - secs(limits.mse_behind);
+        let flushed = h.flushed;
         for b in h.buffers() {
-            if b.ops.is_empty()
+            if !flushed
+                && b.ops.is_empty()
                 && !b.updating()
                 && behind > 1.0
                 && b.buffered().first().is_some_and(|r| secs(r.start) < behind - 1.0)
@@ -915,6 +927,9 @@ impl Decoder for ElementDecoder {
         // again at `to` and what the buffers hold goes.
         let mut held_to: Option<Duration> = None;
         let mut within = true;
+        if let Some(silence) = h.silence.as_mut() {
+            silence.reset();
+        }
         for b in h.buffers() {
             b.track.reset();
             b.ops.retain(|op| matches!(op, Op::Init(_)));

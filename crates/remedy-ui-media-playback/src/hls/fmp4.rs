@@ -230,6 +230,96 @@ fn avcc(annex_b: &[u8]) -> Vec<u8> {
     out
 }
 
+/// How far sound may trail the pictures in a stream before it counts as missing: muxers
+/// interleave the two within a fraction of this.
+const SILENCE_SLACK: Duration = Duration::from_secs(1);
+
+/// Silent sound for the stretches where a stream has pictures and no sound (a sound track
+/// with a gap, or one that ends before the pictures do). A media element plays only as far
+/// as every buffer reaches, so it would stop at such a stretch for good: with a tail longer
+/// than the look-ahead the end is never reached and never told. As other HLS players do, the
+/// stretch is filled with silent frames.
+pub(crate) struct Silence {
+    /// One silent AAC-LC frame for the stream's channels.
+    frame: &'static [u8],
+    /// How long a frame lasts.
+    step: Duration,
+    /// Where the sound handed over so far ends.
+    sound: Option<Duration>,
+    /// When the first and the newest picture handed over show.
+    pictures: Option<(Duration, Duration)>,
+}
+
+impl Silence {
+    /// `None` for sound no silent frame is known for (not AAC-LC, or more than 5.1 channels):
+    /// such a stream plays as before.
+    pub(crate) fn new(audio: &AudioConfig) -> Option<Self> {
+        if audio.codec_string != "mp4a.40.2" || audio.sample_rate == 0 {
+            return None;
+        }
+        // One frame of digital silence per channel layout, as hls.js and mux.js carry them.
+        let frame: &[u8] = match audio.channels {
+            1 => &[0x00, 0xc8, 0x00, 0x80, 0x23, 0x80],
+            2 => &[0x21, 0x00, 0x49, 0x90, 0x02, 0x19, 0x00, 0x23, 0x80],
+            3 => &[0x00, 0xc8, 0x00, 0x80, 0x20, 0x84, 0x01, 0x26, 0x40, 0x08, 0x64, 0x00, 0x8e],
+            4 => &[
+                0x00, 0xc8, 0x00, 0x80, 0x20, 0x84, 0x01, 0x26, 0x40, 0x08, 0x64, 0x00, 0x80, 0x2c, 0x80,
+                0x08, 0x02, 0x38,
+            ],
+            5 => &[
+                0x00, 0xc8, 0x00, 0x80, 0x20, 0x84, 0x01, 0x26, 0x40, 0x08, 0x64, 0x00, 0x82, 0x30, 0x04,
+                0x99, 0x00, 0x21, 0x90, 0x02, 0x38,
+            ],
+            6 => &[
+                0x00, 0xc8, 0x00, 0x80, 0x20, 0x84, 0x01, 0x26, 0x40, 0x08, 0x64, 0x00, 0x82, 0x30, 0x04,
+                0x99, 0x00, 0x21, 0x90, 0x02, 0x00, 0xb2, 0x00, 0x20, 0x08, 0xe0,
+            ],
+            _ => return None,
+        };
+        let step = Duration::from_secs_f64(1024.0 / f64::from(audio.sample_rate));
+        Some(Silence { frame, step, sound: None, pictures: None })
+    }
+
+    /// Forgets where the streams were (a seek: what comes next is from elsewhere).
+    pub(crate) fn reset(&mut self) {
+        self.sound = None;
+        self.pictures = None;
+    }
+
+    /// Notes the units about to go to the buffers, and returns the silent frames to send
+    /// after `audio`: from where the sound ends up to [`SILENCE_SLACK`] behind the newest
+    /// picture, or right up to it at the `end` of the stream.
+    pub(crate) fn fill(&mut self, video: &[Unit], audio: &[Unit], end: bool) -> Vec<Unit> {
+        for u in video {
+            if let Unit::Video { pts, .. } = u {
+                self.pictures = Some(match self.pictures {
+                    Some((first, newest)) => (first.min(*pts), newest.max(*pts)),
+                    None => (*pts, *pts),
+                });
+            }
+        }
+        for u in audio {
+            if let Unit::Audio { pts, .. } = u {
+                let ends = *pts + self.step;
+                self.sound = Some(self.sound.map_or(ends, |s| s.max(ends)));
+            }
+        }
+        let Some((first, newest)) = self.pictures else { return Vec::new() };
+        let until = if end { newest } else { newest.saturating_sub(SILENCE_SLACK) };
+        // With no sound yet (a seek into a silent stretch), from the first picture.
+        let mut at = self.sound.unwrap_or(first);
+        let mut out = Vec::new();
+        while at + self.step <= until {
+            out.push(Unit::Audio { pts: at, data: self.frame.to_vec() });
+            at += self.step;
+        }
+        if !out.is_empty() {
+            self.sound = Some(at);
+        }
+        out
+    }
+}
+
 /// One stream's fragments: its units in, `moof` + `mdat` out.
 pub(crate) struct Track {
     scale: u32,
@@ -461,6 +551,61 @@ mod tests {
         let _ = t.fragment(vec![picture(0, 0, true)], false);
         t.reset();
         assert!(t.fragment(Vec::new(), true).is_none());
+    }
+
+    #[test]
+    fn silence_fills_where_the_pictures_go_on_without_sound() {
+        let config = |codec: &str, channels| AudioConfig {
+            codec: AudioCodec::Aac { asc: vec![0x11, 0x90] },
+            codec_string: codec.into(),
+            sample_rate: 48_000,
+            channels,
+        };
+        assert!(Silence::new(&config("mp3", 2)).is_none());
+        assert!(Silence::new(&config("mp4a.40.2", 8)).is_none());
+        let mut s = Silence::new(&config("mp4a.40.2", 2)).unwrap_or_else(|| unreachable!("stereo AAC-LC"));
+        let step = Duration::from_secs_f64(1024.0 / 48_000.0);
+        let pictures = |from: u64, to: u64| {
+            (from..to).step_by(40).map(|ms| picture(ms, ms, ms % 2000 == 0)).collect::<Vec<_>>()
+        };
+        let sound = |from: u64, to: u64| {
+            let mut at = Duration::from_millis(from);
+            let mut out = Vec::new();
+            while at < Duration::from_millis(to) {
+                out.push(Unit::Audio { pts: at, data: vec![7; 5] });
+                at += step;
+            }
+            out
+        };
+        // Sound that keeps up with the pictures needs none.
+        assert!(s.fill(&pictures(0, 2000), &sound(0, 2000), false).is_empty());
+        // The sound stops at 2.2 s and the pictures go on to 6 s: silence follows the sound,
+        // frame after frame, up to a second behind the newest picture.
+        let filled = s.fill(&pictures(2000, 6000), &sound(2000, 2200), false);
+        let at = |u: &Unit| match u {
+            Unit::Audio { pts, .. } => *pts,
+            Unit::Video { .. } => unreachable!("only sound is filled"),
+        };
+        let (first, last) = (at(&filled[0]), at(&filled[filled.len() - 1]));
+        assert!(
+            first >= Duration::from_millis(2200) && first < Duration::from_millis(2200) + step,
+            "{first:?}"
+        );
+        assert!(
+            last + step <= Duration::from_millis(4960) && last + step * 2 > Duration::from_millis(4960),
+            "{last:?}"
+        );
+        assert!(filled.windows(2).all(|w| at(&w[1]) - at(&w[0]) == step));
+        assert!(matches!(&filled[0], Unit::Audio { data, .. } if data.len() == 9));
+        // Nothing twice; the end of the stream fills right up to the last picture.
+        assert!(s.fill(&[], &[], false).is_empty());
+        let tail = s.fill(&[], &[], true);
+        assert_eq!(at(&tail[0]), last + step);
+        assert!(at(&tail[tail.len() - 1]) + step <= Duration::from_millis(5960));
+        // After a seek into a stretch with no sound at all, from the first picture there.
+        s.reset();
+        let seeked = s.fill(&pictures(20_000, 24_000), &[], false);
+        assert_eq!(at(&seeked[0]), Duration::from_millis(20_000));
     }
 
     #[test]
