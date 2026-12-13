@@ -234,6 +234,28 @@ fn values_step_within_bounds() {
 }
 
 #[test]
+fn assistive_technology_raises_and_lowers_a_stepper() {
+    let mut t = T::new();
+    t.ui.connect_accessibility();
+    let v = Signal::new(0.2f64);
+    let sp = w::stepper(&t.ui, "Gain", v, 0.0, 1.0, 0.1);
+    t.ui.root().child(sp.clone());
+    t.frame();
+    let Some(node) = t.ui.reader_view().into_iter().find(|n| n.name.as_deref() == Some("Gain")) else {
+        unreachable!("the stepper is in the tree")
+    };
+    assert!(t.ui.accessibility_action(node.id, remedy_ui_core::a11y::Action::Increment));
+    assert!((v.get() - 0.3).abs() < 1e-9, "{}", v.get());
+    t.frame();
+    let read = t.ui.reader_view().into_iter().find(|n| n.name.as_deref() == Some("Gain"));
+    assert_eq!(read.and_then(|n| n.value).as_deref(), Some("0.3"), "read as the step writes it");
+    for _ in 0..5 {
+        assert!(t.ui.accessibility_action(node.id, remedy_ui_core::a11y::Action::Decrement));
+    }
+    assert_eq!(v.get(), 0.0, "held at the minimum");
+}
+
+#[test]
 fn keyed_lists_keep_elements_and_virtual_lists_build_only_what_shows() {
     let mut t = T::new();
     let items = Signal::new(vec![1u32, 2, 3]);

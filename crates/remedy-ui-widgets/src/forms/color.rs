@@ -321,7 +321,23 @@ pub fn color_picker(ui: &Ui, label: impl Into<String>, value: Signal<Color>, aga
         }
         Err(_) => bad.set_if_changed(true),
     });
-    let fe = field.el().width(120.0);
+    // Enter, or leaving the field, writes the color the usual way again: `#369` becomes
+    // `#336699`, and text that is not a color goes back to the color it still is.
+    let show = {
+        let f = field.clone();
+        move || {
+            if let Ok(c) = value.get_untracked() {
+                f.set_value(&hex(c));
+            }
+            bad.set_if_changed(false);
+        }
+    };
+    let field = field.on_submit(show.clone());
+    let fe = field.el().width(120.0).on_focus_change(move |focused| {
+        if !focused {
+            show();
+        }
+    });
     let (fe2, f3, u, l3) = (fe.clone(), field.clone(), ui.clone(), label.clone());
     // Its name follows the window's language.
     let fe = fe.bind(move || {

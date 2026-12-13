@@ -245,6 +245,47 @@ fn color_picker_moves_by_keyboard_and_reports_contrast() {
 }
 
 #[test]
+fn a_color_picker_s_hex_field_writes_the_color_again_on_enter_and_on_leaving() {
+    let t = T::new("en-US");
+    t.ui.connect_accessibility();
+    let c = Signal::new(Color::from_hex("#112233").unwrap_or(Color::BLACK));
+    let el = color_picker(&t.ui, "Accent", c, None);
+    t.ui.root().child(el.clone());
+    t.frame();
+    let mut todo = vec![el.clone()];
+    let mut hex = None;
+    while let Some(e) = todo.pop() {
+        if e.info().is_some_and(|i| i.widget == "text_input") {
+            hex = Some(e.clone());
+        }
+        todo.extend(e.child_elements());
+    }
+    let Some(hex) = hex else { unreachable!("a hex field") };
+    let invalid = || hex.info().is_some_and(|i| i.states.contains(remedy_ui_core::style::States::INVALID));
+    // What the field shows, as assistive technology reads it.
+    let shown = || {
+        t.frame();
+        let _ = t.tree();
+        t.ui.reader_view()
+            .into_iter()
+            .find(|n| n.name.as_deref().is_some_and(|n| n.replace(['\u{2068}', '\u{2069}'], "") == "Accent hex"))
+            .and_then(|n| n.value)
+    };
+    hex.focus();
+    t.type_text("#369");
+    assert_eq!(c.get().to_hex(), "#336699");
+    assert_eq!(shown().as_deref(), Some("#369"), "typing is left alone");
+    t.key(Key::Enter);
+    assert_eq!(shown().as_deref(), Some("#336699"), "Enter writes the short form out");
+    t.type_text("not a color");
+    assert!(invalid());
+    assert_eq!(c.get().to_hex(), "#336699", "bad text never reaches the color");
+    hex.blur();
+    assert_eq!(shown().as_deref(), Some("#336699"), "leaving the field shows the color it still is");
+    assert!(!invalid());
+}
+
+#[test]
 fn key_capture_records_a_chord_and_clears() {
     let t = T::new("en-US");
     let v = Signal::new(None::<Chord>);
