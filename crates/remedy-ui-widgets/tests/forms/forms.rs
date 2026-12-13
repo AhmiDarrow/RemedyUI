@@ -435,3 +435,41 @@ fn a_date_picker_opens_again_after_its_calendar_was_dismissed() {
     assert!(t.key(Key::Enter));
     assert_eq!(showing(), 1, "and the next press opens it again");
 }
+
+#[test]
+fn choosing_a_day_closes_the_date_picker_and_says_when_it_is_open() {
+    let t = T::new("en-US");
+    t.ui.connect_accessibility();
+    let Some(day) = Date::new(2026, 11, 17) else { unreachable!() };
+    let value = Signal::new(day);
+    let picker = date_picker(&t.ui, "Due", value, None, None);
+    t.ui.root().child(picker.clone());
+    t.frame();
+    let showing = || t.ui.layers()[1].child_elements().len();
+    let expanded = || picker.info().and_then(|i| i.semantics).and_then(|s| s.expanded_state());
+    assert_eq!(expanded(), Some(false));
+    picker.focus();
+    assert!(t.key(Key::Enter));
+    assert_eq!((showing(), expanded()), (1, Some(true)), "open, and said to be");
+    // The calendar's grid takes the keys: the next day, chosen with Enter.
+    let mut todo = vec![t.ui.layers()[1].clone()];
+    let mut grid = None;
+    while let Some(e) = todo.pop() {
+        if e.info().is_some_and(|i| i.widget == "calendar") {
+            grid = Some(e.clone());
+        }
+        todo.extend(e.child_elements());
+    }
+    let Some(grid) = grid else { unreachable!("a calendar") };
+    grid.focus();
+    assert!(t.key(Key::ArrowRight));
+    assert!(t.key(Key::Enter));
+    assert_eq!(value.get().to_string(), "2026-11-18");
+    assert_eq!((showing(), expanded()), (0, Some(false)), "choosing closes it");
+    assert_eq!(t.ui.tree().focused(), Some(picker.id()), "focus is back on the field");
+    // Escape closes it as well, and it is no longer said to be open.
+    assert!(t.key(Key::Enter));
+    assert_eq!(expanded(), Some(true));
+    assert!(t.key(Key::Escape));
+    assert_eq!((showing(), expanded()), (0, Some(false)));
+}

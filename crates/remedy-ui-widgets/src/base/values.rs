@@ -33,9 +33,22 @@ pub fn slider(ui: &Ui, label: impl Into<String>, value: Signal<f64>, min: f64, m
     let range = SliderRange::new(min, max, step);
     let s = ui.el("slider").height(h).fill_width().focusable(true);
     let s2 = s.clone();
+    // The thumb's radius as last painted: the value under the pointer is the one the painter
+    // draws the thumb there for, so pressing the thumb does not move it and the ends are
+    // reached with the pointer on the thumb.
+    let thumb_r = std::rc::Rc::new(std::cell::Cell::new(f32::NAN));
+    let painted_r = thumb_r.clone();
     let set_from_x = move |x: f32| {
         if let Some(b) = s2.bounds() {
-            value.set(range.at_x(x - b.min.x, b.width(), s2.is_rtl()));
+            let r = thumb_r.get();
+            let r = if r.is_nan() {
+                let thumb_width = s2.ui().theme().metrics.get("slider-thumb").copied();
+                SliderStyle { track: (), fill: (), thumb: (), thumb_width, track_height: 0.0 }
+                    .thumb_radius(b.height())
+            } else {
+                r
+            };
+            value.set(range.at_track_x(x - b.min.x, b.width(), r, s2.is_rtl()));
         }
     };
     let painter_value = value;
@@ -52,6 +65,7 @@ pub fn slider(ui: &Ui, label: impl Into<String>, value: Signal<f64>, min: f64, m
             thumb_width: cx.theme.metrics.get("slider-thumb").copied(),
             track_height: cx.theme.metric("slider-track", 4.0),
         };
+        painted_r.set(style.thumb_radius(cx.size.height));
         range.paint(
             painter_value.get_untracked().unwrap_or(min),
             cx.rtl,

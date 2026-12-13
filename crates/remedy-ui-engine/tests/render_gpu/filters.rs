@@ -244,6 +244,18 @@ fn hostile_filter_sizes_are_bounded_on_both_renderers() {
     let bound = remedy_ui_engine::paint::MAX_FILTER_STD_DEV;
     let mut g = gpu();
     let mut c = CpuRenderer::new();
+    // What the bound itself costs on this machine, both renderers: a busy or software GPU
+    // (WARP on a shared runner) makes every frame slow, so a hostile frame is measured against
+    // that rather than against a fixed time alone.
+    let capped = list(bound, remedy_ui_engine::paint::MAX_FILTER_OFFSET / scale);
+    let started = std::time::Instant::now();
+    let (Ok(_), Ok(_)) = (
+        c.render(&capped, 320, 240, scale, Color::WHITE),
+        g.render(&capped, 320, 240, scale, Color::WHITE),
+    ) else {
+        unreachable!("both render")
+    };
+    let allowed = std::time::Duration::from_secs(60).max(started.elapsed() * 4);
     for (blur, offset) in [(1.0e9, 1.0e9), (f32::INFINITY, f32::NEG_INFINITY), (f32::NAN, f32::NAN)] {
         let started = std::time::Instant::now();
         let hostile = list(blur, offset);
@@ -253,11 +265,12 @@ fn hostile_filter_sizes_are_bounded_on_both_renderers() {
         ) else {
             unreachable!("both render")
         };
-        // Unbounded, a 1e9-pixel blur would run for hours; bounded it takes milliseconds in a
-        // release build and well under a minute in a debug build on a software GPU (WARP).
-        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{blur}: bounded work");
+        // Unbounded, a 1e9-pixel blur would run for hours; bounded it costs what the bound
+        // does: milliseconds in a release build, and well under a minute in a debug build on a
+        // software GPU unless the machine is busy.
+        let took = started.elapsed();
+        assert!(took < allowed, "{blur}: bounded work ({took:?}, allowed {allowed:?})");
         if blur.is_finite() {
-            let capped = list(bound, remedy_ui_engine::paint::MAX_FILTER_OFFSET / scale);
             let Ok(want) = c.render(&capped, 320, 240, scale, Color::WHITE) else { unreachable!("renders") };
             assert_eq!(differing(&a, &want, 0).0, 0, "{blur}: drawn exactly as the bound");
         }

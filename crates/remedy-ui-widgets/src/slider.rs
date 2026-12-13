@@ -36,6 +36,14 @@ pub struct SliderStyle<C> {
     pub track_height: f32,
 }
 
+impl<C> SliderStyle<C> {
+    /// The thumb's radius in a control `height` tall: half of `thumb_width`, or 0.3 of the
+    /// height and at least 5 when that is `None`.
+    pub fn thumb_radius(&self, height: f32) -> f32 {
+        self.thumb_width.map_or((height * 0.3).max(5.0), |w| w / 2.0)
+    }
+}
+
 /// A horizontal slider's inclusive bounds and increment.
 #[derive(Clone, Copy, Debug)]
 pub struct SliderRange {
@@ -71,6 +79,15 @@ impl SliderRange {
         snap(self.min + t * self.span(), self.min, self.max, self.step)
     }
 
+    /// Maps a local pointer coordinate along the thumb's travel, as [`paint`](Self::paint)
+    /// draws it: the thumb's centre runs from `thumb_radius` to `width - thumb_radius`, so a
+    /// press on the thumb keeps its value, and the ends are reached with the pointer on the
+    /// thumb instead of past it. [`SliderStyle::thumb_radius`] gives the radius.
+    pub fn at_track_x(self, local_x: f32, width: f32, thumb_radius: f32, rtl: bool) -> f64 {
+        let r = thumb_radius.max(0.0).min(width / 2.0);
+        self.at_x(local_x - r, width - 2.0 * r, rtl)
+    }
+
     /// Applies a pressed key to the current value, clamping and snapping to the range.
     pub fn on_key(self, current: f64, key: SliderKey, rtl: bool) -> f64 {
         let span = self.span();
@@ -102,7 +119,7 @@ impl SliderRange {
     ) {
         let t = ((value - self.min) / self.span()).clamp(0.0, 1.0) as f32;
         let mid = height / 2.0;
-        let r = style.thumb_width.map_or((height * 0.3).max(5.0), |w| w / 2.0);
+        let r = style.thumb_radius(height);
         let half = style.track_height / 2.0;
         let (x0, x1) = (r, width - r);
         let x = if rtl { x1 - (x1 - x0) * t } else { x0 + (x1 - x0) * t };
@@ -133,6 +150,36 @@ mod tests {
         assert_eq!(continuous.on_key(40.0, SliderKey::PageDown, false), 20.0);
         assert_eq!(continuous.on_key(40.0, SliderKey::Home, false), 20.0);
         assert_eq!(continuous.on_key(40.0, SliderKey::End, false), 220.0);
+    }
+
+    #[test]
+    fn a_press_on_the_painted_thumb_keeps_its_value() {
+        let continuous = SliderRange::new(0.0, 100.0, 0.0);
+        let style = SliderStyle { track: 1, fill: 2, thumb: 3, thumb_width: Some(24.0), track_height: 8.0 };
+        let r = style.thumb_radius(96.0);
+        assert_eq!(r, 12.0);
+        for rtl in [false, true] {
+            for value in [0.0, 25.0, 50.0, 100.0] {
+                let mut thumb_x = 0.0;
+                let style =
+                    SliderStyle { track: 1, fill: 2, thumb: 3, thumb_width: Some(24.0), track_height: 8.0 };
+                continuous.paint(value, rtl, [192.0, 96.0], style, |[x0, _, x1, _], _, color| {
+                    if color == 3 {
+                        thumb_x = (x0 + x1) / 2.0;
+                    }
+                });
+                assert_eq!(continuous.at_track_x(thumb_x, 192.0, r, rtl), value, "rtl {rtl}");
+            }
+            // Past the thumb's travel, the value stays at the ends.
+            assert_eq!(continuous.at_track_x(4.0, 192.0, r, rtl), if rtl { 100.0 } else { 0.0 });
+            assert_eq!(continuous.at_track_x(190.0, 192.0, r, rtl), if rtl { 0.0 } else { 100.0 });
+        }
+        // A thumb wider than the control, or no width at all, does not divide by zero.
+        assert!(continuous.at_track_x(5.0, 8.0, 12.0, false).is_finite());
+        assert!(continuous.at_track_x(5.0, 0.0, f32::NAN, false).is_finite());
+        let default = SliderStyle { track: 1, fill: 2, thumb: 3, thumb_width: None, track_height: 4.0 };
+        assert_eq!(default.thumb_radius(10.0), 5.0, "at least 5");
+        assert_eq!(default.thumb_radius(40.0), 12.0);
     }
 
     #[test]
