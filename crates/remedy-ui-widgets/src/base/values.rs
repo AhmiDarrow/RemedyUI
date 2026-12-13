@@ -203,16 +203,14 @@ pub fn stepper(ui: &Ui, label: impl Into<String>, value: Signal<f64>, min: f64, 
         let _ = shown.clone().text(remedy_ui_engine::view::RichText::plain(text.clone()));
         let _ = minus.clone().disabled(v <= min);
         let _ = plus.clone().disabled(v >= max);
-        let _ = r2
-            .clone()
-            .semantics(
-                Semantics::new(Role::Slider)
-                    .label(label.clone())
-                    .numeric(v, min, max)
-                    .value(text)
-                    .action(Action::Increment)
-                    .action(Action::Decrement),
-            );
+        let _ = r2.clone().semantics(
+            Semantics::new(Role::Slider)
+                .label(label.clone())
+                .numeric(v, min, max)
+                .value(text)
+                .action(Action::Increment)
+                .action(Action::Decrement),
+        );
     })
 }
 

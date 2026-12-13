@@ -268,7 +268,9 @@ fn a_color_picker_s_hex_field_writes_the_color_again_on_enter_and_on_leaving() {
         let _ = t.tree();
         t.ui.reader_view()
             .into_iter()
-            .find(|n| n.name.as_deref().is_some_and(|n| n.replace(['\u{2068}', '\u{2069}'], "") == "Accent hex"))
+            .find(|n| {
+                n.name.as_deref().is_some_and(|n| n.replace(['\u{2068}', '\u{2069}'], "") == "Accent hex")
+            })
             .and_then(|n| n.value)
     };
     hex.focus();

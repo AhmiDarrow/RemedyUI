@@ -249,10 +249,9 @@ fn hostile_filter_sizes_are_bounded_on_both_renderers() {
     // that rather than against a fixed time alone.
     let capped = list(bound, remedy_ui_engine::paint::MAX_FILTER_OFFSET / scale);
     let started = std::time::Instant::now();
-    let (Ok(_), Ok(_)) = (
-        c.render(&capped, 320, 240, scale, Color::WHITE),
-        g.render(&capped, 320, 240, scale, Color::WHITE),
-    ) else {
+    let (Ok(_), Ok(_)) =
+        (c.render(&capped, 320, 240, scale, Color::WHITE), g.render(&capped, 320, 240, scale, Color::WHITE))
+    else {
         unreachable!("both render")
     };
     let allowed = std::time::Duration::from_secs(60).max(started.elapsed() * 4);
