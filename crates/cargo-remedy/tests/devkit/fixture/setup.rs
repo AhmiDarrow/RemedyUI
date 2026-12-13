@@ -34,8 +34,13 @@ fn fixture_workspace(checkout: &std::path::Path) -> std::path::PathBuf {
     }
     copy(source.join("src").join("lib.rs"), app.join("src").join("lib.rs"));
     copy(source.join("tests").join("t.rs"), app.join("tests").join("t.rs"));
-    if !app.join("Cargo.lock").is_file() {
-        std::fs::copy(checkout.join("Cargo.lock"), app.join("Cargo.lock")).unwrap_or_else(|e| fail("fixture lock", e));
+    // The checkout's lock, taken again whenever it changes: a moved exact pin would otherwise
+    // leave the fixture on the old one, and it would no longer build.
+    let lock = std::fs::read(checkout.join("Cargo.lock")).unwrap_or_else(|e| fail("checkout lock", e));
+    let taken = app.join("Cargo.lock.taken");
+    if !app.join("Cargo.lock").is_file() || std::fs::read(&taken).ok().as_deref() != Some(lock.as_slice()) {
+        std::fs::write(app.join("Cargo.lock"), &lock).unwrap_or_else(|e| fail("fixture lock", e));
+        std::fs::write(&taken, &lock).unwrap_or_else(|e| fail("fixture lock", e));
     }
     let ws = std::fs::canonicalize(&ws).unwrap_or_else(|e| fail("fixture workspace", e));
     std::path::PathBuf::from(plain_path(&ws))
