@@ -30,7 +30,18 @@ pub fn calendar(
     min: Option<Date>,
     max: Option<Date>,
 ) -> El {
-    let label = label.into();
+    calendar_choosing(ui, label.into(), value, min, max, std::rc::Rc::new(|| {}))
+}
+
+/// [`calendar`], calling `chose` after a day is chosen (pressed, or Enter or Space on it).
+fn calendar_choosing(
+    ui: &Ui,
+    label: String,
+    value: Signal<Date>,
+    min: Option<Date>,
+    max: Option<Date>,
+    chose: std::rc::Rc<dyn Fn()>,
+) -> El {
     let unit = ui.theme().spacing.unit;
     let cursor = Signal::new(value.get_untracked().unwrap_or_else(|_| untrack(|| Date::today(ui))));
     let allowed = move |d: Date| min.is_none_or(|m| d >= m) && max.is_none_or(|m| d <= m);
@@ -63,6 +74,7 @@ pub fn calendar(
     let u3 = ui.clone();
     let l2 = label.clone();
     let u4 = ui.clone();
+    let chose_key = chose.clone();
     let grid = grid
         .bind(move || {
             let c = cursor.get();
@@ -144,9 +156,11 @@ pub fn calendar(
                                     .action(Action::Click),
                             );
                         let cell = if ok {
+                            let chose = chose.clone();
                             cell.on_click(move || {
                                 cursor.set(d);
                                 value.set(d);
+                                chose();
                             })
                         } else {
                             cell
@@ -186,6 +200,7 @@ pub fn calendar(
                 Key::Enter | Key::Space => {
                     if allowed(c) {
                         value.set(c);
+                        chose_key();
                     }
                     return true;
                 }
@@ -202,7 +217,8 @@ pub fn calendar(
 }
 
 /// A date field: shows the chosen date as the locale writes it and opens a [`calendar`] in a
-/// popover (a press outside it or Escape closes it).
+/// popover. Choosing a day closes it and gives focus back to the field; a press outside it or
+/// Escape closes it without a change.
 #[track_caller]
 pub fn date_picker(
     ui: &Ui,
@@ -217,6 +233,8 @@ pub fn date_picker(
     let open: std::rc::Rc<std::cell::RefCell<Option<El>>> = std::rc::Rc::default();
     let anchor: std::rc::Rc<std::cell::RefCell<Option<El>>> = std::rc::Rc::default();
     let a2 = anchor.clone();
+    // Whether the calendar shows, for assistive technology ("expanded").
+    let showing = Signal::new(false);
     let button = w::button(ui, "", move || {
         // A popover closed by a press outside or Escape is gone already: open a new one.
         if let Some(p) = open.borrow_mut().take()
@@ -226,9 +244,19 @@ pub fn date_picker(
             return;
         }
         if let Some(a) = a2.borrow().clone() {
-            let cal = calendar(&ui2, l2.clone(), value, min, max);
+            let (o2, a3) = (open.clone(), a.clone());
+            let chose = std::rc::Rc::new(move || {
+                let p = o2.borrow_mut().take();
+                if let Some(p) = p {
+                    p.remove();
+                }
+                a3.focus();
+            });
+            let cal = calendar_choosing(&ui2, l2.clone(), value, min, max, chose);
             let pad = Insets::all(ui2.theme().spacing.unit * 4.0);
-            let p = w::popover(&ui2, &a, w::card(&ui2).padding(pad).child(cal));
+            let p = w::popover(&ui2, &a, w::card(&ui2).padding(pad).child(cal))
+                .on_removed(move || showing.set_if_changed(false));
+            showing.set_if_changed(true);
             *open.borrow_mut() = Some(p);
         }
     })
@@ -245,7 +273,12 @@ pub fn date_picker(
             let _ = t.clone().text(remedy_ui_engine::view::RichText::plain(s.clone()));
         }
         let _ = b2.clone().semantics(
-            Semantics::new(Role::DateInput).label(l3.clone()).value(s).expanded(false).action(Action::Click),
+            Semantics::new(Role::DateInput)
+                .label(l3.clone())
+                .value(s)
+                .has_popup(remedy_ui_core::a11y::Popup::Dialog)
+                .expanded(showing.get())
+                .action(Action::Click),
         );
     })
 }

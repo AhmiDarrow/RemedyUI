@@ -8,6 +8,39 @@ with what to do, and `cargo remedy migrate` applies the mechanical ones.
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-13
+
+### Added
+
+- `SliderRange::at_track_x` and `SliderStyle::thumb_radius`, for hosts that draw a slider
+  themselves: a pointer position maps to the value whose thumb is painted under it, as the
+  retained `slider` now does.
+
+### Changed
+
+- Choosing a day in a `date_picker`'s calendar, with a press or with Enter or Space, closes
+  it and gives focus back to the field. A press outside it or Escape still closes it without
+  a change. The field tells assistive technology that it opens a dialog, and whether that
+  dialog is open (it always said closed before).
+- A `color_picker`'s hex field writes the color out again on Enter and when focus leaves it:
+  `#369` reads `#336699`, and text that is not a color goes back to the color it still is
+  instead of staying marked invalid.
+
+### Fixed
+
+- A `slider`'s value under the pointer is the one its thumb is painted at: a press on the
+  thumb no longer makes it jump, and the ends are reached with the pointer on the thumb
+  rather than past the end of the track.
+- A `stepper` takes Increment and Decrement from assistive technology, as its buttons do.
+- A stepped `slider` is read to assistive technology with the digits its step has ("0.3",
+  not "0.30000000000000004"), and a `stepper` shows "0", not "-0", for a value a rounding
+  error below zero.
+- Previews (`cargo remedy preview`, and the `remedy-mcp` preview tools) build again after an
+  app moves to a RemedyUI release whose dependency pins changed. A preview's build keeps a
+  lock file of its own, and it kept the first one it was given, so the build stopped with
+  "failed to select a version"; it now follows the app's lock file.
+- `serde` is 1.0.230 (was 1.0.229, which has been yanked from crates.io).
+
 ## [3.0.1] - 2026-12-07
 
 ### Fixed

@@ -14,7 +14,12 @@ use crate::slider::{SliderKey, SliderRange, SliderStyle, snap};
 /// 0.1 reads "0.3", not the nearest binary fraction's "0.30000000000000004".
 fn stepped_text(v: f64, step: f64) -> String {
     let digits = format!("{step}").split_once('.').map_or(0, |(_, f)| f.len()).min(12);
-    format!("{v:.digits$}")
+    let text = format!("{v:.digits$}");
+    // A value a rounding error below zero reads "0", not "-0" or "-0.0".
+    match text.strip_prefix('-') {
+        Some(rest) if rest.bytes().all(|b| b == b'0' || b == b'.') => rest.to_owned(),
+        _ => text,
+    }
 }
 
 /// A horizontal slider over `min..=max` in steps of `step` (0 for continuous). Drag it, or
@@ -33,9 +38,22 @@ pub fn slider(ui: &Ui, label: impl Into<String>, value: Signal<f64>, min: f64, m
     let range = SliderRange::new(min, max, step);
     let s = ui.el("slider").height(h).fill_width().focusable(true);
     let s2 = s.clone();
+    // The thumb's radius as last painted: the value under the pointer is the one the painter
+    // draws the thumb there for, so pressing the thumb does not move it and the ends are
+    // reached with the pointer on the thumb.
+    let thumb_r = std::rc::Rc::new(std::cell::Cell::new(f32::NAN));
+    let painted_r = thumb_r.clone();
     let set_from_x = move |x: f32| {
         if let Some(b) = s2.bounds() {
-            value.set(range.at_x(x - b.min.x, b.width(), s2.is_rtl()));
+            let r = thumb_r.get();
+            let r = if r.is_nan() {
+                let thumb_width = s2.ui().theme().metrics.get("slider-thumb").copied();
+                SliderStyle { track: (), fill: (), thumb: (), thumb_width, track_height: 0.0 }
+                    .thumb_radius(b.height())
+            } else {
+                r
+            };
+            value.set(range.at_track_x(x - b.min.x, b.width(), r, s2.is_rtl()));
         }
     };
     let painter_value = value;
@@ -52,6 +70,7 @@ pub fn slider(ui: &Ui, label: impl Into<String>, value: Signal<f64>, min: f64, m
             thumb_width: cx.theme.metrics.get("slider-thumb").copied(),
             track_height: cx.theme.metric("slider-track", 4.0),
         };
+        painted_r.set(style.thumb_radius(cx.size.height));
         range.paint(
             painter_value.get_untracked().unwrap_or(min),
             cx.rtl,
@@ -94,13 +113,16 @@ pub fn slider(ui: &Ui, label: impl Into<String>, value: Signal<f64>, min: f64, m
     })
     .bind(move || {
         let v = value.get();
-        let _ = s3.clone().semantics(
-            Semantics::new(Role::Slider)
-                .label(l2.clone())
-                .numeric(v, min, max)
-                .action(Action::Increment)
-                .action(Action::Decrement),
-        );
+        let mut sem = Semantics::new(Role::Slider)
+            .label(l2.clone())
+            .numeric(v, min, max)
+            .action(Action::Increment)
+            .action(Action::Decrement);
+        // Stepped, the value is read as the step writes it: "0.3", not "0.30000000000000004".
+        if step > 0.0 {
+            sem = sem.value(stepped_text(v, step));
+        }
+        let _ = s3.clone().semantics(sem);
         s3.repaint();
     })
 }
@@ -165,15 +187,30 @@ pub fn stepper(ui: &Ui, label: impl Into<String>, value: Signal<f64>, min: f64, 
         .child(shown.clone())
         .child(plus.clone());
     let r2 = row.clone();
+    // Assistive technology raises and lowers it as the buttons do.
+    let row = row.on_accessibility_action(move |a| {
+        let by = match a {
+            Action::Increment => step,
+            Action::Decrement => -step,
+            _ => return false,
+        };
+        value.update(|v| *v = snap(*v + by, min, max, step));
+        true
+    });
     row.bind(move || {
         let v = value.get();
         let text = stepped_text(v, step);
         let _ = shown.clone().text(remedy_ui_engine::view::RichText::plain(text.clone()));
         let _ = minus.clone().disabled(v <= min);
         let _ = plus.clone().disabled(v >= max);
-        let _ = r2
-            .clone()
-            .semantics(Semantics::new(Role::Slider).label(label.clone()).numeric(v, min, max).value(text));
+        let _ = r2.clone().semantics(
+            Semantics::new(Role::Slider)
+                .label(label.clone())
+                .numeric(v, min, max)
+                .value(text)
+                .action(Action::Increment)
+                .action(Action::Decrement),
+        );
     })
 }
 
@@ -186,6 +223,9 @@ mod tests {
         assert_eq!(stepped_text(3.0, 1.0), "3");
         assert_eq!(stepped_text(snap(0.2 + 0.1, 0.0, 1.0, 0.1), 0.1), "0.3");
         assert_eq!(stepped_text(0.75, 0.25), "0.75");
+        assert_eq!(stepped_text(-1e-17, 0.1), "0.0", "no minus on a zero");
+        assert_eq!(stepped_text(-0.0, 1.0), "0");
+        assert_eq!(stepped_text(-0.25, 0.25), "-0.25");
     }
 
     #[test]

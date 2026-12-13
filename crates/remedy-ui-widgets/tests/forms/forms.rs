@@ -245,6 +245,49 @@ fn color_picker_moves_by_keyboard_and_reports_contrast() {
 }
 
 #[test]
+fn a_color_picker_s_hex_field_writes_the_color_again_on_enter_and_on_leaving() {
+    let t = T::new("en-US");
+    t.ui.connect_accessibility();
+    let c = Signal::new(Color::from_hex("#112233").unwrap_or(Color::BLACK));
+    let el = color_picker(&t.ui, "Accent", c, None);
+    t.ui.root().child(el.clone());
+    t.frame();
+    let mut todo = vec![el.clone()];
+    let mut hex = None;
+    while let Some(e) = todo.pop() {
+        if e.info().is_some_and(|i| i.widget == "text_input") {
+            hex = Some(e.clone());
+        }
+        todo.extend(e.child_elements());
+    }
+    let Some(hex) = hex else { unreachable!("a hex field") };
+    let invalid = || hex.info().is_some_and(|i| i.states.contains(remedy_ui_core::style::States::INVALID));
+    // What the field shows, as assistive technology reads it.
+    let shown = || {
+        t.frame();
+        let _ = t.tree();
+        t.ui.reader_view()
+            .into_iter()
+            .find(|n| {
+                n.name.as_deref().is_some_and(|n| n.replace(['\u{2068}', '\u{2069}'], "") == "Accent hex")
+            })
+            .and_then(|n| n.value)
+    };
+    hex.focus();
+    t.type_text("#369");
+    assert_eq!(c.get().to_hex(), "#336699");
+    assert_eq!(shown().as_deref(), Some("#369"), "typing is left alone");
+    t.key(Key::Enter);
+    assert_eq!(shown().as_deref(), Some("#336699"), "Enter writes the short form out");
+    t.type_text("not a color");
+    assert!(invalid());
+    assert_eq!(c.get().to_hex(), "#336699", "bad text never reaches the color");
+    hex.blur();
+    assert_eq!(shown().as_deref(), Some("#336699"), "leaving the field shows the color it still is");
+    assert!(!invalid());
+}
+
+#[test]
 fn key_capture_records_a_chord_and_clears() {
     let t = T::new("en-US");
     let v = Signal::new(None::<Chord>);
@@ -434,4 +477,42 @@ fn a_date_picker_opens_again_after_its_calendar_was_dismissed() {
     picker.focus();
     assert!(t.key(Key::Enter));
     assert_eq!(showing(), 1, "and the next press opens it again");
+}
+
+#[test]
+fn choosing_a_day_closes_the_date_picker_and_says_when_it_is_open() {
+    let t = T::new("en-US");
+    t.ui.connect_accessibility();
+    let Some(day) = Date::new(2026, 11, 17) else { unreachable!() };
+    let value = Signal::new(day);
+    let picker = date_picker(&t.ui, "Due", value, None, None);
+    t.ui.root().child(picker.clone());
+    t.frame();
+    let showing = || t.ui.layers()[1].child_elements().len();
+    let expanded = || picker.info().and_then(|i| i.semantics).and_then(|s| s.expanded_state());
+    assert_eq!(expanded(), Some(false));
+    picker.focus();
+    assert!(t.key(Key::Enter));
+    assert_eq!((showing(), expanded()), (1, Some(true)), "open, and said to be");
+    // The calendar's grid takes the keys: the next day, chosen with Enter.
+    let mut todo = vec![t.ui.layers()[1].clone()];
+    let mut grid = None;
+    while let Some(e) = todo.pop() {
+        if e.info().is_some_and(|i| i.widget == "calendar") {
+            grid = Some(e.clone());
+        }
+        todo.extend(e.child_elements());
+    }
+    let Some(grid) = grid else { unreachable!("a calendar") };
+    grid.focus();
+    assert!(t.key(Key::ArrowRight));
+    assert!(t.key(Key::Enter));
+    assert_eq!(value.get().to_string(), "2026-11-18");
+    assert_eq!((showing(), expanded()), (0, Some(false)), "choosing closes it");
+    assert_eq!(t.ui.tree().focused(), Some(picker.id()), "focus is back on the field");
+    // Escape closes it as well, and it is no longer said to be open.
+    assert!(t.key(Key::Enter));
+    assert_eq!(expanded(), Some(true));
+    assert!(t.key(Key::Escape));
+    assert_eq!((showing(), expanded()), (0, Some(false)));
 }

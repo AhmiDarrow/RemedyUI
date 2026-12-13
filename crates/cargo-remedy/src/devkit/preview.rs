@@ -490,6 +490,22 @@ fn lock_above(dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Gives the harness `source`'s lock file when it has none, or when `source` changed since it
+/// was last taken: an engine update that moves an exact pin (`serde = "=1.0.230"`) would
+/// otherwise leave the harness on the old one, and every preview after it would fail to
+/// build. Between changes the harness keeps its own lock, with its own package in it.
+fn refresh_lock(harness: &Path, source: Option<&Path>) {
+    let Some(source) = source.and_then(|l| std::fs::read(l).ok()) else { return };
+    let lock = harness.join("Cargo.lock");
+    let taken = harness.join("Cargo.lock.taken");
+    if lock.is_file() && std::fs::read(&taken).is_ok_and(|t| t == source) {
+        return;
+    }
+    if std::fs::write(&lock, &source).is_ok() {
+        let _ = std::fs::write(&taken, &source);
+    }
+}
+
 /// Renders `input`. The PNG comes back in [`PreviewOutput::png`]; `png_file`, when given,
 /// also receives it (it must be inside the workspace).
 pub fn render(input: &PreviewInput, ws: &Workspace, png_file: Option<&str>) -> Result<PreviewOutput> {
@@ -551,18 +567,13 @@ pub fn render(input: &PreviewInput, ws: &Workspace, png_file: Option<&str>) -> R
     write_if_changed(&harness.join("main.rs"), &HARNESS.replace("{{function}}", &function))?;
     // Start from a lock file that already pins the engine's dependencies: the app's, or the
     // RemedyUI checkout's for a path dependency.
-    if !harness.join("Cargo.lock").is_file() {
-        let engine = doc
-            .get("dependencies")
-            .and_then(|d| d.get("remedy-ui"))
-            .and_then(|r| r.get("path"))
-            .and_then(toml::Value::as_str)
-            .map(PathBuf::from);
-        let lock = lock_above(&app).or_else(|| engine.as_deref().and_then(lock_above));
-        if let Some(l) = lock {
-            let _ = std::fs::copy(l, harness.join("Cargo.lock"));
-        }
-    }
+    let engine = doc
+        .get("dependencies")
+        .and_then(|d| d.get("remedy-ui"))
+        .and_then(|r| r.get("path"))
+        .and_then(toml::Value::as_str)
+        .map(PathBuf::from);
+    refresh_lock(&harness, lock_above(&app).or_else(|| engine.as_deref().and_then(lock_above)).as_deref());
     let timeout = input.timeout_seconds.map(Duration::from_secs);
     let mut build = Command::new(cargo());
     build
@@ -628,6 +639,38 @@ pub fn render(input: &PreviewInput, ws: &Workspace, png_file: Option<&str>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_harness_lock_follows_the_lock_it_was_taken_from() {
+        let base = std::env::temp_dir().join(format!("remedy-tools-lock-{}", std::process::id()));
+        let (harness, app) = (base.join("harness"), base.join("app"));
+        for d in [&harness, &app] {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let source = app.join("Cargo.lock");
+        let lock = harness.join("Cargo.lock");
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+        let _ = std::fs::write(&source, "serde 1.0.229");
+        refresh_lock(&harness, Some(&source));
+        assert_eq!(read(&lock), "serde 1.0.229", "a new harness starts from the app's lock");
+        // Cargo adds the harness's own package; that stays while the app's lock is the same.
+        let _ = std::fs::write(&lock, "serde 1.0.229 + harness");
+        refresh_lock(&harness, Some(&source));
+        assert_eq!(read(&lock), "serde 1.0.229 + harness");
+        // The app moved to a release with a new pin: the harness takes it.
+        let _ = std::fs::write(&source, "serde 1.0.230");
+        refresh_lock(&harness, Some(&source));
+        assert_eq!(read(&lock), "serde 1.0.230");
+        // A harness made before this kept no record: it takes the lock once.
+        let _ = std::fs::remove_file(harness.join("Cargo.lock.taken"));
+        let _ = std::fs::write(&lock, "stale");
+        refresh_lock(&harness, Some(&source));
+        assert_eq!(read(&lock), "serde 1.0.230");
+        // No lock to start from: the harness keeps what it has.
+        refresh_lock(&harness, None);
+        assert_eq!(read(&lock), "serde 1.0.230");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn declared_previews_are_found_with_their_paths() {
